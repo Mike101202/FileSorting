@@ -1,0 +1,386 @@
+[
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XBT",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 720,
+    "asks": 903
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XBT",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 702,
+    "asks": 901
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XBT",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 723,
+    "asks": 903
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XBT",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 714,
+    "asks": 899
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "ETH",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 208,
+    "asks": 460
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "ETH",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 194,
+    "asks": 457
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "ETH",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 208,
+    "asks": 461
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "ETH",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 201,
+    "asks": 460
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "SOL",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 117,
+    "asks": 359
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "SOL",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 115,
+    "asks": 357
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "SOL",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 117,
+    "asks": 358
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "SOL",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 115,
+    "asks": 359
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XRP",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 290,
+    "asks": 645
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XRP",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 283,
+    "asks": 641
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XRP",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 292,
+    "asks": 644
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XRP",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 287,
+    "asks": 643
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "DOGE",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 57,
+    "asks": 285
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "DOGE",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 56,
+    "asks": 285
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "DOGE",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 54,
+    "asks": 283
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "DOGE",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 56,
+    "asks": 285
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "ADA",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 64,
+    "asks": 442
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "ADA",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 63,
+    "asks": 439
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "ADA",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 64,
+    "asks": 441
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "ADA",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 62,
+    "asks": 438
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "LTC",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 56,
+    "asks": 177
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "LTC",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 53,
+    "asks": 176
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "LTC",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 56,
+    "asks": 177
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "LTC",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 52,
+    "asks": 175
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "BCH",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 35,
+    "asks": 126
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "BCH",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 35,
+    "asks": 126
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "BCH",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 35,
+    "asks": 126
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "BCH",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 35,
+    "asks": 126
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "LINK",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 56,
+    "asks": 228
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "LINK",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 54,
+    "asks": 225
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "LINK",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 56,
+    "asks": 223
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "LINK",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 56,
+    "asks": 228
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "DOT",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 38,
+    "asks": 208
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "DOT",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 35,
+    "asks": 207
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "DOT",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 38,
+    "asks": 208
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "DOT",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 32,
+    "asks": 208
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "AVAX",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 34,
+    "asks": 66
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "AVAX",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 34,
+    "asks": 66
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "AVAX",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 34,
+    "asks": 66
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "AVAX",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 34,
+    "asks": 66
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XLM",
+    "quote": "AUD",
+    "status": "AVAILABLE",
+    "bids": 94,
+    "asks": 270
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XLM",
+    "quote": "USD",
+    "status": "AVAILABLE",
+    "bids": 93,
+    "asks": 270
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XLM",
+    "quote": "NZD",
+    "status": "AVAILABLE",
+    "bids": 94,
+    "asks": 270
+  },
+  {
+    "exchange": "Independent Reserve",
+    "coin": "XLM",
+    "quote": "SGD",
+    "status": "AVAILABLE",
+    "bids": 95,
+    "asks": 270
+  }
+]
