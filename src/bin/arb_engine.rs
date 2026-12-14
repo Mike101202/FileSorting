@@ -387,10 +387,17 @@ fn launch_ripple_monitor(
 
 
 fn populate_expected_taker_fee(fill: &mut ObservedFill, fees: &FeeRegistry, markets: &MarketRegistry) {
-    if fill.expected_fee.is_some() || !fill.liquidity.eq_ignore_ascii_case("taker") { return; }
+    if fill.expected_fee.is_some() { return; }
     let venue = venue_id(&fill.venue);
     let Some(market) = markets.get(&venue, &fill.market) else { return; };
-    let Some(policy) = fees.resolve_taker_research(&venue, &fill.market, fill.received_at_ms, None) else { return; };
+    let policy = if fill.liquidity.eq_ignore_ascii_case("taker") {
+        fees.resolve_taker_research(&venue, &fill.market, fill.received_at_ms, None)
+    } else if fill.liquidity.eq_ignore_ascii_case("maker") {
+        fees.resolve_maker_research(&venue, &fill.market, fill.received_at_ms)
+    } else {
+        None
+    };
+    let Some(policy) = policy else { return; };
     let side = fill.side.to_ascii_lowercase();
     let quantity = fill.quantity;
     let quote_notional = quantity * fill.price;
@@ -415,10 +422,16 @@ fn populate_expected_taker_fee(fill: &mut ObservedFill, fees: &FeeRegistry, mark
 
     let mut expected = fee_basis * policy.rate;
     if let Some(increment) = policy.rounding_increment.filter(|v| *v > Decimal::ZERO) {
-        expected = (expected / increment).ceil() * increment;
+        expected = if expected >= Decimal::ZERO {
+            (expected / increment).ceil() * increment
+        } else {
+            (expected / increment).trunc() * increment
+        };
     }
-    if let Some(minimum) = policy.minimum_fee.filter(|v| *v > Decimal::ZERO) {
-        expected = expected.max(minimum);
+    if expected > Decimal::ZERO {
+        if let Some(minimum) = policy.minimum_fee.filter(|v| *v > Decimal::ZERO) {
+            expected = expected.max(minimum);
+        }
     }
     fill.expected_fee = Some(expected);
     fill.expected_fee_currency = Some(currency);
