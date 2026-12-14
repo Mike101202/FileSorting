@@ -279,7 +279,7 @@ fn launch_opportunity_monitor(
                             eprintln!("Ripple monitor error: {error}");
                         }
                         if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
-                            &rules, &treasury, &mut tracker, &control, &risk_config, &mut order_ledger,
+                            &rules, &treasury, &mut tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
                             &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
                             eprintln!("Opportunity scan error: {error}");
                         }
@@ -369,6 +369,7 @@ fn append_direct_opportunities(
     rules: &BTreeMap<(String, String), MarketRules>,
     treasury: &Treasury,
     tracker: &mut OpportunityTracker,
+    multi_tracker: &mut OpportunityTracker,
     control: &TradeControl,
     risk_config: &RiskConfig,
     order_ledger: &mut OrderLedger,
@@ -485,7 +486,21 @@ fn append_direct_opportunities(
             risk_config.min_net_return_pct,
         );
         for route in routes {
-            append_jsonl(multi_venue_path, &route)?;
+            let signature = route.steps.iter().map(|step| match step {
+                arb14_exchange_sweep::engine::route::MultiVenueRouteStep::Trade {
+                    venue, market, from_asset, to_asset, ..
+                } => format!("T:{venue}:{market}:{from_asset}>{to_asset}"),
+                arb14_exchange_sweep::engine::route::MultiVenueRouteStep::Transfer { transfer } =>
+                    format!("X:{}>{}:{}:{}", transfer.source_venue, transfer.destination_venue,
+                        transfer.asset, transfer.network),
+            }).collect::<Vec<_>>().join("|");
+            let id = format!("{}|{}|{}", route.start_venue, route.start_asset, signature);
+            if let Some(event) = multi_tracker.observe(id, route.net_return_pct, now_ms) {
+                append_jsonl(multi_venue_path, &json!({"event": event, "route": route}))?;
+            }
+        }
+        for closed in multi_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
+            append_jsonl::<OpportunityEvent>(multi_venue_path, &closed)?;
         }
     }
 
@@ -620,6 +635,7 @@ async fn main() -> Result<()> {
         records.sort_by_key(|(book, _)| book.received_at_ms);
         let mut replay_books = BookStore::default();
         let mut replay_tracker = OpportunityTracker::default();
+        let mut replay_multi_tracker = OpportunityTracker::default();
         let mut replay_ripple = RippleEngine::default();
         let mut replay_study = RippleStudy::default();
         let mut replay_orders = OrderLedger::default();
@@ -643,7 +659,7 @@ async fn main() -> Result<()> {
             process_ripple(&book, &assets, &fees, &mut replay_ripple, &mut replay_study,
                 &shock_path, &response_path, now)?;
             append_direct_opportunities(&book, &replay_books, &assets, &fees, &rules, &treasury,
-                &mut replay_tracker, &control, &risk_config, &mut replay_orders,
+                &mut replay_tracker, &mut replay_multi_tracker, &control, &risk_config, &mut replay_orders,
                 &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, now)?;
         }
         eprintln!("Replay complete: {} valid crypto/crypto books accepted from {}; same live calculation path used.", accepted, replay_path.display());
