@@ -123,7 +123,7 @@ pub fn launch_ccxt_feeds(markets:&MarketRegistry,assets:&AssetRegistry,tx:mpsc::
  launch!("cryptocom",stream_cryptocom);
  launch!("kucoin",stream_kucoin);
  launch!("okx",stream_okx);
- for venue in ["bitstamp","coinbase","mexc"] {
+ for venue in ["coinbase","mexc"] {
   let count=markets.subscriptions_for_venue(venue,assets).len();
   if count>0 {
    eprintln!("FEED_PLAN venue={} markets={} mode=UNSUPPORTED_CCXT_MULTI_SYMBOL action=native_adapter_required",
