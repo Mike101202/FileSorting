@@ -12,7 +12,7 @@ This repository contains the market-data collector and the event-driven arbitrag
 - Direct cross-exchange opportunities use full available depth, market rules, fee currency and pre-positioned inventory. Unknown or unverified fees and unverified asset identities block profitability calculations.
 - Same-venue conversion cycles of two to five legs are implemented in the route engine and can be enabled separately with `ARB_ENABLE_CYCLE_SCAN=1`.
 - The ripple engine records price shocks and cross-market/cross-venue response observations independently of the direct arbitrage scanner. Its observations are empirical; no fixed causal relationship is assumed.
-- Append-only JSONL journals preserve market events, opportunity lifetimes, ripple observations and paper-order records for replay and later analysis.
+- Append-only JSONL journals preserve market events (including adapter payloads), opportunity lifetimes, ripple observations and paper-order records for replay and later analysis.
 - Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged.
 
 ## Existing data files
