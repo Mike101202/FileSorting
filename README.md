@@ -1,45 +1,78 @@
-# 14-exchange public order-book sweep (Rust)
+# Multi-exchange crypto arbitrage engine (Rust)
 
-A fresh standalone REST snapshot collector. It uses public market-data endpoints only: no API keys, no account access, and no order placement.
+This repository contains the market-data collector and the event-driven arbitrage engine. The original REST snapshot collector remains available as the historical data baseline; the continuous engine is a separate binary built around the existing exchange catalogue and asset identity work.
 
-## Exchanges configured
+## Operating model
 
-Original comparison venues: Binance, Bybit, Kraken, Bitstamp, CoinJar, Bitget, Coinbase, OKX.
-Added venues: MEXC, Gate.io, KuCoin, Crypto.com Exchange, BTC Markets, Independent Reserve.
+- 13 exchange venues: Binance, Bybit, Bitstamp, Bitget, Coinbase, OKX, Kraken, MEXC, Gate.io, KuCoin, Crypto.com Exchange, CoinJar and BTC Markets.
+- CCXT Pro WebSocket adapters for 11 venues; native WebSocket adapters for CoinJar and BTC Markets.
+- All eligible spot crypto/crypto markets are loaded from the existing normalized catalogue. Stablecoins remain eligible; fiat quote and base currencies are excluded. No fixed coin or quote whitelist is applied by the engine.
+- Per-venue feeds are independent and reconnect independently. The market-data event loop journals snapshots, deltas and adapter faults.
+- Books are sequence/checksum gated where the venue adapter supplies those controls. Invalid or incomplete books are rejected; a sequence gap moves the book to recovery rather than silently accepting corrupted depth.
+- Direct cross-exchange opportunities use full available depth, market rules, fee currency and pre-positioned inventory. Unknown or unverified fees and unverified asset identities block profitability calculations.
+- Same-venue conversion cycles of two to five legs are implemented in the route engine and can be enabled separately with `ARB_ENABLE_CYCLE_SCAN=1`.
+- The ripple engine records price shocks and cross-market/cross-venue response observations independently of the direct arbitrage scanner. Its observations are empirical; no fixed causal relationship is assumed.
+- Append-only JSONL journals preserve market events, opportunity lifetimes, ripple observations and paper-order records for replay and later analysis.
+- Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged.
 
-## Assets / quote currencies
+## Existing data files
 
-BTC, ETH, SOL, XRP, DOGE, ADA, LTC. Quote mapping intentionally mirrors the earlier experiment where possible: USDT on Binance/Bybit/Bitget/OKX/MEXC/Gate/KuCoin/Crypto.com; USD on Kraken/Bitstamp/Coinbase/Independent Reserve; AUD on CoinJar/BTC Markets.
+Keep the collected and normalized JSON files in place. The runtime expects:
 
-## Install and run (Linux)
+- `normalized_market_data/market_eligibility.jsonl`
+- `normalized_market_data/exchange_asset_registry.jsonl`
+- `config/fees.json`
+- `config/treasury.json`
+- `config/trade_control.json`
 
-Install Rust if needed, then:
+Set `ARB_DATA_DIR` if these files are stored outside the repository. The JSONL files are inputs, not disposable build artifacts. The engine does not regenerate or overwrite them.
+
+The asset registry must distinguish candidate ticker matches from verified identity mappings. Do not mark a match verified merely because two exchanges use the same ticker. Wrapped assets, bridged tokens and contract variants need their own identity/chain treatment.
+
+## Fee registry
+
+`config/fees.json` uses a top-level `venues` map. Each venue record supports:
+
+- `taker_rate` and `maker_rate` as decimal fractions (0.001 = 0.10%)
+- `verified` and `fee_currency` (`input`, `output`, `base`, `quote`, or a configured third-token fee)
+- account tier, source, effective dates and version
+- fee rounding increment, minimum fee, third-token conversion rate
+- per-market taker-rate and fee-currency overrides
+
+Do not set `verified: true` until the rate and fee currency are confirmed for the actual account, market and fee tier. Actual fills must be reconciled against these expected fees; the reconciliation ledger is part of the engine model.
+
+## Treasury
+
+`config/treasury.json` stores balances keyed as `VENUE|ASSET`, each with `total`, `available`, `reserved`, `in_flight` and `updated_at_ms`. Direct cross-exchange calculations are inventory-aware: quote currency must be available at the buy venue and base currency at the sell venue. Do not treat a paper/test balance as real inventory.
+
+## Run on Linux
+
+From the repository root:
 
 ```bash
-cd arb14_exchange_sweep
-cargo build --release
-./target/release/arb14_exchange_sweep
+cargo run --release --bin arb_engine
 ```
 
-To take repeated rounds:
+Optional settings:
 
-```bash
-./target/release/arb14_exchange_sweep 10
-```
+- `ARB_DATA_DIR=/path/to/data`
+- `ARB_MIN_NET_RETURN_PCT=0.20`
+- `ARB_SHOCK_THRESHOLD_PCT=0.35`
+- `ARB_ENABLE_CYCLE_SCAN=1` (enables the more expensive same-venue two-to-five-leg route scan)
 
-Each round writes an `orderbooks_<UTC timestamp>.jsonl` file in the current directory. The program prints the first bid/ask and request duration for each parsed book.
+Output is appended beneath `data/`:
 
-## Important limitations
+- `journal/market_events.jsonl`
+- `opportunities/direct.jsonl`
+- `opportunities/cycles.jsonl`
+- `ripple/shocks.jsonl`
+- `ripple/responses.jsonl`
+- `orders/paper_orders.jsonl`
 
-- This is a new implementation, not a continuation of the previous compiled binary. It has not been tested against your account/network in this environment.
-- Exchange APIs and regional access can change. Some endpoints or pair listings may reject a market; those failures are recorded rather than silently treated as valid books.
-- CoinJar, BTC Markets and Independent Reserve response schemas may require adjustment if their current public endpoints differ from the parser assumptions. A returned HTTP 200 is not by itself proof that the parser understood the book; inspect `ok` and the `error` fields.
-- Kraken's response parser extracts the first result object; pair aliases may vary. BTC is mapped to XBT.
-- The initial implementation does not yet calculate cross-exchange arbitrage, fees, AUD/USD/USDT conversions, synchronised WebSocket books, or executable multi-arm allocations. It is a data-collection baseline.
-- REST requests run concurrently but are not simultaneous. Request timestamps and elapsed durations are recorded.
+The JSONL journals are append-only and suitable for independent monitoring, replay and later research. The event journal records exchange timestamps separately from local receive timestamps.
 
-## Output schema
+## Safety and implementation boundary
 
-Each JSONL record includes exchange, coin, quote, request/receive timestamps, elapsed milliseconds, parse status, top bid/ask, parsed depth arrays, error and raw response. Keep the raw response for parser verification and replay.
+This is a market-data, monitoring, replay and paper-accounting engine. It does not place live orders, withdraw funds, transfer assets or read exchange API secrets. Live trading requires a separate execution adapter, account-specific balance and fee reconciliation, venue-specific order-state recovery, and explicit risk approval. Do not enable a live mode by changing a config string; no live order path exists.
 
-A second file, `opportunities_<UTC timestamp>.csv`, lists positive best-ask-to-best-bid differences between different venues for the same coin and same quote currency. These are gross screening candidates only, not confirmed profitable trades: no fees, depth matching, FX conversion, inventory constraints, or latency alignment is applied.
+The original REST collector's JSONL snapshots remain useful for offline replay and baseline comparison. A WebSocket HTTP 101 handshake alone is not considered a market-data feed: a venue is operational only after successful subscription and valid book updates.
