@@ -140,9 +140,14 @@ fn parse_snapshot_record(value: &Value) -> Result<Book> {
         .or_else(|| value.get("bids_top_5")).context("snapshot has no bid depth")?;
     let asks_value = raw.get("asks").filter(|v| v.is_array())
         .or_else(|| value.get("asks_top_5")).context("snapshot has no ask depth")?;
+    // Prefer an explicit body/headers receive timestamp. The original REST
+    // probe records captured_at_utc plus request_elapsed_ms; for those records,
+    // derive the local receive time instead of treating request start as receipt.
+    let captured_at = timestamp_value(value.get("captured_at_utc").unwrap_or(&Value::Null));
+    let elapsed_ms = value.get("request_elapsed_ms").and_then(Value::as_i64).unwrap_or(0);
     let received = timestamp_value(value.get("response_body_received_at_utc").unwrap_or(&Value::Null))
-        .or_else(|| timestamp_value(value.get("captured_at_utc").unwrap_or(&Value::Null)))
         .or_else(|| timestamp_value(value.get("response_headers_received_at_utc").unwrap_or(&Value::Null)))
+        .or_else(|| captured_at.map(|t| t.saturating_add(elapsed_ms)))
         .context("snapshot has no usable local receive timestamp")?;
     let exchange_ts = timestamp_value(value.get("exchange_timestamp_raw").unwrap_or(&Value::Null))
         .filter(|t| *t > 1_000_000_000_000);
@@ -513,4 +518,21 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+
+#[cfg(test)]
+mod replay_timestamp_tests {
+    use super::*;
+    #[test]
+    fn probe_capture_time_is_advanced_by_request_duration() {
+        let value=json!({
+            "exchange":"Binance","market":"BTCUSDT","base":"BTC","quote":"USDT",
+            "captured_at_utc":"2026-12-12T08:10:16.420620Z","request_elapsed_ms":898,
+            "http_status":200,"valid_shape":true,
+            "raw_payload":{"bids":[["100","1"]],"asks":[["101","1"]]}
+        });
+        let book=parse_snapshot_record(&value).unwrap();
+        assert_eq!(book.received_at_ms,1_797_074_217_318);
+    }
 }
