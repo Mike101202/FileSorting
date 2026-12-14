@@ -619,11 +619,16 @@ async fn main() -> Result<()> {
         let mut replay_orders = OrderLedger::default();
         let mut accepted = 0usize;
         for book in records {
+            if book.health != BookHealth::Online { continue; }
             if !markets.eligible(&book.market.venue, &book.market.native_symbol) { continue; }
             if feed_assets.is_fiat(&book.market.venue, &book.market.base)
                 || feed_assets.is_fiat(&book.market.venue, &book.market.quote) { continue; }
             let event = MarketEvent::Snapshot {
-                book: book.clone(), exchange_ts_ms: None, complete: true, checksum_valid: true, raw_payload: None,
+                book: book.clone(),
+                exchange_ts_ms: timestamp_value(value.get("exchange_timestamp_raw").unwrap_or(&Value::Null)),
+                complete: true,
+                checksum_valid: true,
+                raw_payload: Some(value.clone()),
             };
             journal_event(&mut journal, &event)?;
             if replay_books.snapshot(book.clone(), None, true, true).is_err() { continue; }
