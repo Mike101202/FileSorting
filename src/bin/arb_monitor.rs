@@ -46,7 +46,11 @@ async fn main()->Result<()>{
  loop{
   ticker.tick().await;
   let new_books:Vec<Book>=tail.read_new()?;
-  if new_books.is_empty(){continue;}
+  if new_books.is_empty(){
+   let now=chrono::Utc::now().timestamp_millis();
+   for ev in tracker.expire(now,1_500){record(&mut journal,ev,now)?;}
+   continue;
+  }
   for b in new_books{
    if markets.eligible(&b.market.venue,&b.market.native_symbol)&&
       assets.market_is_crypto_crypto(&b.market.venue,&b.market.base,&b.market.quote){
