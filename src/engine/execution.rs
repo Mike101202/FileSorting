@@ -58,6 +58,7 @@ pub fn simulate(book:&Book,side:Side,input:Decimal,fee:&FeePolicy,rules:&MarketR
    charge=calculate_taker_fee(fee,&book.market.base,&book.market.quote,side_name,qty,level.price)?;
   }
   let consumed=match side{Side::BuyBase=>quote,Side::SellBase=>qty};
+  if charge.asset==input_asset&&consumed+charge.amount>remaining{continue;}
   let output=match side{Side::BuyBase=>qty,Side::SellBase=>quote};
   if charge.asset!=input_asset&&charge.asset!=output_asset&&charge.asset!=fee.third_token.clone().unwrap_or_default()
     && !fee.fee_currency.to_ascii_lowercase().starts_with("third:"){
