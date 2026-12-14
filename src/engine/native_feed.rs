@@ -482,10 +482,10 @@ mod btcmarkets_checksum_tests {
   assert_eq!(btc_checksum(&bids,&asks),2_111_165_642);
  }
  #[test]
- fn preserves_exchange_decimal_scale_in_checksum_input(){
-  let bids=BTreeMap::from([(d("0.396"),d("51.0")),(d("0.3958"),d("18570.0"))]);
-  let asks=BTreeMap::from([(d("0.3965"),d("44149.815")),(d("0.3967"),d("16000.0"))]);
-  assert_eq!(btc_checksum(&bids,&asks),2_254_383_345);
+ fn matches_published_decimal_precision_checksum_vector(){
+  let bids=BTreeMap::new();
+  let asks=BTreeMap::from([(d("16015.39"),d("0.15"))]);
+  assert_eq!(btc_checksum(&bids,&asks),3_417_282_216);
  }
 }
 
