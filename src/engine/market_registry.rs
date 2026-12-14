@@ -72,7 +72,7 @@ impl MarketRegistry{
   self.markets.iter().filter(|(_,m)|m.spot&&m.tradable).map(|(k,m)|(k.clone(),m.rules.clone())).collect()
  }
  pub fn subscriptions_for_venue(&self,venue_id:&str,assets:&AssetRegistry)->Vec<MarketSubscription>{
-  self.markets.values().filter(|m|m.venue==venue_id&&m.spot&&m.tradable&&assets.market_is_crypto_crypto(&m.venue,&m.base,&m.quote))
+  self.markets.values().filter(|m|m.venue==venue_id&&m.spot&&m.tradable&&!assets.is_fiat(&m.venue,&m.base)&&!assets.is_fiat(&m.venue,&m.quote))
    .map(|m|{
     let base=ccxt_asset(&m.base);let quote=ccxt_asset(&m.quote);
     MarketSubscription{ccxt_symbol:format!("{base}/{quote}"),market:MarketKey{
