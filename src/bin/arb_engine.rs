@@ -453,11 +453,13 @@ fn append_direct_opportunities(
     rules: &BTreeMap<(String, String), MarketRules>,
     treasury: &Treasury,
     tracker: &mut OpportunityTracker,
+    research_tracker: &mut OpportunityTracker,
     multi_tracker: &mut OpportunityTracker,
     control: &TradeControl,
     risk_config: &RiskConfig,
     order_ledger: &mut OrderLedger,
     out_path: &Path,
+    research_path: &Path,
     cycle_path: &Path,
     order_path: &Path,
     multi_venue_path: &Path,
@@ -531,6 +533,35 @@ fn append_direct_opportunities(
                 }
             }
         }
+
+        // Research-only sizing assumes inventory is already pre-positioned on
+        // both venues, but limits every leg to a fraction of observed depth.
+        // These candidates are never sent to the paper-order ledger.
+        let fractions = env::var("ARB_DEPTH_FRACTIONS")
+            .unwrap_or_else(|_| "0.01,0.05,0.10,0.25,0.50,1.00".into());
+        for raw_fraction in fractions.split(',') {
+            let Ok(fraction) = Decimal::from_str(raw_fraction.trim()) else { continue; };
+            if fraction <= Decimal::ZERO || fraction > Decimal::ONE { continue; }
+            let research_treasury = depth_research_treasury(&relevant, fraction, now_ms);
+            for opportunity in scan_direct(
+                &relevant, &policies, rules, assets, &research_treasury,
+                risk_config.max_book_age_ms, now_ms, risk_config.min_net_return_pct,
+            ) {
+                let id = format!("{}|{}|{}|{}|depth:{}", opportunity.base, opportunity.quote,
+                    opportunity.buy_venue, opportunity.sell_venue, fraction);
+                if let Some(event) = research_tracker.observe(id, opportunity.net_return_pct, now_ms) {
+                    append_jsonl(research_path, &json!({
+                        "event": event,
+                        "opportunity": opportunity,
+                        "inventory_assumption": "prepositioned_visible_depth_only",
+                        "depth_fraction": fraction,
+                    }))?;
+                }
+            }
+        }
+    }
+    for closed in research_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
+        append_jsonl::<OpportunityEvent>(research_path, &closed)?;
     }
     }
 
