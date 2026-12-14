@@ -263,7 +263,7 @@ fn append_direct_opportunities(
     // Same-venue, depth-aware multi-leg cycles are available as a separate,
     // opt-in workload. It is intentionally isolated from the direct scanner so
     // graph expansion cannot delay market-data ingestion.
-    if env::var("ARB_ENABLE_CYCLE_SCAN").as_deref() == Ok("1") {
+    if env::var("ARB_ENABLE_CYCLE_SCAN").ok().as_deref() == Some("1") {
         let venue_books: Vec<Book> = all.into_iter().filter(|b| {
             b.market.venue == changed.market.venue
                 && assets.canonical_crypto(&b.market.venue, &b.market.base).is_some()
