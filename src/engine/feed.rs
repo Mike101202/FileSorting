@@ -5,7 +5,7 @@ use std::{collections::BTreeMap,future::Future,pin::Pin,time::Duration};
 use tokio::sync::mpsc;
 use crate::engine::{Book,BookHealth,Level,MarketKey};
 
-#[derive(Clone,Debug,Serialize,Deserialize)]
+#[derive(Clone,Debug,Eq,PartialEq,Serialize,Deserialize)]
 pub struct LevelUpdate{pub price:Decimal,pub amount:Decimal}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(tag="kind",rename_all="snake_case")]
