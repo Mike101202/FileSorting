@@ -29,14 +29,14 @@ impl EventJournal {
             file.seek(SeekFrom::End(-1))?;
             let mut last = [0u8; 1];
             file.read_exact(&mut last)?;
-            if last[0] != b'\\n' {
+            if last[0] != 10 {
                 let mut truncate_to = 0u64;
                 while position > 0 {
                     let start = position.saturating_sub(8192);
                     file.seek(SeekFrom::Start(start))?;
                     let mut chunk = vec![0u8; (position - start) as usize];
                     file.read_exact(&mut chunk)?;
-                    if let Some(index) = chunk.iter().rposition(|byte| *byte == b'\\n') {
+                    if let Some(index) = chunk.iter().rposition(|byte| *byte == 10) {
                         truncate_to = start + index as u64 + 1;
                         break;
                     }
