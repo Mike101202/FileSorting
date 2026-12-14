@@ -10,6 +10,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     str::FromStr,
     path::{Path, PathBuf},
+    time::Duration,
     sync::atomic::{AtomicU64, Ordering},
 };
 use tokio::sync::mpsc;
@@ -23,6 +24,7 @@ use arb14_exchange_sweep::engine::{
     feed::{BookStore, MarketEvent},
     fees::{FeePolicy, FeeRegistry},
     journal::{EventJournal, JournalEvent},
+    monitor::JsonlTail,
     market_registry::MarketRegistry,
     native_feed::launch_native_feeds,
     opportunity::{OpportunityEvent, OpportunityTracker},
@@ -30,6 +32,7 @@ use arb14_exchange_sweep::engine::{
     risk::{self, RiskConfig},
     ripple::{RippleEngine, RippleResponse, RippleStudy},
     route::find_cycles,
+    reconcile::{FillLedger, ObservedFill},
     treasury::Treasury,
     Book, BookHealth, Level, MarketKey,
 };
@@ -177,6 +180,37 @@ fn load_treasury(path: &Path) -> Result<Treasury> {
 
 fn load_trade_control(path: &Path) -> TradeControl {
     TradeControl::load(path)
+}
+
+
+fn launch_fill_reconciler(input_path: PathBuf, output_path: PathBuf) -> Result<tokio::task::JoinHandle<()>> {
+    if let Some(parent) = input_path.parent() { fs::create_dir_all(parent)?; }
+    OpenOptions::new().create(true).append(true).open(&input_path)?;
+    if let Some(parent) = output_path.parent() { fs::create_dir_all(parent)?; }
+    // The variance file is a deterministic projection of the durable fill
+    // history, so rebuild it at startup and then append newly observed fills.
+    File::create(&output_path)?;
+    let mut tail = JsonlTail::open(&input_path)?;
+    let handle = tokio::spawn(async move {
+        let mut ledger = FillLedger::default();
+        let mut interval = tokio::time::interval(Duration::from_millis(500));
+        loop {
+            interval.tick().await;
+            match tail.read_new::<ObservedFill>() {
+                Ok(fills) => {
+                    for fill in fills {
+                        if let Some(variance) = ledger.ingest(&fill) {
+                            if let Err(error) = append_jsonl(&output_path, &variance) {
+                                eprintln!("Fee reconciliation write failed: {error}");
+                            }
+                        }
+                    }
+                }
+                Err(error) => eprintln!("Trade-history monitor read failed: {error}"),
+            }
+        }
+    });
+    Ok(handle)
 }
 
 fn fee_token_balance(fees: &FeeRegistry, treasury: &Treasury, venue: &str) -> Option<Decimal> {
@@ -400,6 +434,9 @@ async fn main() -> Result<()> {
     let response_path = root.join("data/ripple/responses.jsonl");
     let order_path = root.join("data/orders/paper_orders.jsonl");
     let mut journal = EventJournal::open(&journal_path)?;
+    let fill_history_path = root.join("data/trade_history/fills.jsonl");
+    let fee_variance_path = root.join("data/reconciliation/fee_variances.jsonl");
+    let _fill_reconciler_task = launch_fill_reconciler(fill_history_path, fee_variance_path)?;
 
     // Replay the already-collected REST JSONL through the same BookStore,
     // direct-arbitrage simulator and ripple detector used by live mode.
