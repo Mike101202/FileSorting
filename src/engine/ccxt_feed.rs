@@ -28,13 +28,15 @@ macro_rules! ccxt_streamer{
     let bids:Vec<Level>=ob.bids.iter().filter_map(|[p,q]|level(*p,*q)).collect();
     let asks:Vec<Level>=ob.asks.iter().filter_map(|[p,q]|level(*p,*q)).collect();
     let received=Utc::now().timestamp_millis();
+    // Preserve the complete CCXT-normalised depth in the event journal without
+    // requiring the upstream OrderBook type itself to implement Serialize.
+    let raw_payload=Some(serde_json::json!({
+     "symbol":symbol,"timestamp":ob.timestamp,"nonce":ob.nonce,
+     "bids":bids.clone(),"asks":asks.clone()
+    }));
     let book=Book{market:market.clone(),bids,asks,received_at_ms:received,
      sequence:ob.nonce.and_then(|n|u64::try_from(n).ok()),health:BookHealth::Online};
     let complete=!book.bids.is_empty()&&!book.asks.is_empty();
-    let raw_payload=Some(serde_json::json!({
-     "symbol":symbol,"timestamp":ob.timestamp,"nonce":ob.nonce,
-     "bids":ob.bids,"asks":ob.asks
-    }));
     tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:ob.timestamp,complete,checksum_valid:true,raw_payload}).await
      .map_err(|e|AdapterFault{venue:venue.into(),category:"event_channel_closed".into(),detail:e.to_string()})?;
    }
