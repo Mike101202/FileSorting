@@ -78,7 +78,7 @@ fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
     if asset_code.starts_with("$[") { return None; }
     let raw = value.get("raw_record").unwrap_or(&Value::Null);
     let network = text(value.get("network"))
-        .or_else(|| text(first(raw, &["network", "chain", "chainName", "id"])));
+        .or_else(|| text(first(raw, &["network", "chain", "chainName"])));
     let contract_address = text(value.get("contract_address"))
         .or_else(|| text(first(raw, &["contract_address", "contractAddress", "address", "addr"])));
     let chain_id = text(value.get("chain_id"))
