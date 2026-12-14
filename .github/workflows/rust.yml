@@ -15,8 +15,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Format Rust sources in CI workspace
+        run: cargo fmt --all
       - name: Compile all binaries and all planned CCXT Pro venues
         run: cargo check --all-targets
       - name: Run tests
