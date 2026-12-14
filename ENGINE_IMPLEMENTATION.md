@@ -1,61 +1,99 @@
-# Arbitrage engine — current implementation
+# Integrated crypto arbitrage engine
 
-This branch extends the existing project work; it does not replace the REST collector or raw exchange catalogues.
+This branch extends the existing project and preserves the successful REST collector and its raw data. It is not a replacement collector and does not modify the original catalogues.
 
-## Inputs already produced by the project
+## Existing data now consumed
 
-- orderbooks_*.jsonl: JSONL output from exchange_book_probe; the importer reads the full raw_payload.bids and raw_payload.asks depth, not just the top-five display fields. It also accepts the normalised {market,bids,asks,received_at_ms} shape.
-- normalized_market_data/markets.jsonl: existing 17,351-record market catalogue; used to admit only recognised spot/tradable markets and extract common market constraints.
-- asset_registry.jsonl: explicit exchange-code to canonical-asset mappings. Cross-venue matching is blocked unless identity is marked verified and class is crypto or stablecoin. This prevents ticker-only false matches and excludes fiat/unknown assets.
-- fee_registry.json: account/venue taker rates. Only verified rates with output-asset fee convention are currently admitted by the first simulator.
-- treasury.json: venue-specific available balances. Assets held at different venues are not treated as interchangeable.
+- exchange_book_probe JSONL: importer accepts the original record shape and reads full raw_payload bids/asks, not just the top-five display fields. It also accepts normalised Book JSONL.
+- normalized_market_data/markets.jsonl: existing market catalogue, used for spot/tradable filtering and common amount, price, minimum and maximum constraints.
+- normalized_market_data/exchange_asset_registry.jsonl: existing exchange asset inventory. The collector uses it to exclude known fiat currencies while still collecting unverified crypto assets.
+- asset_registry.jsonl: curated canonical asset registry for arbitrage evaluation. Trading comparisons require identity_verified=true and asset_class crypto or stablecoin. Ticker-only matches are never treated as proof. unit_scale supports exchange denomination differences.
+- fee_registry.json: account/venue fee schedules with market overrides, effective dates, fee currency, third-token conversion, rounding and minimum fee.
+- treasury.json: venue-specific available balances. Balances at different venues are not interchangeable.
 
-Raw catalogues and existing collector output are inputs and should remain immutable.
+## Programs
 
-## Implemented modules
+### market_collector
+
+Starts independent WebSocket feed tasks for the 13 planned venues:
+- CCXT Pro: Binance, Bybit, Bitstamp, Bitget, Coinbase, OKX, Kraken, MEXC, Gate.io, KuCoin and Crypto.com.
+- Native WebSocket: CoinJar and BTC Markets.
+
+The collector writes:
+- data/live_events.jsonl — append-only raw normalised event journal, including separate exchange and local receive timestamps.
+- data/live_books.jsonl — append-only full book snapshots for the independent monitor.
+
+BTC Markets uses orderbookUpdate with sequence and CRC32 checksum validation. CoinJar uses the native_book channel and reconnects/rejoins on a stream failure. CCXT Pro maintains its exchange-specific order books and resynchronisation.
+
+### arb_monitor
+
+A separate process tails complete JSONL records using a byte offset. It evaluates:
+- direct cross-exchange opportunities with verified asset identity, fee policy and pre-positioned inventory at both venues;
+- same-venue cycles of two to five trading legs, using each leg's net output as the next leg's input and checking the starting treasury balance;
+- market shocks, BTC-to-altcoin response timing and cross-venue reaction lags;
+- opportunity open/update/expiry events, including observed duration and best net return.
+
+It writes data/opportunities.jsonl. It does not block the collector.
+
+### arb_engine
+
+Historical monitor/replay mode for the existing exchange_book_probe snapshots. It accepts the original collector JSONL schema and uses the latest book per venue/native market for executable snapshot analysis, while replaying the event history for market-shock detection.
+
+## Engine modules
 
 | Module | Responsibility |
 |---|---|
-| assets | Verified canonical identity, asset class and denomination scale |
-| market_registry | Spot/tradable eligibility and extraction of amount/price increments and minimum/maximum constraints |
-| feed | Normalised snapshot/delta events, local book store, sequence/checksum invalidation and per-venue retry supervisor interface |
-| execution | Decimal depth consumption, individual fills, VWAP, unfilled amount, slippage and market constraints |
-| fees | Versionable fee registry and fail-closed fee verification |
-| direct | Cross-exchange direct opportunity evaluation with verified asset identity and pre-positioned inventory at both venues |
-| route | Same-venue cycles, 2–5 trading legs, using actual simulated output from each preceding leg |
-| treasury | Separate venue/asset balances, reservations and fill balance movements |
-| ripple | Independent up/down market-shock detection |
-| journal / monitor | Append-only JSONL journal and complete-line byte-offset reader |
-| risk | Fail-closed stop, freshness, balance, fee, notional and return gates |
+| assets / market_registry | Asset identity, fiat exclusion, stablecoin inclusion, spot eligibility, native symbol preservation and market rules |
+| ccxt_feed / native_feed / feed | 13 venue feed adapters, bounded event flow, per-venue reconnect, book state, sequence and checksum invalidation |
+| execution / fees | Decimal full-depth execution, per-fill fees in base, quote, input/output or configured third token, VWAP, slippage, market limits and fee-token balance checks |
+| direct | Direct cross-exchange arbitrage, canonical asset equivalence and pre-positioned inventory |
+| route | Same-venue cycles up to five legs with actual depth and fee output |
+| transfer | Explicit network, withdrawal fee, minimum, maximum and delay model; not yet connected to route search |
+| treasury | Venue/asset balances, reservations and fill movements |
+| ripple / opportunity | Market shock detection, BTC-to-alt response study, cross-venue lag, opportunity persistence and expiry |
+| journal / monitor | Append-only JSONL event history and independent complete-line tail reader |
+| risk / orders | Fail-closed risk gate, persistent stop control and paper order lifecycle |
 | reconcile | Fill-ID deduplication and expected-versus-actual fee variance |
 
 ## Research patterns incorporated
 
 - NautilusTrader: event-driven boundaries and deterministic live/replay calculations.
 - Hummingbot: connector isolation, fill deduplication and actual-fee reconciliation.
-- HftBacktest / ABIDES / OrderBookSim: execution realism, depth, latency and replay as separate concerns.
+- HftBacktest, ABIDES and OrderBookSim: execution realism, depth, latency and replay as separate concerns.
 - SteveParadox: Rust spot route scanning and depth-aware triangular paths.
-- AlexSilka: exchange-independent models, Decimal arithmetic, parallel-leg risk and orphan exposure concepts.
+- AlexSilka: exchange-independent models, Decimal arithmetic and parallel-leg risk.
 - rust-orderbook-feed: sequence/checksum invalidation and resynchronisation.
 - Arbitrage Inspector: graph-oriented route discovery.
 
 These are design references, not dependencies copied wholesale.
 
-## Run the current historical monitor
+## Commands
 
-From the repository root, after placing the existing project data/configuration files alongside the checkout:
+Historical snapshot analysis:
 
     cargo run --release --bin arb_engine -- \
       orderbooks_20261212T080000Z.jsonl \
-      fee_registry.json \
-      treasury.json \
-      asset_registry.jsonl \
+      fee_registry.json treasury.json asset_registry.jsonl \
       normalized_market_data/markets.jsonl
 
-Arguments are, in order: book JSONL, fee registry, treasury, verified asset registry, normalised market registry.
+Start live data collection:
 
-The examples fee_registry.example.json, treasury.example.json and asset_registry.example.jsonl are templates only. The example asset mappings are deliberately unverified; do not change that flag until the identity has been checked. The engine will correctly produce no executable cross-venue candidate where fees, identity, market status or balances are unknown.
+    cargo run --release --bin market_collector -- \
+      normalized_market_data/markets.jsonl \
+      normalized_market_data/exchange_asset_registry.jsonl
 
-## Important implementation boundary
+Start the independent live monitor in another terminal:
 
-This is a monitor/replay and simulation engine. It does not submit live orders. The feed supervisor and normalised snapshot/delta contract are present, but the production WebSocket adapters for all 13 venues, REST bootstrap/resync wiring, full fee-currency handling (base/quote/third-token), transfer-aware multi-venue paths, incremental dependency-indexed route recalculation, and live order state machine still need implementation. The existing eight-venue REST feed remains the proven data source and is now directly importable. No handshake-only diagnostic is treated as a market-data feed.
+    cargo run --release --bin arb_monitor -- \
+      data/live_books.jsonl fee_registry.json treasury.json \
+      asset_registry.jsonl normalized_market_data/markets.jsonl
+
+The asset registry supplied to the collector can be unverified because it is only used to exclude known fiat. The registry supplied to arb_engine and arb_monitor must contain verified canonical mappings for every asset that can be traded. Unverified fees or assets fail closed. The example asset registry intentionally has identity_verified=false.
+
+## Safety and current boundary
+
+No live orders are submitted. The default execution mode is monitor-only and stop_new_trades is true.
+
+The WebSocket adapter code has been authored but not yet compile-verified end-to-end against every venue. Exchange subscription limits, native CoinJar payload details and CCXT Pro runtime behaviour still need validation. The BTC Markets CRC32 path is implemented from its published checksum format.
+
+The first route search is same-venue only; transfer edges are modelled but not yet included in multi-venue route search. Route recalculation currently scans the current eligible books rather than using a dependency-indexed incremental graph. The paper order ledger and risk gate are present, but no live order API, exchange credentials, cancel/replace manager or exchange reconciliation loop is enabled.
