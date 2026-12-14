@@ -31,7 +31,11 @@ macro_rules! ccxt_streamer{
     let book=Book{market:market.clone(),bids,asks,received_at_ms:received,
      sequence:ob.nonce.and_then(|n|u64::try_from(n).ok()),health:BookHealth::Online};
     let complete=!book.bids.is_empty()&&!book.asks.is_empty();
-    tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:ob.timestamp,complete,checksum_valid:true}).await
+    let raw_payload=Some(serde_json::json!({
+     "symbol":symbol,"timestamp":ob.timestamp,"nonce":ob.nonce,
+     "bids":ob.bids,"asks":ob.asks
+    }));
+    tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:ob.timestamp,complete,checksum_valid:true,raw_payload}).await
      .map_err(|e|AdapterFault{venue:venue.into(),category:"event_channel_closed".into(),detail:e.to_string()})?;
    }
   }
