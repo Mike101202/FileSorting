@@ -792,7 +792,12 @@ async fn main() -> Result<()> {
     let feed_asset_path = root.join("normalized_market_data/exchange_asset_registry.jsonl");
     let asset_path = root.join("asset_registry.jsonl");
     let fee_path = root.join("config/fees.json");
-    let treasury_path = root.join("config/treasury.json");
+    let assessed_treasury_path = root.join("data/inventory/treasury.json");
+    let treasury_path = if assessed_treasury_path.exists() {
+        assessed_treasury_path
+    } else {
+        root.join("config/treasury.json")
+    };
     let control_path = root.join("config/trade_control.json");
 
     let markets = MarketRegistry::load_jsonl(&market_path)
