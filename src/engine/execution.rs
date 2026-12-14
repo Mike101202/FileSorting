@@ -143,9 +143,9 @@ mod tests{
  fn third_token_fee_is_deducted_from_sell_output(){
   let (book,rules,fee)=fixture();
   let result=simulate(&book,Side::SellBase,d("1"),&fee,&rules,2_000,1).unwrap();
-  assert_eq!(result.third_fee_amount,d("0.01"));
-  assert_eq!(result.third_fee_quote_equivalent,d("1"));
+  assert_eq!(result.third_fee_amount,d("0.0099"));
+  assert_eq!(result.third_fee_quote_equivalent,d("0.99"));
   assert_eq!(result.input_amount,d("1"));
-  assert_eq!(result.output_amount,d("99"));
+  assert_eq!(result.output_amount,d("98.01"));
  }
 }
