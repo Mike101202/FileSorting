@@ -237,7 +237,7 @@ mod multi_venue_tests{
    received_at_ms:10_000,sequence:Some(1),health:crate::engine::BookHealth::Online}
  }
  fn mapping(venue:&str,code:&str,class:AssetClass)->AssetMapping{
-  AssetMapping{venue:venue.into(),exchange_asset_code:code.into(),canonical_asset:code.into(),
+  AssetMapping{venue:venue.into(),exchange_asset_code:code.into(),canonical_asset:code.into(),canonical_asset_id:code.into(),
    asset_class:class,identity_verified:true,unit_scale:Decimal::ONE,contract_address:None,chain:None}
  }
  fn policy()->FeePolicy{FeePolicy{rate:d("0.001"),fee_currency:"output".into(),
