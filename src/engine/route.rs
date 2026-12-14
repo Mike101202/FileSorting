@@ -108,7 +108,7 @@ pub fn find_multi_venue_routes(
  seed:Decimal,
  min_return_pct:Decimal,
 )->Vec<MultiVenueRouteResult>{
- let mut graph:BTreeMap<Node,Vec<MultiEdge<'_>>>=BTreeMap::new();
+ let mut graph: BTreeMap<Node, Vec<MultiEdge<'_>>> = BTreeMap::new();
  let mut start_codes:BTreeMap<Node,(String,Decimal)>=BTreeMap::new();
  for book in books{
   if book.validate(max_age_ms,now_ms).is_err(){continue;}
