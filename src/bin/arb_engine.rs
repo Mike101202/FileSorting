@@ -434,9 +434,6 @@ async fn main() -> Result<()> {
     let response_path = root.join("data/ripple/responses.jsonl");
     let order_path = root.join("data/orders/paper_orders.jsonl");
     let mut journal = EventJournal::open(&journal_path)?;
-    let fill_history_path = root.join("data/trade_history/fills.jsonl");
-    let fee_variance_path = root.join("data/reconciliation/fee_variances.jsonl");
-    let _fill_reconciler_task = launch_fill_reconciler(fill_history_path, fee_variance_path)?;
 
     // Replay the already-collected REST JSONL through the same BookStore,
     // direct-arbitrage simulator and ripple detector used by live mode.
@@ -480,6 +477,10 @@ async fn main() -> Result<()> {
         eprintln!("Replay complete: {} valid crypto/crypto books accepted from {}; same live calculation path used.", accepted, replay_path.display());
         return Ok(());
     }
+
+    let fill_history_path = root.join("data/trade_history/fills.jsonl");
+    let fee_variance_path = root.join("data/reconciliation/fee_variances.jsonl");
+    let _fill_reconciler_task = launch_fill_reconciler(fill_history_path, fee_variance_path)?;
 
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
 
