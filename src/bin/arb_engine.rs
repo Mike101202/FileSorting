@@ -234,6 +234,8 @@ fn launch_opportunity_monitor(
     risk_config: RiskConfig,
     opportunity_path: PathBuf,
     cycle_path: PathBuf,
+    multi_venue_path: PathBuf,
+    transfer_routes: Vec<TransferRoute>,
     shock_path: PathBuf,
     response_path: PathBuf,
     order_path: PathBuf,
@@ -278,7 +280,7 @@ fn launch_opportunity_monitor(
                         }
                         if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
                             &rules, &treasury, &mut tracker, &control, &risk_config, &mut order_ledger,
-                            &opportunity_path, &cycle_path, &order_path, received_at_ms) {
+                            &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
                             eprintln!("Opportunity scan error: {error}");
                         }
                     }
@@ -297,7 +299,7 @@ fn launch_opportunity_monitor(
                             }
                             if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
                                 &rules, &treasury, &mut tracker, &control, &risk_config, &mut order_ledger,
-                                &opportunity_path, &cycle_path, &order_path, received_at_ms) {
+                                &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
                                 eprintln!("Opportunity scan error: {error}");
                             }
                         }
@@ -643,8 +645,8 @@ async fn main() -> Result<()> {
 
     let _opportunity_monitor_task = launch_opportunity_monitor(
         journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), treasury.clone(),
-        control.clone(), risk_config.clone(), opportunity_path, cycle_path, shock_path,
-        response_path, order_path,
+        control.clone(), risk_config.clone(), opportunity_path, cycle_path, multi_venue_path,
+        transfer_routes.clone(), shock_path, response_path, order_path,
     )?;
 
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
