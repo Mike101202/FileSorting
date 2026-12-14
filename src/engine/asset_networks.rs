@@ -1,0 +1,185 @@
+use anyhow::{Context, Result};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{fs::File, io::{BufRead, BufReader}, path::Path, str::FromStr};
+
+use super::{assets::AssetRegistry, transfer::TransferRoute};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AssetNetworkRecord {
+    pub venue: String,
+    pub asset_code: String,
+    pub name: Option<String>,
+    pub network: Option<String>,
+    pub chain_id: Option<String>,
+    pub contract_address: Option<String>,
+    pub deposit_enabled: Option<bool>,
+    pub withdraw_enabled: Option<bool>,
+    pub withdrawal_fee: Option<Decimal>,
+    pub minimum_withdrawal: Option<Decimal>,
+    pub maximum_withdrawal: Option<Decimal>,
+    pub confirmations: Option<u64>,
+    pub processing_time_seconds: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AssetNetworkRegistry {
+    pub records: Vec<AssetNetworkRecord>,
+}
+
+fn venue_id(value: &str) -> String {
+    match value.to_ascii_lowercase().as_str() {
+        "btc markets" | "btcmarkets" => "btcmarkets".into(),
+        "gate.io" | "gateio" => "gate".into(),
+        "crypto.com" | "cryptocom" => "cryptocom".into(),
+        "coinbase exchange" | "coinbase" => "coinbase".into(),
+        other => other.replace(' ', "").replace('.', ""),
+    }
+}
+
+fn first<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    let object = value.as_object()?;
+    keys.iter().find_map(|key| object.get(*key).filter(|v| !v.is_null()))
+}
+
+fn text(value: Option<&Value>) -> Option<String> {
+    value.and_then(|v| v.as_str().map(str::to_owned)
+        .or_else(|| v.as_number().map(|n| n.to_string())))
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn decimal(value: Option<&Value>) -> Option<Decimal> {
+    Decimal::from_str(&text(value)?).ok()
+}
+
+fn flag(value: Option<&Value>) -> Option<bool> {
+    let value = value?;
+    if let Some(b) = value.as_bool() { return Some(b); }
+    let s = value.as_str()?.to_ascii_lowercase();
+    match s.as_str() {
+        "true" | "enabled" | "online" | "active" | "1" | "yes" => Some(true),
+        "false" | "disabled" | "offline" | "inactive" | "0" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn status_flag(raw: &Value, direct: Option<&Value>, positive: &[&str], negative: &[&str]) -> Option<bool> {
+    if let Some(v) = flag(direct) { return Some(v); }
+    if let Some(v) = first(raw, negative).and_then(flag) {
+        if v { return Some(false); }
+    }
+    first(raw, positive).and_then(flag)
+}
+
+fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
+    let venue = text(value.get("exchange"))?;
+    let asset_code = text(value.get("asset_code"))?;
+    let raw = value.get("raw_record").unwrap_or(&Value::Null);
+    let network = text(value.get("network"))
+        .or_else(|| text(first(raw, &["network", "chain", "chainName", "id", "name"])));
+    let contract_address = text(value.get("contract_address"))
+        .or_else(|| text(first(raw, &["contract_address", "contractAddress", "address", "addr"])));
+    let chain_id = text(value.get("chain_id"))
+        .or_else(|| text(first(raw, &["chain_id", "chainId", "network_id"])));
+    let deposit_enabled = status_flag(raw, value.get("deposit_enabled"),
+        &["deposit", "isDepositEnabled", "rechargeable", "deposit_enabled"],
+        &["deposit_disabled"]);
+    let withdraw_enabled = status_flag(raw, value.get("withdraw_enabled"),
+        &["withdrawal", "isWithdrawEnabled", "withdrawable", "withdraw_enabled"],
+        &["withdraw_disabled"]);
+    let withdrawal_fee = decimal(first(raw, &[
+        "withdrawal_fee", "withdrawalFee", "withdrawFee", "withdraw_fee",
+        "withdrawal_fee_amount", "withdrawMinFee",
+    ]));
+    let minimum_withdrawal = decimal(first(raw, &[
+        "withdrawal_minimum_amount", "minWithdrawAmount", "minWithdrawalAmount",
+        "withdrawMinSize", "withdrawalMinSize", "min_withdrawal_amount",
+    ]));
+    let maximum_withdrawal = decimal(first(raw, &[
+        "maxWithdrawAmount", "maxWithdrawalAmount", "maxWithdraw", "max_withdrawal_amount",
+    ]));
+    let confirmations = first(raw, &["withdrawConfirm", "withdrawalConfirmations", "network_confirmations"])
+        .and_then(|v| v.as_u64().or_else(|| text(Some(v)).and_then(|s| s.parse().ok())));
+    let processing_time_seconds = first(raw, &["processing_time_seconds", "processingTimeSeconds", "estimatedWithdrawalSeconds"])
+        .and_then(|v| v.as_u64().or_else(|| text(Some(v)).and_then(|s| s.parse().ok())));
+
+    Some(AssetNetworkRecord {
+        venue: venue_id(&venue),
+        asset_code,
+        name: text(value.get("name")),
+        network,
+        chain_id,
+        contract_address,
+        deposit_enabled,
+        withdraw_enabled,
+        withdrawal_fee,
+        minimum_withdrawal,
+        maximum_withdrawal,
+        confirmations,
+        processing_time_seconds,
+    })
+}
+
+impl AssetNetworkRegistry {
+    pub fn load_jsonl(path: impl AsRef<Path>) -> Result<Self> {
+        let file = File::open(path.as_ref())
+            .with_context(|| format!("open asset network metadata {}", path.as_ref().display()))?;
+        let mut registry = Self::default();
+        for (index, line) in BufReader::new(file).lines().enumerate() {
+            let line = line?;
+            if line.trim().is_empty() { continue; }
+            let value: Value = serde_json::from_str(&line)
+                .with_context(|| format!("decode asset metadata line {}", index + 1))?;
+            if let Some(record) = parse_record(&value) {
+                registry.records.push(record);
+            }
+        }
+        Ok(registry)
+    }
+
+    /// Only produce a transfer route when both venues explicitly support the
+    /// same network, asset identity is verified, and fee/minimum data is present.
+    /// Similar network labels or matching tickers alone are never sufficient.
+    pub fn verified_transfer_routes(&self, assets: &AssetRegistry) -> Vec<TransferRoute> {
+        let mut routes = Vec::new();
+        for source in &self.records {
+            if source.withdraw_enabled != Some(true) { continue; }
+            let Some(network) = source.network.as_deref().filter(|s| !s.is_empty()) else { continue; };
+            let Some(fee) = source.withdrawal_fee else { continue; };
+            let Some(minimum) = source.minimum_withdrawal else { continue; };
+            let Some(canonical) = assets.canonical_crypto(&source.venue, &source.asset_code) else { continue; };
+            for destination in self.records.iter().filter(|candidate| {
+                candidate.venue != source.venue
+                    && candidate.asset_code.eq_ignore_ascii_case(&source.asset_code)
+                    && candidate.deposit_enabled == Some(true)
+                    && candidate.network.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(network))
+                    && match (&source.contract_address, &candidate.contract_address) {
+                        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            }) {
+                let Some(destination_canonical) = assets.canonical_crypto(&destination.venue, &destination.asset_code) else { continue; };
+                if destination_canonical != canonical { continue; }
+                routes.push(TransferRoute {
+                    source_venue: source.venue.clone(),
+                    destination_venue: destination.venue.clone(),
+                    asset: canonical.into(),
+                    network: network.into(),
+                    withdrawal_fee: fee,
+                    minimum,
+                    maximum: source.maximum_withdrawal,
+                    estimated_seconds: source.processing_time_seconds.unwrap_or(0),
+                    enabled: true,
+                    verified: true,
+                });
+            }
+        }
+        routes.sort_by(|a, b| (&a.asset, &a.source_venue, &a.destination_venue, &a.network)
+            .cmp(&(&b.asset, &b.source_venue, &b.destination_venue, &b.network)));
+        routes.dedup_by(|a, b| a.asset == b.asset && a.source_venue == b.source_venue
+            && a.destination_venue == b.destination_venue && a.network == b.network);
+        routes
+    }
+}
