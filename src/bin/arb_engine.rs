@@ -222,6 +222,97 @@ fn load_trade_control(path: &Path) -> TradeControl {
 }
 
 
+
+fn launch_opportunity_monitor(
+    journal_path: PathBuf,
+    assets: AssetRegistry,
+    fees: FeeRegistry,
+    rules: BTreeMap<(String, String), MarketRules>,
+    treasury: Treasury,
+    control: TradeControl,
+    risk_config: RiskConfig,
+    opportunity_path: PathBuf,
+    cycle_path: PathBuf,
+    shock_path: PathBuf,
+    response_path: PathBuf,
+    order_path: PathBuf,
+) -> Result<tokio::task::JoinHandle<()>> {
+    let mut tail = JsonlTail::open_from_end(&journal_path)?;
+    let handle = tokio::spawn(async move {
+        let mut books = BookStore::default();
+        let mut tracker = OpportunityTracker::default();
+        let mut ripple_detector = RippleEngine::default();
+        let mut ripple_study = RippleStudy::default();
+        let mut order_ledger = OrderLedger::default();
+        let mut interval = tokio::time::interval(Duration::from_millis(100));
+        loop {
+            interval.tick().await;
+            let records = match tail.read_new::<JournalEvent>() {
+                Ok(records) => records,
+                Err(error) => {
+                    eprintln!("Opportunity monitor journal read failed: {error}");
+                    continue;
+                }
+            };
+            for record in records {
+                let received_at_ms = record.received_ts_ms;
+                let event: MarketEvent = match serde_json::from_value(record.payload) {
+                    Ok(event) => event,
+                    Err(error) => {
+                        eprintln!("Opportunity monitor rejected journal event {}: {error}", record.event_id);
+                        continue;
+                    }
+                };
+                match event {
+                    MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid } => {
+                        let venue = book.market.venue.clone();
+                        if let Err(error) = books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid) {
+                            books.mark_venue(&venue, BookHealth::Recovering);
+                            eprintln!("Monitor rejected snapshot {venue} {}: {error}", book.market.native_symbol);
+                            continue;
+                        }
+                        if let Err(error) = process_ripple(&book, &assets, &fees, &mut ripple_detector,
+                            &mut ripple_study, &shock_path, &response_path, received_at_ms) {
+                            eprintln!("Ripple monitor error: {error}");
+                        }
+                        if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
+                            &rules, &treasury, &mut tracker, &control, &risk_config, &mut order_ledger,
+                            &opportunity_path, &cycle_path, &order_path, received_at_ms) {
+                            eprintln!("Opportunity scan error: {error}");
+                        }
+                    }
+                    MarketEvent::Delta { market, exchange_ts_ms, received_at_ms: _, sequence,
+                        previous_sequence, bids, asks, checksum_valid } => {
+                        if let Err(error) = books.delta(&market, received_at_ms, exchange_ts_ms,
+                            sequence, previous_sequence, &bids, &asks, checksum_valid) {
+                            books.mark_venue(&market.venue, BookHealth::Recovering);
+                            eprintln!("Monitor book resync required {} {}: {error}", market.venue, market.native_symbol);
+                            continue;
+                        }
+                        if let Some(book) = books.get(&market).cloned() {
+                            if let Err(error) = process_ripple(&book, &assets, &fees, &mut ripple_detector,
+                                &mut ripple_study, &shock_path, &response_path, received_at_ms) {
+                                eprintln!("Ripple monitor error: {error}");
+                            }
+                            if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
+                                &rules, &treasury, &mut tracker, &control, &risk_config, &mut order_ledger,
+                                &opportunity_path, &cycle_path, &order_path, received_at_ms) {
+                                eprintln!("Opportunity scan error: {error}");
+                            }
+                        }
+                    }
+                    MarketEvent::Fault { venue, category, detail, .. } => {
+                        books.mark_venue(&venue, BookHealth::Degraded);
+                        eprintln!("Monitor venue fault {venue} [{category}]: {detail}");
+                    }
+                    MarketEvent::Heartbeat { .. } => {}
+                }
+            }
+        }
+    });
+    Ok(handle)
+}
+
 fn launch_fill_reconciler(input_path: PathBuf, output_path: PathBuf) -> Result<tokio::task::JoinHandle<()>> {
     if let Some(parent) = input_path.parent() { fs::create_dir_all(parent)?; }
     OpenOptions::new().create(true).append(true).open(&input_path)?;
@@ -551,49 +642,33 @@ async fn main() -> Result<()> {
         eprintln!("INFO: treasury is empty. Market data and ripple research run; inventory-funded direct opportunities require config/treasury.json.");
     }
 
-    let mut books = BookStore::default();
-    let mut tracker = OpportunityTracker::default();
-    let mut ripple_detector = RippleEngine::default();
-    let mut ripple_study = RippleStudy::default();
-    let mut order_ledger = OrderLedger::default();
+    let _opportunity_monitor_task = launch_opportunity_monitor(
+        journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), treasury.clone(),
+        control.clone(), risk_config.clone(), opportunity_path, cycle_path, shock_path,
+        response_path, order_path,
+    )?;
+    let mut feed_books = BookStore::default();
 
     while let Some(event) = rx.recv().await {
         journal_event(&mut journal, &event)?;
         match event {
-            MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid, .. } => {
+            MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid } => {
                 let venue = book.market.venue.clone();
-                match books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid) {
-                    Ok(()) => {
-                        let now = Utc::now().timestamp_millis();
-                        process_ripple(&book, &assets, &fees, &mut ripple_detector, &mut ripple_study,
-                            &shock_path, &response_path, now)?;
-                        append_direct_opportunities(&book, &books, &assets, &fees, &rules, &treasury,
-                            &mut tracker, &control, &risk_config, &mut order_ledger,
-                            &opportunity_path, &cycle_path, &order_path, now)?;
-                    }
-                    Err(error) => {
-                        books.mark_venue(&venue, BookHealth::Recovering);
-                        eprintln!("Rejected snapshot {venue} {}: {error}", book.market.native_symbol);
-                    }
+                if let Err(error) = feed_books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid) {
+                    feed_books.mark_venue(&venue, BookHealth::Recovering);
+                    eprintln!("Feed rejected snapshot {venue} {}: {error}", book.market.native_symbol);
                 }
             }
-            MarketEvent::Delta { market, exchange_ts_ms, received_at_ms, sequence, previous_sequence, bids, asks, checksum_valid, .. } => {
-                if let Err(error) = books.delta(&market, received_at_ms, exchange_ts_ms, sequence,
-                    previous_sequence, &bids, &asks, checksum_valid) {
-                    books.mark_venue(&market.venue, BookHealth::Recovering);
-                    eprintln!("Book resync required {} {}: {error}", market.venue, market.native_symbol);
-                } else if let Some(book) = books.get(&market).cloned() {
-                    let now = Utc::now().timestamp_millis();
-                    process_ripple(&book, &assets, &fees, &mut ripple_detector, &mut ripple_study,
-                        &shock_path, &response_path, now)?;
-                    append_direct_opportunities(&book, &books, &assets, &fees, &rules, &treasury,
-                        &mut tracker, &control, &risk_config, &mut order_ledger,
-                        &opportunity_path, &cycle_path, &order_path, now)?;
+            MarketEvent::Delta { market, exchange_ts_ms, received_at_ms, sequence, previous_sequence, bids, asks, checksum_valid } => {
+                if let Err(error) = feed_books.delta(&market, received_at_ms, exchange_ts_ms,
+                    sequence, previous_sequence, &bids, &asks, checksum_valid) {
+                    feed_books.mark_venue(&market.venue, BookHealth::Recovering);
+                    eprintln!("Feed book resync required {} {}: {error}", market.venue, market.native_symbol);
                 }
             }
             MarketEvent::Fault { venue, category, detail, .. } => {
-                books.mark_venue(&venue, BookHealth::Degraded);
-                eprintln!("Venue {venue} fault [{category}]: {detail}");
+                feed_books.mark_venue(&venue, BookHealth::Degraded);
+                eprintln!("Feed venue fault {venue} [{category}]: {detail}");
             }
             MarketEvent::Heartbeat { .. } => {}
         }
