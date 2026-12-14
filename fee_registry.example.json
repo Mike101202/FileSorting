@@ -1,0 +1,5 @@
+{
+  "binance": {"taker_rate":"0.001","maker_rate":"0.001","verified":false,"fee_currency":"output","account_tier":"unverified","source":"replace with account fee schedule"},
+  "bitstamp": {"taker_rate":null,"maker_rate":null,"verified":false,"fee_currency":"output","source":"populate from account"},
+  "coinjar": {"taker_rate":null,"maker_rate":null,"verified":false,"fee_currency":"output","source":"confirm CoinJar Exchange product and account schedule"}
+}
