@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use ccxt_pro::{
     Binance, Bitget, Bitstamp, Bybit, Coinbase, Cryptocom, Gate, Kraken, Kucoin, Mexc, Okx,
     ExchangeRuntime, Params,
@@ -27,113 +27,74 @@ struct SurveyRow {
     detail: String,
 }
 
-fn choose_market(markets: &impl MarketKeys) -> Option<String> {
-    const PREFERRED: &[&str] = &[
-        "BTC/USDT", "BTC/USDC", "BTC/DAI", "BTC/USD1", "ETH/BTC", "XRP/BTC",
-        "LTC/BTC", "ETH/USDT", "ETH/USDC", "XRP/USDT", "LTC/USDT",
-    ];
-    PREFERRED.iter().find(|s| markets.has_market(s)).map(|s| (*s).to_string())
-}
-
-trait MarketKeys {
-    fn has_market(&self, symbol: &str) -> bool;
-}
-
-impl<T> MarketKeys for std::collections::HashMap<String, T> {
-    fn has_market(&self, symbol: &str) -> bool { self.contains_key(symbol) }
-}
-
-impl<T> MarketKeys for indexmap::IndexMap<String, T> {
-    fn has_market(&self, symbol: &str) -> bool { self.contains_key(symbol) }
-}
-
-async fn ccxt_survey<E>(name: &str, mut exchange: E) -> SurveyRow
-where
-    E: ExchangeRuntime,
-{
-    let mut row = SurveyRow {
-        exchange: name.into(), adapter: "CCXT Pro".into(), market: String::new(),
-        market_load_ms: 0, connect_or_first_book_ms: None, updates: 0,
-        average_gap_ms: None, max_gap_ms: None, valid_book_messages: 0,
-        status: "FAILED".into(), detail: String::new(),
-    };
-
-    let load_started = Instant::now();
-    let markets = match timeout(Duration::from_secs(25), exchange.load_markets(false, ())).await {
-        Ok(Ok(markets)) => markets,
-        Ok(Err(e)) => { row.detail = format!("load_markets: {e}"); return row; }
-        Err(_) => { row.detail = "load_markets timed out after 25s".into(); return row; }
-    };
-    row.market_load_ms = load_started.elapsed().as_millis();
-
-    let Some(symbol) = choose_market(&markets) else {
-        row.status = "NO_CRYPTO_CROSS_MARKET".into();
-        row.detail = format!("Loaded {} markets; no preferred crypto/crypto BTC or ETH cross found", markets.len());
-        return row;
-    };
-    row.market = symbol.clone();
-
-    let first_started = Instant::now();
-    let first = timeout(
-        Duration::from_secs(WATCH_TIMEOUT_SECONDS),
-        exchange.watch_order_book(&symbol, Some(10), Params::none()),
-    ).await;
-    match first {
-        Ok(Ok(book)) => {
-            row.connect_or_first_book_ms = Some(first_started.elapsed().as_millis());
-            row.updates = 1;
-            row.valid_book_messages = usize::from(!book.bids.is_empty() && !book.asks.is_empty());
-        }
-        Ok(Err(e)) => { row.detail = format!("watch_order_book({symbol}): {e}"); return row; }
-        Err(_) => { row.detail = format!("No first order-book response within {WATCH_TIMEOUT_SECONDS}s"); return row; }
-    }
-
-    let sample_started = Instant::now();
-    let deadline = sample_started + Duration::from_secs(SAMPLE_SECONDS);
-    let mut last_update = Instant::now();
-    let mut gaps = Vec::<u128>::new();
-
-    while Instant::now() < deadline {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let wait = remaining.min(Duration::from_secs(WATCH_TIMEOUT_SECONDS));
-        match timeout(wait, exchange.watch_order_book(&symbol, Some(10), Params::none())).await {
-            Ok(Ok(book)) => {
-                let now = Instant::now();
-                gaps.push(now.duration_since(last_update).as_millis());
-                last_update = now;
-                row.updates += 1;
-                if !book.bids.is_empty() && !book.asks.is_empty() { row.valid_book_messages += 1; }
-            }
-            Ok(Err(e)) => { row.detail = format!("stream ended after {} updates: {e}", row.updates); break; }
-            Err(_) => {
-                if Instant::now() >= deadline { break; }
-                row.detail = format!("no update for {}s", WATCH_TIMEOUT_SECONDS);
-                break;
-            }
-        }
-    }
-
-    if !gaps.is_empty() {
-        row.average_gap_ms = Some(gaps.iter().sum::<u128>() as f64 / gaps.len() as f64);
-        row.max_gap_ms = gaps.iter().copied().max();
-    }
-    if row.valid_book_messages > 0 {
-        row.status = if row.detail.is_empty() { "LIVE_BOOK_OK".into() } else { "LIVE_BOOK_PARTIAL".into() };
-    } else {
-        row.status = "INVALID_OR_EMPTY_BOOK".into();
-    }
-    if row.detail.is_empty() {
-        row.detail = format!("{SAMPLE_SECONDS}s observation; updates are CCXT watch returns, not exchange event timestamps");
-    }
-    row
-}
-
 macro_rules! run_ccxt {
     ($label:literal, $type:ty) => {{
-        println!("\n{:<15} loading markets and subscribing...", $label);
-        let result = ccxt_survey($label, <$type>::new(None)).await;
-        print_row(&result);
-        result
+        println!("\\n{:<15} loading markets and subscribing...", $label);
+        let result: Result<SurveyRow> = async {
+            let mut exchange = <$type>::new(None);
+            let mut row = SurveyRow {
+                exchange: $label.into(), adapter: "CCXT Pro".into(), market: String::new(),
+                market_load_ms: 0, connect_or_first_book_ms: None, updates: 0,
+                average_gap_ms: None, max_gap_ms: None, valid_book_messages: 0,
+                status: "FAILED".into(), detail: String::new(),
+            };
+            let load_started = Instant::now();
+            let markets = timeout(Duration::from_secs(25), exchange.load_markets(false, ()))
+                .await.map_err(|_| anyhow!("market catalogue timed out after 25s"))??;
+            row.market_load_ms = load_started.elapsed().as_millis();
+            let preferred = ["BTC/USDT","BTC/USDC","BTC/DAI","BTC/USD1","ETH/BTC","XRP/BTC",
+                "LTC/BTC","ETH/USDT","ETH/USDC","XRP/USDT","LTC/USDT"];
+            let symbol = preferred.iter().find(|s| markets.contains_key(**s))
+                .ok_or_else(|| anyhow!("loaded {} markets but found no preferred crypto/crypto test market", markets.len()))?;
+            row.market = (*symbol).to_string();
+
+            let first_started = Instant::now();
+            let first = timeout(Duration::from_secs(WATCH_TIMEOUT_SECONDS),
+                exchange.watch_order_book(symbol, Some(10), Params::none()))
+                .await.map_err(|_| anyhow!("no first book within {WATCH_TIMEOUT_SECONDS}s"))??;
+            row.connect_or_first_book_ms = Some(first_started.elapsed().as_millis());
+            row.updates = 1;
+            if !first.bids.is_empty() && !first.asks.is_empty() { row.valid_book_messages = 1; }
+
+            let deadline = Instant::now() + Duration::from_secs(SAMPLE_SECONDS);
+            let mut last = Instant::now();
+            let mut gaps = Vec::<u128>::new();
+            while Instant::now() < deadline {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                match timeout(remaining.min(Duration::from_secs(WATCH_TIMEOUT_SECONDS)),
+                    exchange.watch_order_book(symbol, Some(10), Params::none())).await {
+                    Ok(Ok(book)) => {
+                        let now = Instant::now();
+                        gaps.push(now.duration_since(last).as_millis());
+                        last = now;
+                        row.updates += 1;
+                        if !book.bids.is_empty() && !book.asks.is_empty() { row.valid_book_messages += 1; }
+                    }
+                    Ok(Err(e)) => { row.detail = format!("stream error after {} updates: {e}", row.updates); break; }
+                    Err(_) => {
+                        if Instant::now() < deadline { row.detail = format!("no update for {WATCH_TIMEOUT_SECONDS}s"); }
+                        break;
+                    }
+                }
+            }
+            if !gaps.is_empty() {
+                row.average_gap_ms = Some(gaps.iter().sum::<u128>() as f64 / gaps.len() as f64);
+                row.max_gap_ms = gaps.iter().copied().max();
+            }
+            row.status = if row.valid_book_messages > 0 {
+                if row.detail.is_empty() { "LIVE_BOOK_OK".into() } else { "LIVE_BOOK_PARTIAL".into() }
+            } else { "INVALID_OR_EMPTY_BOOK".into() };
+            if row.detail.is_empty() { row.detail = format!("{SAMPLE_SECONDS}s observation; CCXT watch returns, not exchange event timestamps"); }
+            Ok(row)
+        }.await;
+        match result {
+            Ok(row) => { print_row(&row); row }
+            Err(e) => {
+                let row = failed_native($label, format!("{e:#}"));
+                print_row(&row);
+                row
+            }
+        }
     }};
 }
 
