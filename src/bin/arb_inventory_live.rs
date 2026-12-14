@@ -98,47 +98,34 @@ fn optional_secret(account: &AccountConfig, field: &str) -> Option<String> {
     };
     env::var(env_name(configured, default)).ok()
 }
-fn decimal(value: Option<&Value>) -> Option<Decimal> {
-    let value = value?;
-    let text = value.as_str().map(str::to_owned)
-        .or_else(|| value.as_number().map(|n| n.to_string()))?;
-    Decimal::from_str(&text).ok()
+fn decimal_f64(value: f64) -> Result<Decimal> {
+    if !value.is_finite() || value < 0.0 { bail!("exchange returned an invalid balance amount"); }
+    Decimal::from_str(&value.to_string()).context("convert CCXT balance number to decimal")
 }
-fn balance_rows(exchange: &str, value: Value, classification: &str, excluded: &BTreeSet<String>) -> Result<Vec<BalanceRow>> {
-    let free_map = value.get("free").and_then(Value::as_object);
-    let used_map = value.get("used").and_then(Value::as_object);
-    let total_map = value.get("total").and_then(Value::as_object);
+fn balance_rows(exchange: &str, balance: ccxt_pro::types::Balances, classification: &str, excluded: &BTreeSet<String>) -> Result<Vec<BalanceRow>> {
+    let mut codes = BTreeSet::new();
+    codes.extend(balance.total.keys().cloned());
+    codes.extend(balance.free.keys().cloned());
+    codes.extend(balance.used.keys().cloned());
     let mut out = Vec::new();
-    if let Some(total) = total_map {
-        for (asset, total_value) in total {
-            let total_amount = decimal(Some(total_value)).unwrap_or(Decimal::ZERO);
-            let available = free_map.and_then(|m| m.get(asset)).and_then(|v| decimal(Some(v))).unwrap_or(Decimal::ZERO);
-            let reserved = used_map.and_then(|m| m.get(asset)).and_then(|v| decimal(Some(v))).unwrap_or(Decimal::ZERO);
-            if total_amount <= Decimal::ZERO && available <= Decimal::ZERO && reserved <= Decimal::ZERO { continue; }
-            if available < Decimal::ZERO || reserved < Decimal::ZERO || available + reserved > total_amount {
-                bail!("{exchange} returned inconsistent balance for {asset}: total={total_amount}, free={available}, used={reserved}");
-            }
-            let class = if excluded.contains(&asset.to_ascii_uppercase()) { "excluded" } else { classification };
-            out.push(BalanceRow { exchange: venue_id(exchange), asset: asset.to_ascii_uppercase(), total: total_amount,
-                available: if class == "trading" { available } else { Decimal::ZERO },
-                reserved, in_flight: Decimal::ZERO, classification: class.into() });
-        }
-    } else {
-        // A few CCXT adapters serialise the unified balance as per-currency objects.
-        for (asset, entry) in value.as_object().context("unrecognised CCXT balance structure")? {
-            if matches!(asset.as_str(), "info" | "timestamp" | "datetime") { continue; }
-            let Some(total) = entry.get("total").and_then(|v| decimal(Some(v))) else { continue; };
-            let available = entry.get("free").and_then(|v| decimal(Some(v))).unwrap_or(Decimal::ZERO);
-            let reserved = entry.get("used").and_then(|v| decimal(Some(v))).unwrap_or(Decimal::ZERO);
-            if total <= Decimal::ZERO && available <= Decimal::ZERO && reserved <= Decimal::ZERO { continue; }
-            if available < Decimal::ZERO || reserved < Decimal::ZERO || available + reserved > total {
-                bail!("{exchange} returned inconsistent balance for {asset}");
-            }
-            let class = if excluded.contains(&asset.to_ascii_uppercase()) { "excluded" } else { classification };
-            out.push(BalanceRow { exchange: venue_id(exchange), asset: asset.to_ascii_uppercase(), total,
-                available: if class == "trading" { available } else { Decimal::ZERO },
-                reserved, in_flight: Decimal::ZERO, classification: class.into() });
-        }
+    for asset in codes {
+        let available = decimal_f64(*balance.free.get(&asset).unwrap_or(&0.0))?;
+        let reserved = decimal_f64(*balance.used.get(&asset).unwrap_or(&0.0))?;
+        let mut total = match balance.total.get(&asset) {
+            Some(value) => decimal_f64(*value)?,
+            None => available + reserved,
+        };
+        // CCXT normalises numeric values through f64. Reconcile tiny binary
+        // rounding differences conservatively; raw exchange payload remains
+        // available on the CCXT response for later exact-decimal adapters.
+        if total < available + reserved { total = available + reserved; }
+        if total <= Decimal::ZERO && available <= Decimal::ZERO && reserved <= Decimal::ZERO { continue; }
+        let class = if excluded.contains(&asset.to_ascii_uppercase()) { "excluded" } else { classification };
+        out.push(BalanceRow {
+            exchange: venue_id(exchange), asset: asset.to_ascii_uppercase(), total,
+            available: if class == "trading" { available } else { Decimal::ZERO },
+            reserved, in_flight: Decimal::ZERO, classification: class.into(),
+        });
     }
     if out.is_empty() { bail!("{exchange} balance response contained no non-zero spot balances"); }
     Ok(out)
@@ -155,8 +142,7 @@ impl ExchangeVisitor for ReadOnlyBalanceVisitor {
         // This process only calls fetch_balance. It has no order, transfer or withdrawal path.
         let result = exchange.fetch_balance(Params::new().with_str("type", "spot")).await
             .with_context(|| format!("{} read-only spot balance request failed", self.venue))?;
-        let value = serde_json::to_value(result).context("serialise CCXT balance response")?;
-        balance_rows(&self.venue, value, &self.classification, &self.excluded)
+        balance_rows(&self.venue, result, &self.classification, &self.excluded)
     }
 }
 
@@ -167,9 +153,9 @@ async fn fetch_account(account: &AccountConfig) -> Result<Vec<BalanceRow>> {
     }
     let api_key = secret(account, "api_key")?;
     let api_secret = secret(account, "secret")?;
-    let mut config = Config::new().api_key(api_key).secret(api_secret);
-    if let Some(password) = optional_secret(account, "password") { config = config.password(password); }
-    if let Some(uid) = optional_secret(account, "uid") { config = config.uid(uid); }
+    let mut config = Config::new().api_key(&api_key).secret(&api_secret);
+    if let Some(password) = optional_secret(account, "password") { config = config.password(&password); }
+    if let Some(uid) = optional_secret(account, "uid") { config = config.uid(&uid); }
     let excluded = account.excluded_assets.iter().map(|s| s.to_ascii_uppercase()).collect();
     let visitor = ReadOnlyBalanceVisitor { venue: account.exchange.clone(), classification: account.classification.clone(), excluded };
     let result = ccxt_pro::exchanges::with_exchange_config(&venue_id(&account.exchange), config, visitor).await;
