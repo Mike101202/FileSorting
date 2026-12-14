@@ -621,7 +621,7 @@ async fn main() -> Result<()> {
             if feed_assets.is_fiat(&book.market.venue, &book.market.base)
                 || feed_assets.is_fiat(&book.market.venue, &book.market.quote) { continue; }
             let event = MarketEvent::Snapshot {
-                book: book.clone(), exchange_ts_ms: None, complete: true, checksum_valid: true, raw_payload: None, raw_payload: None,
+                book: book.clone(), exchange_ts_ms: None, complete: true, checksum_valid: true, raw_payload: None,
             };
             journal_event(&mut journal, &event)?;
             if replay_books.snapshot(book.clone(), None, true, true).is_err() { continue; }
