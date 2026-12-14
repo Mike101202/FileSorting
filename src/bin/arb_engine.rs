@@ -617,6 +617,12 @@ async fn main() -> Result<()> {
     let fee_variance_path = root.join("data/reconciliation/fee_variances.jsonl");
     let _fill_reconciler_task = launch_fill_reconciler(fill_history_path, fee_variance_path)?;
 
+    let _opportunity_monitor_task = launch_opportunity_monitor(
+        journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), treasury.clone(),
+        control.clone(), risk_config.clone(), opportunity_path, cycle_path, shock_path,
+        response_path, order_path,
+    )?;
+
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
 
     // Independent venue tasks: a failure or reconnect at one exchange does not
@@ -642,11 +648,6 @@ async fn main() -> Result<()> {
         eprintln!("INFO: treasury is empty. Market data and ripple research run; inventory-funded direct opportunities require config/treasury.json.");
     }
 
-    let _opportunity_monitor_task = launch_opportunity_monitor(
-        journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), treasury.clone(),
-        control.clone(), risk_config.clone(), opportunity_path, cycle_path, shock_path,
-        response_path, order_path,
-    )?;
     let mut feed_books = BookStore::default();
 
     while let Some(event) = rx.recv().await {
