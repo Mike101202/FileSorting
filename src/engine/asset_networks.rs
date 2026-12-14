@@ -66,10 +66,10 @@ fn flag(value: Option<&Value>) -> Option<bool> {
 
 fn status_flag(raw: &Value, direct: Option<&Value>, positive: &[&str], negative: &[&str]) -> Option<bool> {
     if let Some(v) = flag(direct) { return Some(v); }
-    if let Some(v) = first(raw, negative).and_then(flag) {
+    if let Some(v) = first(raw, negative).and_then(|v| flag(Some(v))) {
         if v { return Some(false); }
     }
-    first(raw, positive).and_then(flag)
+    first(raw, positive).and_then(|v| flag(Some(v)))
 }
 
 fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
@@ -155,6 +155,7 @@ impl AssetNetworkRegistry {
             let Some(fee) = source.withdrawal_fee.map(|value| value * source_scale) else { continue; };
             let Some(minimum) = source.minimum_withdrawal.map(|value| value * source_scale) else { continue; };
             let maximum = source.maximum_withdrawal.map(|value| value * source_scale);
+            let Some(estimated_seconds) = source.processing_time_seconds else { continue; };
             for destination in self.records.iter().filter(|candidate| {
                 candidate.venue != source.venue
                     && candidate.deposit_enabled == Some(true)
