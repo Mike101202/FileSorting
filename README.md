@@ -11,8 +11,8 @@ This repository contains the market-data collector and the event-driven arbitrag
 - Books are sequence/checksum gated where the venue adapter supplies those controls. Invalid or incomplete books are rejected; a sequence gap moves the book to recovery rather than silently accepting corrupted depth.
 - Direct cross-exchange opportunities use full available depth, market rules, fee currency and pre-positioned inventory. Unknown or unverified fees and unverified asset identities block profitability calculations.
 - Same-venue conversion cycles of two to five trading legs are implemented and can be enabled with `ARB_ENABLE_CYCLE_SCAN=1`. A separate cross-venue route search now treats verified withdrawals/deposits as explicit graph edges, prices their fees and delays, and can be enabled with `ARB_ENABLE_TRANSFER_SCAN=1` (up to five trading legs and four transfer hops).
-- The ripple engine records price shocks and cross-market/cross-venue response observations independently of the direct arbitrage scanner. Its observations are empirical; no fixed causal relationship is assumed.
-- Append-only JSONL journals preserve market events (including adapter payloads), opportunity lifetimes, ripple observations and paper-order records for replay and later analysis.
+- The ripple engine is a separate journal consumer from the direct and transfer-aware opportunity monitor. It records per-market shocks even before identity mapping is complete, and only joins cross-market/cross-venue responses when both asset identities are verified. Its observations are empirical; no fixed causal relationship is assumed.
+- Append-only JSONL journals preserve market events (including adapter payloads), exchange and local receive timestamps, sequence context and a monotonic ingest clock. A byte-offset monitor reads complete new events independently; the journal repairs only an incomplete trailing line after a crash.
 - Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged.
 
 ## Existing data files
@@ -54,7 +54,7 @@ From the repository root:
 cargo run --release --bin arb_engine
 ```
 
-To replay the already-collected full-depth REST JSONL snapshots through the same book store, fee simulator and ripple path:
+To replay the already-collected REST JSONL snapshots (all depth returned by each endpoint; some endpoints supplied top-five only) through the same book store, fee simulator and ripple path:
 
 ```bash
 cargo run --release --bin arb_engine -- --replay /path/to/orderbooks_20261212T082020Z.jsonl
@@ -86,7 +86,7 @@ Output is appended beneath `data/`:
 - `trade_history/fills.jsonl` — append-only normalized fills imported from exchange trade history (venue, account, trade/order IDs, market, side, liquidity, quantity, price, actual fee amount/currency, and optional expected fee).
 - `reconciliation/fee_variances.jsonl` — rebuilt from the fill history at startup and updated as new fills arrive; duplicate venue/trade IDs are ignored.
 
-The market event journal is append-only and suitable for independent monitoring, replay and later research. The opportunity/ripple monitor tails only new complete records from the current session; replay is explicit and uses the same calculation functions. Exchange timestamps are stored separately from local receive timestamps.
+The market event journal is append-only and suitable for independent monitoring, replay and later research. The arbitrage monitor and ripple monitor independently tail only new complete records from the current session; replay is explicit and uses the same calculation functions. Exchange timestamps, local receive timestamps and monotonic ingest time are stored separately.
 
 
 ## Actual fills and fee reconciliation
