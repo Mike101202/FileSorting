@@ -151,7 +151,6 @@ impl AssetNetworkRegistry {
             let Some(canonical) = assets.canonical_crypto(&source.venue, &source.asset_code) else { continue; };
             for destination in self.records.iter().filter(|candidate| {
                 candidate.venue != source.venue
-                    && candidate.asset_code.eq_ignore_ascii_case(&source.asset_code)
                     && candidate.deposit_enabled == Some(true)
                     && candidate.network.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(network))
                     && match (&source.contract_address, &candidate.contract_address) {
