@@ -32,31 +32,31 @@ fn venue_id(s: &str) -> String {
  }
 }
 fn selected_source(id: &str, selected: &BTreeSet<String>) -> bool { selected.contains(&venue_id(id)) }
-fn array_path(shape: ResponseShape) -> &'static [&'static str] {
- match shape {
-  ResponseShape::RootArray=>&[],
-  ResponseShape::KeyArray(a)=>&[a],
-  ResponseShape::NestedArray(a,b)=>&[a,b],
-  ResponseShape::ObjectValues(_)=>&[],
- }
-}
 fn rows(body: &Value, shape: ResponseShape) -> Result<Vec<Value>> {
- match shape {
-  ResponseShape::ObjectValues(key)=>body.get(key).and_then(Value::as_object)
-   .map(|m|m.values().cloned().collect()).context("market response object map is missing or invalid"),
-  _=>{
-   let mut at=body;
-   for key in array_path(shape) { at=at.get(*key).with_context(||format!("missing response field {key}"))?; }
-   Ok(at.as_array().context("market response rows are not an array")?.clone())
-  }
- }
+    match shape {
+        ResponseShape::ObjectValues(key) => body.get(key).and_then(Value::as_object)
+            .map(|map| map.values().cloned().collect())
+            .context("market response object map is missing or invalid"),
+        ResponseShape::RootArray => body.as_array().cloned().context("market response is not an array"),
+        ResponseShape::KeyArray(key) => body.get(key).and_then(Value::as_array).cloned()
+            .with_context(|| format!("market response field {key} is not an array")),
+        ResponseShape::NestedArray(first, second) => body.get(first).and_then(|v| v.get(second))
+            .and_then(Value::as_array).cloned()
+            .with_context(|| format!("market response field {first}.{second} is not an array")),
+    }
 }
 fn rows_mut<'a>(body: &'a mut Value, shape: ResponseShape) -> Result<&'a mut Vec<Value>> {
- if matches!(shape,ResponseShape::ObjectValues(_)){bail!("cannot append paginated rows into object-map response");}
- let mut at=body;
- for key in array_path(shape) { at=at.get_mut(*key).with_context(||format!("missing response field {key}"))?; }
- at.as_array_mut().context("market response rows are not an array")
+    match shape {
+        ResponseShape::ObjectValues(_) => bail!("cannot append paginated rows into object-map response"),
+        ResponseShape::RootArray => body.as_array_mut().context("market response is not an array"),
+        ResponseShape::KeyArray(key) => body.get_mut(key).and_then(Value::as_array_mut)
+            .with_context(|| format!("market response field {key} is not an array")),
+        ResponseShape::NestedArray(first, second) => body.get_mut(first).and_then(|v| v.get_mut(second))
+            .and_then(Value::as_array_mut)
+            .with_context(|| format!("market response field {first}.{second} is not an array")),
+    }
 }
+
 fn api_error(body: &Value) -> bool {
  if let Some(code)=body.get("retCode").and_then(Value::as_i64) { if code!=0 {return true;} }
  if let Some(code)=body.get("code") {
