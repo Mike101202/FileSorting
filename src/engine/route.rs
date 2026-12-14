@@ -207,7 +207,7 @@ fn walk_multi(
   };
   if next_amount<=Decimal::ZERO{continue;}
   path.push(step);
-  if next_node==*start&&next_trades>=2{
+  if next_node==*start&&next_trades>=2&&next_transfers>0{
    let pct=(next_amount/initial-Decimal::ONE)*Decimal::from(100);
    if pct>=min_return{
     out.push(MultiVenueRouteResult{start_venue:start.0.clone(),start_asset:start.1.clone(),
