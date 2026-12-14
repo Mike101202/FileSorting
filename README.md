@@ -25,7 +25,7 @@ Keep the collected and normalized JSON files in place. The runtime expects:
 - `config/treasury.json`
 - `config/trade_control.json`
 
-Set `ARB_DATA_DIR` if these files are stored outside the repository. The JSONL files are inputs, not disposable build artifacts. The engine does not regenerate or overwrite them.
+Set `ARB_DATA_DIR` if these files are stored outside the repository (the earlier collector/normaliser data may remain in `~/Downloads/arbitrage/arb14_exchange_sweep`). The JSONL files are inputs, not disposable build artifacts. The engine does not regenerate or overwrite them. The separately collected `asset_metadata_20261214_033555.jsonl` can be supplied with `ARB_ASSET_METADATA`; it is indexed into `data/transfer/` without being treated as proof of asset identity.
 
 The asset registry must distinguish candidate ticker matches from verified identity mappings. Do not mark a match verified merely because two exchanges use the same ticker. Wrapped assets, bridged tokens and contract variants need their own identity/chain treatment.
 
@@ -53,9 +53,18 @@ From the repository root:
 cargo run --release --bin arb_engine
 ```
 
+To replay the already-collected full-depth REST JSONL snapshots through the same book store, fee simulator and ripple path:
+
+```bash
+cargo run --release --bin arb_engine -- --replay /path/to/orderbooks_20261212T082020Z.jsonl
+```
+
+Replay requires the normalized market and asset registries plus fee and treasury configuration under `ARB_DATA_DIR`. It uses the exchange receive timestamps in the snapshot records; older books naturally age out rather than being compared as if they were simultaneous.
+
 Optional settings:
 
 - `ARB_DATA_DIR=/path/to/data`
+- `ARB_ASSET_METADATA=/path/to/asset_metadata_20261214_033555.jsonl`
 - `ARB_MIN_NET_RETURN_PCT=0.20`
 - `ARB_SHOCK_THRESHOLD_PCT=0.35`
 - `ARB_ENABLE_CYCLE_SCAN=1` (enables the more expensive same-venue two-to-five-leg route scan)
