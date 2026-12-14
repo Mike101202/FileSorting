@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod direct;
+pub mod ccxt_feed;
 pub mod execution;
 pub mod feed;
 pub mod fees;
