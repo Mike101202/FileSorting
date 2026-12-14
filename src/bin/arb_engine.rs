@@ -385,7 +385,52 @@ fn launch_ripple_monitor(
     Ok(handle)
 }
 
-fn launch_fill_reconciler(input_path: PathBuf, output_path: PathBuf) -> Result<tokio::task::JoinHandle<()>> {
+
+fn populate_expected_taker_fee(fill: &mut ObservedFill, fees: &FeeRegistry, markets: &MarketRegistry) {
+    if fill.expected_fee.is_some() || !fill.liquidity.eq_ignore_ascii_case("taker") { return; }
+    let venue = venue_id(&fill.venue);
+    let Some(market) = markets.get(&venue, &fill.market) else { return; };
+    let Some(policy) = fees.resolve_taker_research(&venue, &fill.market, fill.received_at_ms, None) else { return; };
+    let side = fill.side.to_ascii_lowercase();
+    let quantity = fill.quantity;
+    let quote_notional = quantity * fill.price;
+    if quantity <= Decimal::ZERO || fill.price <= Decimal::ZERO { return; }
+
+    let fee_currency = policy.fee_currency.to_ascii_lowercase();
+    let (fee_basis, currency) = if fee_currency == "input" {
+        if side == "buy" { (quote_notional, market.quote.clone()) } else if side == "sell" { (quantity, market.base.clone()) } else { return; }
+    } else if fee_currency == "output" {
+        if side == "buy" { (quantity, market.base.clone()) } else if side == "sell" { (quote_notional, market.quote.clone()) } else { return; }
+    } else if fee_currency == "base" || fee_currency == market.base.to_ascii_lowercase() {
+        (quantity, market.base.clone())
+    } else if fee_currency == "quote" || fee_currency == market.quote.to_ascii_lowercase() {
+        (quote_notional, market.quote.clone())
+    } else if fee_currency.starts_with("third:") || policy.third_token.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&policy.fee_currency)) {
+        let Some(token) = policy.third_token.clone() else { return; };
+        let Some(token_per_quote) = policy.third_token_per_quote else { return; };
+        (quote_notional * token_per_quote, token)
+    } else {
+        return;
+    };
+
+    let mut expected = fee_basis * policy.rate;
+    if let Some(increment) = policy.rounding_increment.filter(|v| *v > Decimal::ZERO) {
+        expected = (expected / increment).ceil() * increment;
+    }
+    if let Some(minimum) = policy.minimum_fee.filter(|v| *v > Decimal::ZERO) {
+        expected = expected.max(minimum);
+    }
+    fill.expected_fee = Some(expected);
+    fill.expected_fee_currency = Some(currency);
+    fill.expected_fee_confidence = Some(policy.confidence);
+}
+
+fn launch_fill_reconciler(
+    input_path: PathBuf,
+    output_path: PathBuf,
+    fees: FeeRegistry,
+    markets: MarketRegistry,
+) -> Result<tokio::task::JoinHandle<()>> {
     if let Some(parent) = input_path.parent() { fs::create_dir_all(parent)?; }
     OpenOptions::new().create(true).append(true).open(&input_path)?;
     if let Some(parent) = output_path.parent() { fs::create_dir_all(parent)?; }
@@ -400,7 +445,8 @@ fn launch_fill_reconciler(input_path: PathBuf, output_path: PathBuf) -> Result<t
             interval.tick().await;
             match tail.read_new::<ObservedFill>() {
                 Ok(fills) => {
-                    for fill in fills {
+                    for mut fill in fills {
+                        populate_expected_taker_fee(&mut fill, &fees, &markets);
                         if let Some(variance) = ledger.ingest(&fill) {
                             if let Err(error) = append_jsonl(&output_path, &variance) {
                                 eprintln!("Fee reconciliation write failed: {error}");
@@ -805,7 +851,9 @@ async fn main() -> Result<()> {
 
     let fill_history_path = root.join("data/trade_history/fills.jsonl");
     let fee_variance_path = root.join("data/reconciliation/fee_variances.jsonl");
-    let _fill_reconciler_task = launch_fill_reconciler(fill_history_path, fee_variance_path)?;
+    let _fill_reconciler_task = launch_fill_reconciler(
+        fill_history_path, fee_variance_path, fees.clone(), markets.clone(),
+    )?;
 
     let _opportunity_monitor_task = launch_opportunity_monitor(
         journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), treasury.clone(),
