@@ -32,13 +32,13 @@ async fn main()->Result<()>{
   journal.append(&JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received),
    event_type:event_type.into(),venue:venue.clone(),market:market.clone(),exchange_ts_ms:exchange_ts,received_ts_ms:received,sequence,payload})?;
   let result=match event{
-   MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid}=>{
+   MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid,..}=>{
     let key=book.market.clone();
     match store.snapshot(book,exchange_ts_ms,complete,checksum_valid){
      Ok(())=>store.get(&key).cloned(),Err(e)=>{eprintln!("Rejected snapshot {} {}: {}",key.venue,key.native_symbol,e);None}
     }
    },
-   MarketEvent::Delta{market,exchange_ts_ms,received_at_ms,sequence,previous_sequence,bids,asks,checksum_valid}=>{
+   MarketEvent::Delta{market,exchange_ts_ms,received_at_ms,sequence,previous_sequence,bids,asks,checksum_valid,..}=>{
     match store.delta(&market,received_at_ms,exchange_ts_ms,sequence,previous_sequence,&bids,&asks,checksum_valid){
      Ok(())=>store.get(&market).cloned(),Err(e)=>{eprintln!("Invalidated book {} {}: {}",market.venue,market.native_symbol,e);None}
     }
