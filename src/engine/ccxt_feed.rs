@@ -5,7 +5,7 @@ use std::{collections::BTreeMap,str::FromStr,time::Duration,future::Future};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use ccxt_pro::{ExchangeRuntime,Params};
-use crate::engine::{Book,BookHealth,Level,MarketEvent,MarketSubscription,MarketRegistry,AssetRegistry,feed::AdapterFault};
+use crate::engine::{Book,BookHealth,Level,MarketKey,assets::AssetRegistry,market_registry::{MarketRegistry,MarketSubscription},feed::{MarketEvent,AdapterFault}};
 
 fn level(price:f64,amount:f64)->Option<Level>{
  Some(Level{price:Decimal::from_str(&price.to_string()).ok()?,amount:Decimal::from_str(&amount.to_string()).ok()?})
@@ -15,7 +15,7 @@ macro_rules! ccxt_streamer{
  ($fn_name:ident,$exchange:ty,$venue:literal)=>{
   async fn $fn_name(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>)->std::result::Result<(),AdapterFault>{
    let venue=$venue;
-   let lookup:BTreeMap<String,crate::engine::MarketKey>=subs.iter().map(|s|(s.ccxt_symbol.clone(),s.market.clone())).collect();
+   let lookup:BTreeMap<String,MarketKey>=subs.iter().map(|s|(s.ccxt_symbol.clone(),s.market.clone())).collect();
    let symbols:Vec<String>=lookup.keys().cloned().collect();
    if symbols.is_empty(){return Ok(());}
    let mut exchange=<$exchange>::new(None);
