@@ -97,3 +97,18 @@ No live orders are submitted. The default execution mode is monitor-only and sto
 The WebSocket adapter code has been authored but not yet compile-verified end-to-end against every venue. Exchange subscription limits, native CoinJar payload details and CCXT Pro runtime behaviour still need validation. The BTC Markets CRC32 path is implemented from its published checksum format.
 
 The first route search is same-venue only; transfer edges are modelled but not yet included in multi-venue route search. Route recalculation currently scans the current eligible books rather than using a dependency-indexed incremental graph. The paper order ledger and risk gate are present, but no live order API, exchange credentials, cancel/replace manager or exchange reconciliation loop is enabled.
+
+## Feed capability audit — 14 December 2026
+
+The previous collector launched `watch_order_book_for_symbols` against every CCXT Pro connector. That was not a valid assumption: CCXT documents this method only for a subset of connectors. The collector now starts multiplexed CCXT tasks only for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Bitstamp, Coinbase, Kraken, MEXC and Gate.io are explicitly withheld and emit an `adapter_capability` fault instead of entering a reconnect loop that cannot deliver books. Coinbase documentation names Coinbase International for the multi-symbol method; that is not evidence that the standard Coinbase connector supports it.
+
+The initial multiplexed batch size is 20 markets per connection. It can be changed independently per venue with `ARB_FEED_CHUNK_BINANCE`, `ARB_FEED_CHUNK_BYBIT`, `ARB_FEED_CHUNK_BITGET`, `ARB_FEED_CHUNK_CRYPTOCOM`, `ARB_FEED_CHUNK_KUCOIN` or `ARB_FEED_CHUNK_OKX` (valid range 1–100). These are conservative starting values, not claimed exchange limits. The event channel capacity is configurable with `ARB_EVENT_CHANNEL_CAPACITY` (1,000–500,000; default 50,000).
+
+The collector now:
+- Creates output directories before opening append-only journals.
+- Writes periodic per-venue counters, last-event age, fault count, last fault and validated-book count to `data/feed_health/status.jsonl`.
+- Uses local receive time separately from the exchange timestamp for BTC Markets events.
+- Includes published BTC Markets checksum regression vectors.
+- Uses the CoinJar `native_book:` channel, which is the documented full native order book channel. The 30-second Phoenix heartbeat remains below the documented 45-second timeout.
+
+Important: this is a capability correction and instrumentation pass, not a claim that all 13 venues are now online. The five withheld CCXT venues require venue-specific multiplexed adapters (or a proven alternative multi-subscription API) before they can be enabled. The six CCXT-enabled venues still need actual subscription, message-rate, disconnect and stale-book measurements on the target network. The native BTC Markets and CoinJar protocols also need live validation.
