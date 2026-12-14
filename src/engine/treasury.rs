@@ -14,7 +14,7 @@ pub struct Balance {
 pub struct Treasury { pub balances: BTreeMap<String, Balance> }
 fn venue_id(v:&str)->String{match v.to_ascii_lowercase().as_str(){
  "btc markets"|"btcmarkets"=>"btcmarkets".into(),"gate.io"|"gateio"=>"gate".into(),
- "crypto.com"|"cryptocom"=>"cryptocom".into(),x=>x.replace(' ',"").replace('.',"")
+ "crypto.com"|"cryptocom"=>"cryptocom".into(),"coinbase exchange"|"coinbase"=>"coinbase".into(),x=>x.replace(' ',"").replace('.',"")
 }}
 fn key(venue:&str,asset:&str)->String{format!("{}|{}",venue_id(venue),asset)}
 
