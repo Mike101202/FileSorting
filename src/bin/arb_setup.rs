@@ -1,6 +1,7 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use arb14_exchange_sweep::engine::assets::AssetRegistry;
 use std::{
     collections::BTreeMap,
     env,
@@ -31,6 +32,7 @@ struct SetupReport {
     selected_exchanges: Vec<String>,
     selected_assets: Vec<String>,
     selected_market_count: usize,
+    unverified_market_count: usize,
     per_exchange: BTreeMap<String, ExchangeSummary>,
     missing_assets: Vec<String>,
     source_catalogue: String,
@@ -85,6 +87,9 @@ fn run(root: &Path) -> Result<()> {
     let exchanges: std::collections::BTreeSet<String> = config.exchanges.iter().map(|x| venue_id(x)).collect();
     let assets: std::collections::BTreeSet<String> = config.assets.iter().map(|x| canonical_code(x)).collect();
     let source = root.join("normalized_market_data/markets.jsonl");
+    let identity_path = root.join("normalized_market_data/exchange_asset_registry.jsonl");
+    let identities = AssetRegistry::load_jsonl(&identity_path)
+        .with_context(|| format!("load verified asset identities from {}", identity_path.display()))?;
     let input = File::open(&source).with_context(|| format!("open source catalogue {}", source.display()))?;
     let output_dir = root.join("data/setup");
     fs::create_dir_all(&output_dir)?;
@@ -94,6 +99,7 @@ fn run(root: &Path) -> Result<()> {
     let mut per_exchange: BTreeMap<String, ExchangeSummary> = BTreeMap::new();
     let mut found = std::collections::BTreeSet::new();
     let mut count = 0usize;
+    let mut unverified_market_count = 0usize;
     for (line_no, line) in BufReader::new(input).lines().enumerate() {
         let line = line?;
         if line.trim().is_empty() { continue; }
@@ -107,9 +113,19 @@ fn run(root: &Path) -> Result<()> {
         if row.get("tradable").and_then(Value::as_bool) != Some(true) { continue; }
         let base = text(&row, &["base", "base_asset_code", "base_asset"]).unwrap_or("");
         let quote = text(&row, &["quote", "quote_asset_code", "quote_asset"]).unwrap_or("");
-        if base.is_empty() || quote.is_empty() || is_fiat(base) || is_fiat(quote) { continue; }
-        let base_id = canonical_code(base);
-        let quote_id = canonical_code(quote);
+        if base.is_empty() || quote.is_empty() || is_fiat(base) || is_fiat(quote)
+            || identities.is_fiat(&venue, base) || identities.is_fiat(&venue, quote) { continue; }
+        let Some(base_identity) = identities.canonical_crypto(&venue, base) else {
+            unverified_market_count += 1; continue;
+        };
+        let Some(quote_identity) = identities.canonical_crypto(&venue, quote) else {
+            unverified_market_count += 1; continue;
+        };
+        let base_label = identities.canonical_label(&venue, base).unwrap_or(base);
+        let quote_label = identities.canonical_label(&venue, quote).unwrap_or(quote);
+        let base_id = canonical_code(base_label);
+        let quote_id = canonical_code(quote_label);
+        let _canonical_identity_pair = (base_identity, quote_identity);
         if !assets.contains(&base_id) && !assets.contains(&quote_id) { continue; }
         found.insert(base_id.clone());
         found.insert(quote_id.clone());
@@ -134,6 +150,7 @@ fn run(root: &Path) -> Result<()> {
         selected_exchanges: exchanges.into_iter().collect(),
         selected_assets: assets.into_iter().collect(),
         selected_market_count: count,
+        unverified_market_count,
         per_exchange,
         missing_assets,
         source_catalogue: source.display().to_string(),
@@ -152,7 +169,7 @@ fn run(root: &Path) -> Result<()> {
     html.push_str(&if report.missing_assets.is_empty() { "None".to_string() } else { report.missing_assets.join(", ") });
     html.push_str("</p></body></html>");
     fs::write(output_dir.join("setup_report.html"), html)?;
-    println!("Setup catalogue created: {count} selected spot crypto/crypto markets");
+    println!("Setup catalogue created: {count} verified spot crypto/crypto markets; {unverified_market_count} markets skipped because an asset identity was unverified");
     for (venue, summary) in &report.per_exchange {
         println!("  {venue:14} {:5} markets; assets: {}", summary.markets, summary.assets_found.join(", "));
     }
