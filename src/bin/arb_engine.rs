@@ -5,7 +5,7 @@ use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},str::FromStr};
 use arb14_exchange_sweep::engine::{
  Book,BookHealth,FeeRate,Level,MarketKey,VenueFee,
  execution::MarketRules,fees::FeeRegistry,direct::scan_direct,route::find_cycles,
- ripple::{RippleEngine,RippleConfig},treasury::{Treasury,Balance,BalanceKey},
+ ripple::{RippleEngine,RippleConfig},treasury::Treasury,
  journal::{EventJournal,JournalEvent},
 };
 fn dec(v:&Value)->Result<Decimal>{Ok(Decimal::from_str(v.as_str().unwrap_or(&v.to_string()))?)}
@@ -55,7 +55,12 @@ fn main()->Result<()>{
  let mut ripple=RippleEngine::default();let cfg=RippleConfig::default();
  let mut journal=EventJournal::open("data/market_events.jsonl")?;
  let mut shocks=0usize;
- for b in &books{if let Some(s)=ripple.on_book(b,now,&cfg){shocks+=1;
+ for b in &books{
+  let book_event=JournalEvent{schema:1,event_id:format!("book:{}:{}:{}",b.market.venue,b.market.native_symbol,b.received_at_ms),
+   event_type:"book_snapshot".into(),venue:Some(b.market.venue.clone()),market:Some(b.market.native_symbol.clone()),
+   exchange_ts_ms:None,received_ts_ms:b.received_at_ms,sequence:b.sequence,payload:serde_json::to_value(b)?};
+  journal.append(&book_event)?;
+  if let Some(s)=ripple.on_book(b,now,&cfg){shocks+=1;
   let event=JournalEvent{schema:1,event_id:format!("shock:{}:{}:{}",s.venue,s.market,s.received_ts_ms),
    event_type:"market_shock".into(),venue:Some(s.venue.clone()),market:Some(s.market.clone()),
    exchange_ts_ms:s.exchange_ts_ms,received_ts_ms:s.received_ts_ms,sequence:b.sequence,
