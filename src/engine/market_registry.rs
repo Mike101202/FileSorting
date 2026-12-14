@@ -45,7 +45,7 @@ impl MarketRegistry{
    if ex.is_empty()||symbol.is_empty()||base.is_empty()||quote.is_empty(){continue;}
    let (tradable,status)=is_tradable(&v);
    let rules=MarketRules{
-    amount_step:d(&v,&["amount_step","stepSize","base_increment","baseIncrement","baseSizePrecision","qty_tick_size","qtyStep"]),
+    amount_step:d(&v,&["amount_step","stepSize","base_increment","baseIncrement","qty_tick_size","qtyStep"]),
     price_tick:d(&v,&["price_tick","tickSize","price_increment","priceIncrement","tick_size","price_tick_size"]),
     min_amount:d(&v,&["min_amount","minQty","base_min_size","baseMinSize","minOrderQty","ordermin","minSz","minOrderAmount"]),
     min_cost:d(&v,&["min_cost","minNotional","minFunds","quote_min_size","minOrderAmt","costmin","min_quote_amount","min_order_value"]),
