@@ -27,7 +27,7 @@ fn ccxt_asset(code:&str)->String{match code{
 }}
 fn venue(v:&str)->String{match v.to_ascii_lowercase().as_str(){
  "btc markets"|"btcmarkets"=>"btcmarkets".into(),"gate.io"|"gateio"=>"gate".into(),
- "crypto.com"|"cryptocom"=>"cryptocom".into(),x=>x.replace(' ',"").replace('.',"")
+ "crypto.com"|"cryptocom"=>"cryptocom".into(),"coinbase exchange"|"coinbase"=>"coinbase".into(),x=>x.replace(' ',"").replace('.',"")
 }}
 fn is_spot(v:&Value)->bool{
  let t=s(v,&["market_type","type","inst_type","instType","product_type","category"]).to_ascii_lowercase();
