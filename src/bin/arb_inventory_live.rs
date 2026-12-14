@@ -5,6 +5,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, env, fs, path::PathBuf, str::FromStr};
+use reqwest::Client;
 
 #[derive(Debug, Deserialize)]
 struct Connections {
@@ -146,7 +147,65 @@ impl ExchangeVisitor for ReadOnlyBalanceVisitor {
     }
 }
 
+
+fn json_decimal(row: &Value, keys: &[&str]) -> Option<Decimal> {
+    keys.iter().find_map(|key| {
+        let value = row.get(*key)?;
+        let text = value.as_str().map(str::to_owned)
+            .or_else(|| value.as_number().map(|n| n.to_string()))?;
+        Decimal::from_str(&text).ok()
+    })
+}
+async fn fetch_coinjar_exchange(account: &AccountConfig) -> Result<Vec<BalanceRow>> {
+    if account.account_scope != "spot" { bail!("CoinJar Exchange supports only spot inventory in this collector"); }
+    if !matches!(account.classification.as_str(), "trading" | "reserved" | "excluded") {
+        bail!("CoinJar: invalid classification {}", account.classification);
+    }
+    let token = secret(account, "api_key")?;
+    let client = Client::builder().timeout(std::time::Duration::from_secs(30)).build()?;
+    // CoinJar Exchange's readonly API key scope permits GET requests only.
+    let response = client.get("https://api.exchange.coinjar.com/accounts")
+        .bearer_auth(token).send().await.context("CoinJar Exchange account request failed")?;
+    if !response.status().is_success() { bail!("CoinJar Exchange returned HTTP {}", response.status()); }
+    let body: Value = response.json().await.context("CoinJar Exchange returned invalid JSON")?;
+    let accounts = body.as_array()
+        .or_else(|| body.get("accounts").and_then(Value::as_array))
+        .context("CoinJar Exchange response did not contain an accounts array")?;
+    let excluded: BTreeSet<String> = account.excluded_assets.iter().map(|s| s.to_ascii_uppercase()).collect();
+    let mut rows = Vec::new();
+    for item in accounts {
+        let asset = ["currency", "currency_code", "currencyCode", "asset", "code"]
+            .iter().find_map(|key| item.get(*key).and_then(Value::as_str)).unwrap_or("").to_ascii_uppercase();
+        if asset.is_empty() { bail!("CoinJar Exchange account record has no currency code"); }
+        let total = json_decimal(item, &["balance", "total", "amount", "balance_amount"]);
+        let available = json_decimal(item, &["available_balance", "availableBalance", "available", "free"]);
+        let reserved = json_decimal(item, &["reserved_balance", "reservedBalance", "reserved", "used"]);
+        let (total, available, reserved) = match (total, available, reserved) {
+            (Some(t), Some(a), Some(r)) => (t, a, r),
+            (Some(t), Some(a), None) if t >= a => (t, a, t-a),
+            (Some(t), None, Some(r)) if t >= r => (t, t-r, r),
+            (None, Some(a), Some(r)) => (a+r, a, r),
+            (None, Some(a), None) => (a, a, Decimal::ZERO),
+            _ => bail!("CoinJar Exchange balance record for {asset} lacks enough total/available/reserved fields; refusing to guess"),
+        };
+        if total < Decimal::ZERO || available < Decimal::ZERO || reserved < Decimal::ZERO
+            || available + reserved > total {
+            bail!("CoinJar Exchange returned inconsistent balance for {asset}");
+        }
+        if total == Decimal::ZERO && available == Decimal::ZERO && reserved == Decimal::ZERO { continue; }
+        let class = if excluded.contains(&asset) { "excluded" } else { account.classification.as_str() };
+        rows.push(BalanceRow {
+            exchange: "coinjar".into(), asset, total,
+            available: if class == "trading" { available } else { Decimal::ZERO },
+            reserved, in_flight: Decimal::ZERO, classification: class.into(),
+        });
+    }
+    if rows.is_empty() { bail!("CoinJar Exchange returned no non-zero account balances"); }
+    Ok(rows)
+}
+
 async fn fetch_account(account: &AccountConfig) -> Result<Vec<BalanceRow>> {
+    if venue_id(&account.exchange) == "coinjar" { return fetch_coinjar_exchange(account).await; }
     if account.account_scope != "spot" { bail!("{}: only account_scope=spot is supported; refusing to mix margin/derivatives inventory", account.exchange); }
     if !matches!(account.classification.as_str(), "trading" | "reserved" | "excluded") {
         bail!("{}: invalid classification {}", account.exchange, account.classification);
