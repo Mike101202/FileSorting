@@ -32,7 +32,7 @@ impl BookStore{
   if gap||!checksum_valid{book.health=BookHealth::Recovering;return Err(if gap{"sequence gap; REST resynchronisation required"}else{"checksum failure; REST resynchronisation required"}.into());}
   apply(&mut book.bids,bids,true);apply(&mut book.asks,asks,false);
   book.sequence=sequence.or(book.sequence);book.received_at_ms=received_at_ms;
-  book.validate(i64::MAX,received_at_ms)?;
+  if let Err(e)=book.validate(i64::MAX,received_at_ms){book.health=BookHealth::Recovering;return Err(e);}
   if let Some(m)=self.meta.get_mut(market){m.exchange_ts_ms=exchange_ts_ms;m.checksum_valid=checksum_valid;m.last_sync_ms=received_at_ms;}
   Ok(())
  }
@@ -53,7 +53,7 @@ fn apply(levels:&mut Vec<Level>,updates:&[LevelUpdate],descending:bool){
 pub struct AdapterFault{pub venue:String,pub category:String,pub detail:String}
 pub trait ExchangeAdapter:Send{
  fn venue(&self)->&str;
- fn run<'a>(&'a mut self,tx:mpsc::Sender<MarketEvent>)->Pin<Box<dyn Future<Output=Result<(),AdapterFault>>+Send+'a>>;
+ fn run<'a>(&'a mut self,tx:mpsc::Sender<MarketEvent>)->Pin<Box<dyn Future<Output=std::result::Result<(),AdapterFault>>+Send+'a>>;
 }
 /// One supervisor per venue: a failing adapter never blocks other venue tasks.
 pub async fn supervise<A:ExchangeAdapter+'static>(mut adapter:A,tx:mpsc::Sender<MarketEvent>){
