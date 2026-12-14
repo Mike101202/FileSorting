@@ -325,3 +325,26 @@ mod btcmarkets_checksum_tests {
   assert_eq!(btc_checksum(&bids,&asks),2_254_383_345);
  }
 }
+
+
+#[cfg(test)]
+mod kraken_v2_tests {
+ use super::*;
+ fn d(s:&str)->Decimal{s.parse().unwrap()}
+ #[test]
+ fn checksum_uses_asks_before_bids_and_top_of_book_order(){
+  let bids=BTreeMap::from([(d("0.99"),d("1"))]);
+  let asks=BTreeMap::from([(d("1.01"),d("2"))]);
+  assert_eq!(kraken_checksum(&bids,&asks),629_245_110);
+ }
+ #[test]
+ fn depth_trimming_emits_deletions_for_the_downstream_book(){
+  let mut bids=BTreeMap::from([(d("99"),d("1")),(d("100"),d("1")),(d("101"),d("1"))]);
+  let mut asks=BTreeMap::from([(d("102"),d("1")),(d("103"),d("1")),(d("104"),d("1"))]);
+  let mut bid_updates=Vec::new();let mut ask_updates=Vec::new();
+  trim_kraken_depth(&mut bids,&mut asks,2,&mut bid_updates,&mut ask_updates);
+  assert_eq!(bids.len(),2);assert_eq!(asks.len(),2);
+  assert_eq!(bid_updates,vec![LevelUpdate{price:d("99"),amount:Decimal::ZERO}]);
+  assert_eq!(ask_updates,vec![LevelUpdate{price:d("104"),amount:Decimal::ZERO}]);
+ }
+}
