@@ -405,7 +405,7 @@ fn populate_expected_taker_fee(fill: &mut ObservedFill, fees: &FeeRegistry, mark
         (quantity, market.base.clone())
     } else if fee_currency == "quote" || fee_currency == market.quote.to_ascii_lowercase() {
         (quote_notional, market.quote.clone())
-    } else if fee_currency.starts_with("third:") || policy.third_token.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&policy.fee_currency)) {
+    } else if fee_currency.starts_with("third") || policy.third_token.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&policy.fee_currency)) {
         let Some(token) = policy.third_token.clone() else { return; };
         let Some(token_per_quote) = policy.third_token_per_quote else { return; };
         (quote_notional * token_per_quote, token)
