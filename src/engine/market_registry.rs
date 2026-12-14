@@ -25,13 +25,12 @@ fn is_spot(v:&Value)->bool{
  t=="spot"||t=="ccy_pair"||t=="spot trading"||t=="spot_market"
 }
 fn is_tradable(v:&Value)->(bool,String){
- if let Some(x)=find(v,&["tradable","is_tradable","isTradingAllowed","isSpotTradingAllowed"]).and_then(Value::as_bool){
-  if !x{return(false,"explicit_false".into());}
- }
+ let explicit=find(v,&["tradable","is_tradable","isTradingAllowed","isSpotTradingAllowed"]).and_then(Value::as_bool);
+ if explicit==Some(false){return(false,"explicit_false".into());}
  let status=s(v,&["status","state","trading_status","trade_status","trading"]);
  let st=status.to_ascii_lowercase();
- let ok=if st.is_empty(){find(v,&["enabled","enableTrading"]).and_then(Value::as_bool).unwrap_or(false)}
- else{matches!(st.as_str(),"trading"|"enabled"|"online"|"live"|"tradable"|"active")};
+ let ok=if !st.is_empty(){matches!(st.as_str(),"trading"|"enabled"|"online"|"live"|"tradable"|"active")}
+ else{explicit.or_else(||find(v,&["enabled","enableTrading"]).and_then(Value::as_bool)).unwrap_or(false)};
  (ok,status)
 }
 impl MarketRegistry{
