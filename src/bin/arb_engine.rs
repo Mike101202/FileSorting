@@ -11,7 +11,7 @@ use std::{
     str::FromStr,
     path::{Path, PathBuf},
     time::{Duration, Instant},
-    sync::{OnceLock, atomic::{AtomicU64, Ordering}},
+    sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}},
 };
 use tokio::sync::mpsc;
 
@@ -19,7 +19,7 @@ use arb14_exchange_sweep::engine::{
     asset_networks::AssetNetworkRegistry,
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
-    direct::scan_direct,
+    direct::{scan_direct, DirectOpportunity},
     execution::MarketRules,
     feed::{BookStore, MarketEvent},
     fees::{FeePolicy, FeeRegistry},
@@ -40,6 +40,8 @@ use arb14_exchange_sweep::engine::{
 
 static EVENT_ID: AtomicU64 = AtomicU64::new(1);
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
+static DIRECT_BEST: OnceLock<Mutex<BTreeMap<(String, String), (i64, Option<DirectOpportunity>)>>> = OnceLock::new();
+static LAST_STATUS_PRINT_MS: AtomicU64 = AtomicU64::new(0);
 
 fn monotonic_ns() -> u64 {
     PROCESS_START.get_or_init(Instant::now).elapsed().as_nanos().min(u64::MAX as u128) as u64
@@ -512,6 +514,39 @@ fn depth_research_treasury(books: &[Book], fraction: Decimal, now_ms: i64) -> Tr
     treasury
 }
 
+
+/// Maintain a tiny per-asset-pair best-candidate cache and print a throttled
+/// one-line status. This is deliberately outside the feed ingestion path.
+fn update_and_print_best(opportunity: Option<DirectOpportunity>, base: &str, quote: &str, now_ms: i64, max_age_ms: i64) {
+    let cache = DIRECT_BEST.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert((base.to_owned(), quote.to_owned()), (now_ms, opportunity));
+        cache.retain(|_, (seen, _)| now_ms.saturating_sub(*seen) <= max_age_ms.saturating_mul(3));
+    } else {
+        return;
+    }
+
+    let previous = LAST_STATUS_PRINT_MS.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(previous as i64) < 1_000
+        || LAST_STATUS_PRINT_MS.compare_exchange(previous, now_ms.max(0) as u64, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return;
+    }
+
+    let best = cache.lock().ok().and_then(|cache| {
+        cache.values().filter_map(|(_, candidate)| candidate.as_ref())
+            .max_by(|a, b| a.net_return_pct.cmp(&b.net_return_pct)).cloned()
+    });
+    match best {
+        Some(best) => print!(
+            "\r\x1b[2KBEST NET: {} {} | BUY {} ({}) -> SELL {} ({}) | size {} | net {} {} | +{}%",
+            best.base, best.quote, best.buy_venue, best.buy.symbol, best.sell_venue,
+            best.sell.symbol, best.base_quantity, best.profit, best.quote, best.net_return_pct
+        ),
+        None => print!("\r\x1b[2KNo currently viable direct arbitrage opportunity (waiting for fresh, verified books and fee/inventory coverage)."),
+    }
+    let _ = std::io::stdout().flush();
+}
+
 fn append_direct_opportunities(
     changed: &Book,
     store: &BookStore,
@@ -561,6 +596,8 @@ fn append_direct_opportunities(
             &relevant, &policies, rules, assets, treasury,
             risk_config.max_book_age_ms, now_ms, risk_config.min_net_return_pct,
         );
+        let pair_best = opportunities.first().cloned();
+        update_and_print_best(pair_best, &base_id, &quote_id, now_ms, risk_config.max_book_age_ms);
 
         for opportunity in opportunities {
             let id = format!("{}|{}|{}|{}", opportunity.base, opportunity.quote,
