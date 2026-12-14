@@ -2,7 +2,7 @@ use anyhow::{Context,Result};
 use rust_decimal::Decimal;
 use serde_json::Value;
 use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},path::Path};
-use super::execution::MarketRules;
+use super::{execution::MarketRules,assets::AssetRegistry,MarketKey};
 
 #[derive(Clone,Debug)]
 pub struct MarketRecord{
@@ -18,7 +18,7 @@ fn find<'a>(v:&'a Value,keys:&[&str])->Option<&'a Value>{
 }
 fn s(v:&Value,keys:&[&str])->String{find(v,keys).and_then(|x|x.as_str().map(str::to_owned).or_else(||x.as_bool().map(|b|b.to_string()))).unwrap_or_default()}
 fn d(v:&Value,keys:&[&str])->Option<Decimal>{find(v,keys).and_then(|x|x.as_str().map(str::to_owned).or_else(||x.as_number().map(|n|n.to_string()))).and_then(|x|x.parse().ok())}
-fn venue(v:&str)->String{match v.to_ascii_lowercase().as_str(){"btc markets"|"btcmarkets"=>"btcmarkets".into(),"gate.io"|"gateio"=>"gate".into(),"crypto.com"|"cryptocom"=>"cryptocom".into(),x=>x.replace(' ',"").replace('.',"")}}
+fn ccxt_asset(code:&str)->String{match code{"XBT"|"XXBT"=>"BTC".into(),"XETH"=>"ETH".into(),"ZEUR"=>"EUR".into(),"ZUSD"=>"USD".into(),"ZAUD"=>"AUD".into(),"ZGBP"=>"GBP".into(),"ZJPY"=>"JPY".into(),"ZCAD"=>"CAD".into(),_=>code.into()}}\nfn venue(v:&str)->String{match v.to_ascii_lowercase().as_str(){"btc markets"|"btcmarkets"=>"btcmarkets".into(),"gate.io"|"gateio"=>"gate".into(),"crypto.com"|"cryptocom"=>"cryptocom".into(),x=>x.replace(' ',"").replace('.',"")}}
 fn is_spot(v:&Value)->bool{
  let t=s(v,&["market_type","type","inst_type","instType","product_type","category"]).to_ascii_lowercase();
  if t.is_empty(){return find(v,&["spot"]).and_then(Value::as_bool).unwrap_or(false);}
@@ -60,6 +60,15 @@ impl MarketRegistry{
  pub fn eligible(&self,venue:&str,symbol:&str)->bool{self.get(venue,symbol).map(|m|m.spot&&m.tradable).unwrap_or(false)}
  pub fn rules_map(&self)->BTreeMap<(String,String),MarketRules>{
   self.markets.iter().filter(|(_,m)|m.spot&&m.tradable).map(|(k,m)|(k.clone(),m.rules.clone())).collect()
+ }
+
+ pub fn subscriptions_for_venue(&self,venue_id:&str,assets:&AssetRegistry)->Vec<MarketSubscription>{
+  self.markets.values().filter(|m|m.venue==venue_id&&m.spot&&m.tradable&&assets.market_is_crypto_crypto(&m.venue,&m.base,&m.quote))
+   .map(|m|{
+    let base=ccxt_asset(&m.base);let quote=ccxt_asset(&m.quote);
+    MarketSubscription{ccxt_symbol:format!("{base}/{quote}"),market:MarketKey{
+     venue:m.venue.clone(),native_symbol:m.native_symbol.clone(),base:m.base.clone(),quote:m.quote.clone()}}
+   }).collect()
  }
  pub fn len(&self)->usize{self.markets.len()}
 }
