@@ -15,6 +15,8 @@ struct FeedStatus {
  last_event_ms:Option<i64>,
  last_book_ms:Option<i64>,
  last_heartbeat_ms:Option<i64>,
+ last_report_ms:Option<i64>,
+ last_report_messages:u64,
  last_fault:Option<String>,
 }
 
@@ -89,14 +91,21 @@ async fn main()->Result<()>{
    }
    _=ticker.tick()=>{
     let now=chrono::Utc::now().timestamp_millis();
-    for (venue,s) in &status{
+    for (venue,s) in &mut status{
      let book_count=store.count_venue(venue);
      let stale_books=store.count_stale_venue(venue,now,2_000);
+     let messages=s.snapshots.saturating_add(s.deltas);
+     let messages_per_second=s.last_report_ms.map(|last|{
+      let elapsed=now.saturating_sub(last).max(1) as f64/1000.0;
+      messages.saturating_sub(s.last_report_messages) as f64/elapsed
+     });
+     s.last_report_ms=Some(now);s.last_report_messages=messages;
      let row=serde_json::json!({
       "captured_at_ms":now,"venue":venue,"snapshots":s.snapshots,"deltas":s.deltas,
       "faults":s.faults,"last_event_ms":s.last_event_ms,
       "last_book_ms":s.last_book_ms,"seconds_since_last_book":s.last_book_ms.map(|t|now.saturating_sub(t)/1000),
       "last_heartbeat_ms":s.last_heartbeat_ms,"seconds_since_heartbeat":s.last_heartbeat_ms.map(|t|now.saturating_sub(t)/1000),
+      "messages_per_second":messages_per_second,
       "last_fault":s.last_fault,"validated_books":book_count,"stale_books_over_2s":stale_books
      });
      serde_json::to_writer(&mut health,&row)?;
