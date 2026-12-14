@@ -107,6 +107,7 @@ The initial multiplexed batch size is 20 markets per connection. It can be chang
 
 The collector now:
 - Uses a native Kraken v2 multiplexed L2 book adapter (depth 100) with per-symbol snapshots, incremental updates, top-10 CRC32 validation and explicit depth trimming.
+- Uses Gate.io's native spot.order_book channel for 100-level full snapshots at the 100 ms update interval, multiplexing multiple pair subscriptions over each connection.
 - Creates output directories before opening append-only journals.
 - Writes periodic per-venue counters, last-event age, fault count, last fault and validated-book count to `data/feed_health/status.jsonl`.
 - Uses local receive time separately from the exchange timestamp for BTC Markets events.
