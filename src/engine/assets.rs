@@ -21,8 +21,8 @@ fn venue_id(v:&str)->String{match v.to_ascii_lowercase().as_str(){
  "crypto.com"|"cryptocom"=>"cryptocom".into(),x=>x.replace(' ',"").replace('.',"")
 }}
 fn parse_class(v:&str)->AssetClass{match v.to_ascii_lowercase().as_str(){
- "crypto"|"coin"|"native"=>"crypto".parse().map(|_|AssetClass::Crypto).unwrap_or(AssetClass::Unknown),
- "stablecoin"|"stable_coin"=>"stablecoin".parse().map(|_|AssetClass::Stablecoin).unwrap_or(AssetClass::Unknown),
+ "crypto"|"coin"|"native"=>AssetClass::Crypto,
+ "stablecoin"|"stable_coin"=>AssetClass::Stablecoin,
  "fiat"|"fiat_currency"=>AssetClass::Fiat,"tokenized"|"wrapped"=>AssetClass::Tokenized,_=>AssetClass::Unknown
 }}
 impl AssetRegistry{
