@@ -239,6 +239,7 @@ fn launch_opportunity_monitor(
     control: TradeControl,
     risk_config: RiskConfig,
     opportunity_path: PathBuf,
+    research_path: PathBuf,
     cycle_path: PathBuf,
     multi_venue_path: PathBuf,
     transfer_routes: Vec<TransferRoute>,
@@ -248,6 +249,7 @@ fn launch_opportunity_monitor(
     let handle = tokio::spawn(async move {
         let mut books = BookStore::default();
         let mut tracker = OpportunityTracker::default();
+        let mut research_tracker = OpportunityTracker::default();
         let mut multi_tracker = OpportunityTracker::default();
         let mut order_ledger = OrderLedger::default();
         let mut interval = tokio::time::interval(Duration::from_millis(100));
@@ -278,8 +280,8 @@ fn launch_opportunity_monitor(
                             continue;
                         }
                         if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
-                            &rules, &treasury, &mut tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
-                            &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
+                            &rules, &treasury, &mut tracker, &mut research_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
+                            &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
                             eprintln!("Opportunity scan error: {error}");
                         }
                     }
@@ -293,8 +295,8 @@ fn launch_opportunity_monitor(
                         }
                         if let Some(book) = books.get(&market).cloned() {
                             if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
-                                &rules, &treasury, &mut tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
-                                &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
+                                &rules, &treasury, &mut tracker, &mut research_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
+                                &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
                                 eprintln!("Opportunity scan error: {error}");
                             }
                         }
@@ -725,6 +727,7 @@ async fn main() -> Result<()> {
 
     let journal_path = root.join("data/journal/market_events.jsonl");
     let opportunity_path = root.join("data/opportunities/direct.jsonl");
+    let direct_research_path = root.join("data/opportunities/direct_research.jsonl");
     let cycle_path = root.join("data/opportunities/cycles.jsonl");
     let multi_venue_path = root.join("data/opportunities/multi_venue.jsonl");
     let shock_path = root.join("data/ripple/shocks.jsonl");
@@ -755,6 +758,7 @@ async fn main() -> Result<()> {
         records.sort_by_key(|(book, _)| book.received_at_ms);
         let mut replay_books = BookStore::default();
         let mut replay_tracker = OpportunityTracker::default();
+        let mut replay_research_tracker = OpportunityTracker::default();
         let mut replay_multi_tracker = OpportunityTracker::default();
         let mut replay_ripple = RippleEngine::default();
         let mut replay_study = RippleStudy::default();
@@ -779,8 +783,8 @@ async fn main() -> Result<()> {
             process_ripple(&book, &assets, &fees, &mut replay_ripple, &mut replay_study,
                 &shock_path, &response_path, now)?;
             append_direct_opportunities(&book, &replay_books, &assets, &fees, &rules, &treasury,
-                &mut replay_tracker, &mut replay_multi_tracker, &control, &risk_config, &mut replay_orders,
-                &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, now)?;
+                &mut replay_tracker, &mut replay_research_tracker, &mut replay_multi_tracker, &control, &risk_config, &mut replay_orders,
+                &opportunity_path, &direct_research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, now)?;
         }
         eprintln!("Replay complete: {} valid crypto/crypto books accepted from {}; same live calculation path used.", accepted, replay_path.display());
         return Ok(());
@@ -792,7 +796,7 @@ async fn main() -> Result<()> {
 
     let _opportunity_monitor_task = launch_opportunity_monitor(
         journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), treasury.clone(),
-        control.clone(), risk_config.clone(), opportunity_path, cycle_path, multi_venue_path,
+        control.clone(), risk_config.clone(), opportunity_path, direct_research_path, cycle_path, multi_venue_path,
         transfer_routes.clone(), order_path,
     )?;
     let _ripple_monitor_task = launch_ripple_monitor(
