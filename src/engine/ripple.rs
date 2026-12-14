@@ -44,3 +44,53 @@ impl RippleEngine {
     }
     pub fn tracked_markets(&self) -> usize { self.previous.len() }
 }
+
+
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct RippleResponse{
+ pub response_type:String,pub root_venue:String,pub root_market:String,
+ pub target_venue:String,pub target_market:String,pub lag_ms:i64,
+ pub root_change_pct:Decimal,pub target_change_pct:Decimal,
+ pub expected_relation:String,pub actual_relation:String,
+ pub root_fee_rate:Option<Decimal>,pub target_fee_rate:Option<Decimal>,
+}
+#[derive(Clone)]
+struct TimedShock{shock:Shock,base:String,quote:String,fee_rate:Option<Decimal>}
+#[derive(Default)]
+pub struct RippleStudy{recent:Vec<TimedShock>}
+impl RippleStudy{
+ pub fn ingest(&mut self,shock:Shock,base:&str,quote:&str,fee_rate:Option<Decimal>,window_ms:i64)->Vec<RippleResponse>{
+  let now=shock.received_ts_ms;
+  self.recent.retain(|x|now.saturating_sub(x.shock.received_ts_ms)<=window_ms&&now>=x.shock.received_ts_ms);
+  let mut out=Vec::new();
+  let stable=matches!(quote,"USDT"|"USDC"|"DAI"|"FDUSD"|"TUSD"|"USDE"|"USDS"|"USD1"|"PYUSD");
+  if base=="BTC"&&stable{
+   self.recent.push(TimedShock{shock:shock.clone(),base:base.into(),quote:quote.into(),fee_rate});
+  }else{
+   // BTC-denominated altcoin markets should often move inversely to a BTC/stablecoin shock.
+   if quote=="BTC"&&base!="BTC"{
+    if let Some(root)=self.recent.iter().filter(|r|r.base=="BTC"&&now>=r.shock.received_ts_ms)
+      .min_by_key(|r|now-r.shock.received_ts_ms){
+     let expected=if root.shock.direction=="up"{"down"}else{"up"};
+     out.push(RippleResponse{response_type:"btc_to_alt_btc_pair".into(),root_venue:root.shock.venue.clone(),
+      root_market:root.shock.market.clone(),target_venue:shock.venue.clone(),target_market:shock.market.clone(),
+      lag_ms:now-root.shock.received_ts_ms,root_change_pct:root.shock.change_pct,target_change_pct:shock.change_pct,
+      expected_relation:expected.into(),actual_relation:shock.direction.clone(),
+      root_fee_rate:root.fee_rate,target_fee_rate:fee_rate});
+    }
+   }
+   // Compare the same canonical market's response time between venues. This is the
+   // empirical basis for testing whether higher-fee venues react later.
+   if let Some(root)=self.recent.iter().filter(|r|r.base==base&&r.quote==quote&&r.shock.venue!=shock.venue&&r.shock.direction==shock.direction)
+     .min_by_key(|r|now.saturating_sub(r.shock.received_ts_ms)){
+    out.push(RippleResponse{response_type:"cross_venue_lag".into(),root_venue:root.shock.venue.clone(),
+     root_market:root.shock.market.clone(),target_venue:shock.venue.clone(),target_market:shock.market.clone(),
+     lag_ms:now-root.shock.received_ts_ms,root_change_pct:root.shock.change_pct,target_change_pct:shock.change_pct,
+     expected_relation:"same_direction".into(),actual_relation:shock.direction.clone(),
+     root_fee_rate:root.fee_rate,target_fee_rate:fee_rate});
+   }
+   self.recent.push(TimedShock{shock,base:base.into(),quote:quote.into(),fee_rate});
+  }
+  out
+ }
+}
