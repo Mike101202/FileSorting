@@ -86,11 +86,12 @@ async fn main()->Result<()>{
     let now=chrono::Utc::now().timestamp_millis();
     for (venue,s) in &status{
      let book_count=store.count_venue(venue);
+     let stale_books=store.count_stale_venue(venue,now,2_000);
      let row=serde_json::json!({
       "captured_at_ms":now,"venue":venue,"snapshots":s.snapshots,"deltas":s.deltas,
       "faults":s.faults,"last_event_ms":s.last_event_ms,
       "seconds_since_last_event":s.last_event_ms.map(|t|now.saturating_sub(t)/1000),
-      "last_fault":s.last_fault,"validated_books":book_count
+      "last_fault":s.last_fault,"validated_books":book_count,"stale_books_over_2s":stale_books
      });
      serde_json::to_writer(&mut health,&row)?;
      health.write_all(b"\n")?;
