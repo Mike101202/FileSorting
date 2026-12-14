@@ -5,7 +5,7 @@ use crate::engine::{execution::{simulate,Conversion,MarketRules,Side},fees::FeeP
 
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct RouteResult{
- pub start_asset:String,pub input_amount:Decimal,pub output_amount:Decimal,
+ pub venue:String,pub start_asset:String,pub input_amount:Decimal,pub output_amount:Decimal,
  pub net_return_pct:Decimal,pub conversions:Vec<Conversion>,
 }
 #[derive(Clone)]
@@ -29,6 +29,9 @@ pub fn find_cycles(books:&[Book],fees:&BTreeMap<(String,String),FeePolicy>,
  for (venue,edges) in venues{
   let assets:BTreeSet<String>=edges.iter().map(|e|e.from.clone()).collect();
   for start in assets{
+   let available=treasury.available(&venue,&start);
+   if available<=Decimal::ZERO{continue;}
+   let route_seed=seed.min(available);
    let mut path=Vec::new();let mut used=BTreeSet::new();used.insert(start.clone());
    walk(&venue,&start,&start,route_seed,&edges,fees,rules,max_age_ms,now_ms,max_legs.clamp(2,5),
     min_return_pct,&mut path,&mut used,&mut out);
