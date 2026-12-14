@@ -241,7 +241,7 @@ mod multi_venue_tests{
    asset_class:class,identity_verified:true,unit_scale:Decimal::ONE,contract_address:None,chain:None}
  }
  fn policy()->FeePolicy{FeePolicy{rate:d("0.001"),fee_currency:"output".into(),
-  rounding_increment:None,minimum_fee:None,third_token:None,third_token_per_quote:None,available_fee_token:None}}
+  rounding_increment:None,minimum_fee:None,third_token:None,third_token_per_quote:None,available_fee_token:None,confidence:"verified".into(),verified:true}}
  #[test]
  fn cross_venue_cycle_requires_and_prices_verified_transfers(){
   let books=vec![book("a","99","100"),book("b","105","106")];
