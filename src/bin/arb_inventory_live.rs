@@ -164,16 +164,28 @@ async fn fetch_coinjar_exchange(account: &AccountConfig) -> Result<Vec<BalanceRo
     let token = secret(account, "api_key")?;
     let client = Client::builder().timeout(std::time::Duration::from_secs(30)).build()?;
     // CoinJar Exchange's readonly API key scope permits GET requests only.
-    let response = client.get("https://api.exchange.coinjar.com/accounts")
-        .bearer_auth(token).send().await.context("CoinJar Exchange account request failed")?;
-    if !response.status().is_success() { bail!("CoinJar Exchange returned HTTP {}", response.status()); }
-    let body: Value = response.json().await.context("CoinJar Exchange returned invalid JSON")?;
-    let accounts = body.as_array()
-        .or_else(|| body.get("accounts").and_then(Value::as_array))
-        .context("CoinJar Exchange response did not contain an accounts array")?;
+    let mut cursor: Option<String> = None;
+    let mut account_records = Vec::new();
+    for page in 0..100 {
+        let mut request = client.get("https://api.exchange.coinjar.com/accounts").bearer_auth(&token);
+        if let Some(ref value) = cursor { request = request.query(&[("cursor", value)]); }
+        let response = request.send().await.context("CoinJar Exchange account request failed")?;
+        if !response.status().is_success() { bail!("CoinJar Exchange returned HTTP {}", response.status()); }
+        let next_cursor = response.headers().get("x-cjx-cursor")
+            .and_then(|value| value.to_str().ok()).filter(|value| !value.is_empty()).map(str::to_owned);
+        let body: Value = response.json().await.context("CoinJar Exchange returned invalid JSON")?;
+        let accounts = body.as_array()
+            .or_else(|| body.get("accounts").and_then(Value::as_array))
+            .context("CoinJar Exchange response did not contain an accounts array")?;
+        if accounts.is_empty() { bail!("CoinJar Exchange returned an empty account page"); }
+        account_records.extend(accounts.iter().cloned());
+        cursor = next_cursor;
+        if cursor.is_none() { break; }
+        if page == 99 { bail!("CoinJar Exchange account pagination exceeded 100 pages"); }
+    }
     let excluded: BTreeSet<String> = account.excluded_assets.iter().map(|s| s.to_ascii_uppercase()).collect();
     let mut rows = Vec::new();
-    for item in accounts {
+    for item in &account_records {
         let asset = ["currency", "currency_code", "currencyCode", "asset", "code"]
             .iter().find_map(|key| item.get(*key).and_then(Value::as_str)).unwrap_or("").to_ascii_uppercase();
         if asset.is_empty() { bail!("CoinJar Exchange account record has no currency code"); }
@@ -267,7 +279,7 @@ async fn main() -> Result<()> {
             "Credentials are read from environment variables; they are never written to the report.".into(),
             "Create exchange API keys with read-only permissions and disable trading, withdrawals and transfers at the exchange.".into(),
             "Available balances are used as trading inventory; exchange-reported used balances are retained as reserved.".into(),
-            "This first adapter pass reads spot balances only. Open-order reconciliation, internal funding wallets, deposits, withdrawals and ledger history are separate follow-up stages.".into(),
+            "This first adapter pass reads spot balances only. CCXT normalized amounts are floating-point values and are not an exact-decimal accounting guarantee; CoinJar Exchange balance strings are parsed as Decimal. Open-order reconciliation, internal funding wallets, deposits, withdrawals and ledger history are separate follow-up stages.".into(),
         ] };
     let out = root.join("data/inventory");
     fs::create_dir_all(&out)?;
