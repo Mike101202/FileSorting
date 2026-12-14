@@ -52,7 +52,7 @@ async fn main()->Result<()>{
   let now=chrono::Utc::now().timestamp_millis();
   let fees=fee_policies(&books,&fee_registry,&treasury,now);
   let direct=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,now,Decimal::ZERO);
-  let cycles=find_cycles(&books,&fees,&rules,&treasury,2_000,now,5,Decimal::ZERO,Decimal::ZERO);
+  let cycles=find_cycles(&books,&fees,&rules,&treasury,2_000,now,5,Decimal::ONE,Decimal::ZERO);
   for o in direct.iter().take(20){
    let id=format!("direct:{}:{}:{}:{}",o.base,o.quote,o.buy_venue,o.sell_venue);
    if seen.get(&id).is_some_and(|v|*v==o.net_return_pct){continue;}
