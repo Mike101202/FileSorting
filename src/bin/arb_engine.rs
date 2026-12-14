@@ -311,6 +311,12 @@ fn launch_opportunity_monitor(
                     MarketEvent::Heartbeat { .. } => {}
                 }
             }
+            let now_ms = Utc::now().timestamp_millis();
+            for closed in tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
+                if let Err(error) = append_jsonl::<OpportunityEvent>(&opportunity_path, &closed) {
+                    eprintln!("Opportunity expiry write failed: {error}");
+                }
+            }
         }
     });
     Ok(handle)
