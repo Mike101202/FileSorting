@@ -12,7 +12,11 @@ pub struct Balance {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Treasury { pub balances: BTreeMap<String, Balance> }
-fn key(venue:&str,asset:&str)->String{format!("{venue}|{asset}")}
+fn venue_id(v:&str)->String{match v.to_ascii_lowercase().as_str(){
+ "btc markets"|"btcmarkets"=>"btcmarkets".into(),"gate.io"|"gateio"=>"gate".into(),
+ "crypto.com"|"cryptocom"=>"cryptocom".into(),x=>x.replace(' ',"").replace('.',"")
+}}
+fn key(venue:&str,asset:&str)->String{format!("{}|{}",venue_id(venue),asset)}
 
 impl Treasury {
     pub fn available(&self, venue: &str, asset: &str) -> Decimal {
