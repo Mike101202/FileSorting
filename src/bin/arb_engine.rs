@@ -454,7 +454,7 @@ fn append_direct_opportunities(
     let mut policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
     for b in &relevant {
         let token_balance = fee_token_balance(fees, treasury, &b.market.venue);
-        if let Some(policy) = fees.resolve_taker(&b.market.venue, &b.market.native_symbol, now_ms, token_balance) {
+        if let Some(policy) = fees.resolve_taker_research(&b.market.venue, &b.market.native_symbol, now_ms, token_balance) {
             policies.insert((b.market.venue.clone(), b.market.native_symbol.clone()), policy);
         }
     }
@@ -472,7 +472,12 @@ fn append_direct_opportunities(
                 append_jsonl(out_path, &json!({"event": event, "opportunity": opportunity}))?;
             }
 
-            // Paper execution is opt-in. This runtime contains no live order adapter.
+            // Estimated fees may rank research candidates, but paper execution
+            // requires verified rates and fee currencies on both venues.
+            let buy_fee_verified = policies.get(&(opportunity.buy_venue.clone(), opportunity.buy.symbol.clone()))
+                .is_some_and(|policy| policy.verified);
+            let sell_fee_verified = policies.get(&(opportunity.sell_venue.clone(), opportunity.sell.symbol.clone()))
+                .is_some_and(|policy| policy.verified);
             if control.mode == ExecutionMode::Paper && !control.stop_new_trades {
                 if let (Some(buy_book), Some(sell_book)) = (
                     relevant.iter().find(|b| b.market.venue == opportunity.buy_venue && b.market.native_symbol == opportunity.buy.symbol),
@@ -480,12 +485,12 @@ fn append_direct_opportunities(
                 ) {
                     let buy_gate = risk::assess(
                         &[buy_book], treasury, &opportunity.buy_venue, &opportunity.buy.input_asset,
-                        opportunity.buy.input_amount, true, opportunity.net_return_pct,
+                        opportunity.buy.input_amount, buy_fee_verified, opportunity.net_return_pct,
                         opportunity.quote_cost, risk_config, now_ms,
                     );
                     let sell_gate = risk::assess(
                         &[sell_book], treasury, &opportunity.sell_venue, &opportunity.sell.input_asset,
-                        opportunity.sell.input_amount, true, opportunity.net_return_pct,
+                        opportunity.sell.input_amount, sell_fee_verified, opportunity.net_return_pct,
                         opportunity.quote_cost, risk_config, now_ms,
                     );
                     if buy_gate.approved && sell_gate.approved {
@@ -514,7 +519,7 @@ fn append_direct_opportunities(
         let mut venue_fees = BTreeMap::new();
         for b in &venue_books {
             let token_balance = fee_token_balance(fees, treasury, &b.market.venue);
-            if let Some(policy) = fees.resolve_taker(&b.market.venue, &b.market.native_symbol, now_ms, token_balance) {
+            if let Some(policy) = fees.resolve_taker_research(&b.market.venue, &b.market.native_symbol, now_ms, token_balance) {
                 venue_fees.insert((b.market.venue.clone(), b.market.native_symbol.clone()), policy);
             }
         }
@@ -533,7 +538,7 @@ fn append_direct_opportunities(
         let mut all_policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
         for book in &all {
             let token_balance = fee_token_balance(fees, treasury, &book.market.venue);
-            if let Some(policy) = fees.resolve_taker(&book.market.venue, &book.market.native_symbol, now_ms, token_balance) {
+            if let Some(policy) = fees.resolve_taker_research(&book.market.venue, &book.market.native_symbol, now_ms, token_balance) {
                 all_policies.insert((book.market.venue.clone(), book.market.native_symbol.clone()), policy);
             }
         }
@@ -589,7 +594,7 @@ fn process_ripple(
         // is complete. Cross-market propagation is stricter and requires both
         // asset identities to be verified.
         if let (Some(base), Some(quote)) = (base, quote) {
-            let fee_rate = fees.resolve_taker(&book.market.venue, &book.market.native_symbol, now_ms, None).map(|p| p.rate);
+            let fee_rate = fees.resolve_taker_research(&book.market.venue, &book.market.native_symbol, now_ms, None).map(|p| p.rate);
             let responses: Vec<RippleResponse> = study.ingest(shock, &base, &quote, fee_rate, 60_000);
             for response in responses { append_jsonl(response_path, &response)?; }
         }
