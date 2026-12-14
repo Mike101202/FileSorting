@@ -109,7 +109,7 @@ The previous collector launched `watch_order_book_for_symbols` against every CCX
 The initial multiplexed batch size is 20 markets per connection. It can be changed independently per venue with `ARB_FEED_CHUNK_<VENUE>` for the CCXT venues and the native Kraken, Coinbase, Bitstamp and Gate.io adapters (valid range 1–100). These are conservative starting values, not claimed exchange limits. The event channel capacity is configurable with `ARB_EVENT_CHANNEL_CAPACITY` (1,000–500,000; default 50,000).
 
 The collector now:
-- Uses Coinbase Exchange's native multi-product level2 WebSocket channel with snapshot-plus-delta book maintenance and server heartbeats.
+- Uses Coinbase Exchange's native multi-product public level2_batch WebSocket channel with snapshot-plus-delta book maintenance and heartbeat subscription. This channel has no per-update sequence field in its payload, so reconnects reseed from a new snapshot.
 - Uses Bitstamp's native full order-book WebSocket channel, with multiple markets multiplexed over each socket.
 - Uses a native Kraken v2 multiplexed L2 book adapter (depth 100) with per-symbol snapshots, incremental updates, top-10 CRC32 validation and explicit depth trimming.
 - Uses Gate.io's native spot.order_book channel for 100-level full snapshots at the 100 ms update interval, multiplexing multiple pair subscriptions over each connection.
