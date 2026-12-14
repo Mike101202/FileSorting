@@ -143,7 +143,8 @@ async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEv
     let Some(market)=lookup.get(id)else{continue;};
     let seq=v["snapshotId"].as_u64().or_else(||v["snapshotId"].as_str().and_then(|s|s.parse().ok()))
       .ok_or_else(||fault(venue,"sequence","missing snapshotId"))?;
-    let received=timestamp(&v["timestamp"]);
+    let exchange_ts=timestamp(&v["timestamp"]);
+    let received=Utc::now().timestamp_millis();
     if v["snapshot"].as_bool()==Some(true){
      let bids_vec=levels(&v["bids"]);let asks_vec=levels(&v["asks"]);
      let bids:BTreeMap<Decimal,Decimal>=bids_vec.iter().map(|l|(l.price,l.amount)).collect();
@@ -151,7 +152,7 @@ async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEv
      local.insert(id.into(),(bids,asks,seq));
      let book=Book{market:market.clone(),bids:bids_vec,asks:asks_vec,received_at_ms:received,sequence:Some(seq),health:BookHealth::Online};
      let complete=!book.bids.is_empty()&&!book.asks.is_empty();
-     tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:Some(received),complete,checksum_valid:true,raw_payload:Some(v.clone())}).await
+     tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:Some(exchange_ts),complete,checksum_valid:true,raw_payload:Some(v.clone())}).await
       .map_err(|e|fault(venue,"event_channel",e))?;
     }else{
      if !local.contains_key(id){return Err(fault(venue,"snapshot_missing",format!("incremental update before snapshot for {id}")));}
@@ -164,7 +165,7 @@ async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEv
      let actual=btc_checksum(bids,asks);
      if actual!=expected{return Err(fault(venue,"checksum_mismatch",format!("{id}: expected {expected}, computed {actual}")));}
      let prev=*previous;*previous=seq;
-     tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:Some(received),received_at_ms:received,
+     tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:Some(exchange_ts),received_at_ms:received,
       sequence:Some(seq),previous_sequence:Some(prev),bids:bid_updates,asks:ask_updates,checksum_valid:true,raw_payload:Some(v.clone())}).await
       .map_err(|e|fault(venue,"event_channel",e))?;
     }
