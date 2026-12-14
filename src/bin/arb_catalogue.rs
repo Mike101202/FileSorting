@@ -82,7 +82,7 @@ async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize,
   let page:Value=response.json().await.with_context(||format!("{} invalid JSON",source.id))?;
   if api_error(&page){bail!("{} API returned an error payload",source.id);}
   let page_rows=rows(&page,source.pagination)?.clone();
-  if page_rows.is_empty(){bail!("{} returned an empty page",source.id);}
+  if page_rows.is_empty(){\n   if matches!(source.pagination,Pagination::OkxAfter) && cursor.is_some(){break;}\n   bail!("{} returned an empty page",source.id);\n  }
   let page_len=page_rows.len();
   for row in page_rows {
    let identity=match source.pagination {
