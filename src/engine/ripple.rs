@@ -79,6 +79,16 @@ impl RippleStudy{
       root_fee_rate:root.fee_rate,target_fee_rate:fee_rate});
     }
    }
+   if stable&&base!="BTC"{
+    if let Some(root)=self.recent.iter().filter(|r|r.base=="BTC"&&now>=r.shock.received_ts_ms)
+      .min_by_key(|r|now-r.shock.received_ts_ms){
+     out.push(RippleResponse{response_type:"btc_to_alt_stable_pair".into(),root_venue:root.shock.venue.clone(),
+      root_market:root.shock.market.clone(),target_venue:shock.venue.clone(),target_market:shock.market.clone(),
+      lag_ms:now-root.shock.received_ts_ms,root_change_pct:root.shock.change_pct,target_change_pct:shock.change_pct,
+      expected_relation:"empirical".into(),actual_relation:shock.direction.clone(),
+      root_fee_rate:root.fee_rate,target_fee_rate:fee_rate});
+    }
+   }
    // Compare the same canonical market's response time between venues. This is the
    // empirical basis for testing whether higher-fee venues react later.
    if let Some(root)=self.recent.iter().filter(|r|r.base==base&&r.quote==quote&&r.shock.venue!=shock.venue&&r.shock.direction==shock.direction)
