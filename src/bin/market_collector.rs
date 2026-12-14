@@ -1,0 +1,55 @@
+use anyhow::Result;
+use std::{fs::{File,OpenOptions},io::Write};
+use tokio::sync::mpsc;
+use arb14_exchange_sweep::engine::{
+ assets::AssetRegistry,market_registry::MarketRegistry,ccxt_feed::launch_ccxt_feeds,
+ feed::{BookStore,MarketEvent},journal::{EventJournal,JournalEvent},
+};
+
+#[tokio::main]
+async fn main()->Result<()>{
+ let args:Vec<String>=std::env::args().collect();
+ let market_path=args.get(1).map(String::as_str).unwrap_or("normalized_market_data/markets.jsonl");
+ let asset_path=args.get(2).map(String::as_str).unwrap_or("asset_registry.jsonl");
+ let markets=MarketRegistry::load_jsonl(market_path)?;
+ let assets=AssetRegistry::load_jsonl(asset_path)?;
+ let (tx,mut rx)=mpsc::channel::<MarketEvent>(50_000);
+ let tasks=launch_ccxt_feeds(&markets,&assets,tx);
+ let mut store=BookStore::default();
+ let mut journal=EventJournal::open("data/live_events.jsonl")?;
+ std::fs::create_dir_all("data")?;
+ let mut books=OpenOptions::new().create(true).append(true).open("data/live_books.jsonl")?;
+ println!("Live market collector started: {} CCXT feed tasks, {} catalogue records, {} asset mappings",tasks.len(),markets.len(),assets.len());
+ while let Some(event)=rx.recv().await{
+  let (event_type,venue,market,received,sequence)=match &event{
+   MarketEvent::Snapshot{book,..}=>("book_snapshot",Some(book.market.venue.clone()),Some(book.market.native_symbol.clone()),book.received_at_ms,book.sequence),
+   MarketEvent::Delta{market,received_at_ms,sequence,..}=>("book_delta",Some(market.venue.clone()),Some(market.native_symbol.clone()),*received_at_ms,*sequence),
+   MarketEvent::Heartbeat{venue,received_at_ms}=>("heartbeat",Some(venue.clone()),None,*received_at_ms,None),
+   MarketEvent::Fault{venue,received_at_ms,..}=>("feed_fault",Some(venue.clone()),None,*received_at_ms,None),
+  };
+  let payload=serde_json::to_value(&event)?;
+  journal.append(&JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received),
+   event_type:event_type.into(),venue:venue.clone(),market:market.clone(),exchange_ts_ms:None,received_ts_ms:received,sequence,payload})?;
+  let result=match event{
+   MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid}=>{
+    let key=book.market.clone();
+    match store.snapshot(book,exchange_ts_ms,complete,checksum_valid){
+     Ok(())=>store.get(&key).cloned(),Err(e)=>{eprintln!("Rejected snapshot {} {}: {}",key.venue,key.native_symbol,e);None}
+    }
+   },
+   MarketEvent::Delta{market,exchange_ts_ms,received_at_ms,sequence,previous_sequence,bids,asks,checksum_valid}=>{
+    match store.delta(&market,received_at_ms,exchange_ts_ms,sequence,previous_sequence,&bids,&asks,checksum_valid){
+     Ok(())=>store.get(&market).cloned(),Err(e)=>{eprintln!("Invalidated book {} {}: {}",market.venue,market.native_symbol,e);None}
+    }
+   },
+   MarketEvent::Heartbeat{..}|MarketEvent::Fault{..}=>None,
+  };
+  if let Some(book)=result{
+   serde_json::to_writer(&mut books,&book)?;
+   books.write_all(b"\n")?;
+   books.flush()?;
+  }
+ }
+ drop(tasks);
+ Ok(())
+}
