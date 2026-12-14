@@ -11,7 +11,8 @@ pub struct Fill{pub price:Decimal,pub quantity:Decimal,pub gross_quote:Decimal,p
 pub struct Conversion{
  pub venue:String,pub symbol:String,pub side:Side,pub input_asset:String,pub output_asset:String,
  pub requested_input:Decimal,pub input_amount:Decimal,pub output_amount:Decimal,pub gross_output:Decimal,
- pub fee_amount:Decimal,pub fee_asset:String,pub vwap:Decimal,pub best_price:Decimal,
+ pub fee_amount:Decimal,pub fee_asset:String,pub third_fee_amount:Decimal,pub third_fee_asset:Option<String>,
+ pub third_fee_quote_equivalent:Decimal,pub vwap:Decimal,pub best_price:Decimal,
  pub slippage_pct:Decimal,pub filled_base:Decimal,pub unfilled_input:Decimal,pub fills:Vec<Fill>,
 }
 #[derive(Clone,Debug,Default)]
@@ -76,15 +77,25 @@ pub fn simulate(book:&Book,side:Side,input:Decimal,fee:&FeePolicy,rules:&MarketR
  if third_fees>Decimal::ZERO&&fee.available_fee_token.is_none_or(|b|b<third_fees){
   return Err("insufficient or unknown third-token fee balance".into());
  }
- let net=gross-output_fees;
+ // Third-token charges are valued in the market's quote currency. Fold that
+ // value into the conversion's input (buy) or output (sell), so every route
+ // leg carries the true net amount into the next leg.
+ let third_fee_quote_equivalent=if third_fees>Decimal::ZERO{
+  let token_per_quote=fee.third_token_per_quote.ok_or("third-token quote conversion is missing")?;
+  if token_per_quote<=Decimal::ZERO{return Err("third-token quote conversion must be positive".into());}
+  third_fees/token_per_quote
+ }else{Decimal::ZERO};
+ let net=gross-output_fees-if side==Side::SellBase{third_fee_quote_equivalent}else{Decimal::ZERO};
  if net<=Decimal::ZERO{return Err("fees consume output".into());}
  if rules.min_amount.is_some_and(|m|filled<m){return Err("below market minimum amount".into());}
  if rules.min_cost.is_some_and(|m|quote_total<m){return Err("below market minimum cost".into());}
- let used=match side{Side::BuyBase=>quote_total+input_fees,Side::SellBase=>filled+input_fees};
+ let used=match side{Side::BuyBase=>quote_total+input_fees+third_fee_quote_equivalent,Side::SellBase=>filled+input_fees};
  let vwap=quote_total/filled;
  let slippage=match side{Side::BuyBase=>(vwap/best-Decimal::ONE)*Decimal::from(100),Side::SellBase=>(Decimal::ONE-vwap/best)*Decimal::from(100)};
  Ok(Conversion{venue:book.market.venue.clone(),symbol:book.market.native_symbol.clone(),side,
   input_asset,output_asset,requested_input:input,input_amount:used,output_amount:net,gross_output:gross,
-  fee_amount:input_fees+output_fees+third_fees,fee_asset,vwap,best_price:best,slippage_pct:slippage,
+  fee_amount:input_fees+output_fees+third_fees,fee_asset,
+  third_fee_amount:third_fees,third_fee_asset:if third_fees>Decimal::ZERO{fee.third_token.clone()}else{None},
+  third_fee_quote_equivalent,vwap,best_price:best,slippage_pct:slippage,
   filled_base:filled,unfilled_input:remaining.max(Decimal::ZERO),fills})
 }
