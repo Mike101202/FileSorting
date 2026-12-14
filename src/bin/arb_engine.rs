@@ -83,7 +83,7 @@ fn main()->Result<()>{
  let direct=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,book_time,Decimal::ZERO);
  let cycles=find_cycles(&books,&fees,&rules,2_000,book_time,5,Decimal::ONE,Decimal::ZERO);
  println!("ARBITRAGE ENGINE — MONITOR / REPLAY MODE");
- println!("Historical book events: {} | latest eligible books: {} | verified fee venues: {} | asset mappings: {} | market records: {} | treasury nodes: {}",history.len(),books.len(),fees.len(),assets.len(),market_registry.len(),treasury.balances.len());
+ println!("Historical book events: {} | latest eligible books: {} | verified market fee policies: {} | asset mappings: {} | market records: {} | treasury nodes: {}",history.len(),books.len(),fees.len(),assets.len(),market_registry.len(),treasury.balances.len());
  println!("Executable direct cross-exchange candidates: {}",direct.len());
  for o in direct.iter().take(30){println!("{:>10}% {} {} -> {} qty={} profit={} {}",o.net_return_pct,o.base,o.buy_venue,o.sell_venue,o.base_quantity,o.profit,o.quote);}
  println!("Executable same-venue cycles (2–5 legs): {}",cycles.len());
