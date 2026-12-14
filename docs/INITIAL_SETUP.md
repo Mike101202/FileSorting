@@ -1,13 +1,13 @@
-# Initial setup: market universe and working inventory
+# Initial setup: market universe, asset identity and working inventory
 
 ## 1. Select exchanges and assets
 
 Copy `config/setup.example.json` to `config/setup.json`, then edit the
-exchange and asset lists. Asset entries are exchange ticker codes at present;
-ambiguous tickers must be resolved through the curated asset identity registry
-before cross-exchange routes are considered verified.
+exchange and asset lists. The setup process only admits markets whose base and
+quote assets have verified identities. A matching ticker is not proof that two
+exchange assets are the same token.
 
-## 2. Download and catalogue selected exchanges
+## 2. Collect complete market catalogues
 
 Run:
 
@@ -15,16 +15,55 @@ Run:
 cargo run --release --bin arb_catalogue
 ```
 
-The collector fetches public spot-market metadata for selected venues, saves
-raw responses under `market_catalogues/`, runs the existing normaliser, and
-rebuilds `normalized_market_data/exchange_asset_registry.jsonl`. Review
-`market_catalogues/download_report.json`. Failed venues are explicitly
-reported and their last good raw snapshots are not overwritten. The current
-collector makes one public request per venue; paginated endpoints and full
-coverage must be checked before relying on the result. Bybit's instrument
-endpoint in particular needs pagination verification.
+The collector fetches public spot-market metadata for the selected venues.
+Bybit instruments are collected using the `nextPageCursor` cursor, OKX spot
+instruments use the `after` cursor, and Coinbase products follow the
+`CB-AFTER` response cursor. The collector deduplicates rows, checks API error
+fields, validates non-empty pages and writes snapshots atomically.
 
-## 3. Build selected-market availability
+The collector writes `market_catalogues/download_report.json`. It will not
+run normalisation if any selected exchange fails or is unsupported. A failed
+exchange's previous raw snapshot is retained, but the report marks the run
+incomplete and setup must not be run from that incomplete collection.
+
+The remaining public endpoints are treated as single-response catalogues
+because their current endpoints return the full spot catalogue. Their response
+shape and non-empty content are validated; this is not a guarantee that an
+exchange will never introduce pagination. The report records page counts so
+that unexpected changes can be detected.
+
+## 3. Build verified asset identities
+
+The catalogue step runs `build_exchange_asset_registry.py` after market
+normalisation. It writes:
+
+- `normalized_market_data/exchange_asset_registry.jsonl`
+- `normalized_market_data/asset_identity_review_required.jsonl`
+- `normalized_market_data/asset_identity_audit.json`
+
+Identity rules are deliberately conservative:
+
+- Kraken's documented legacy asset-code aliases are normalised.
+- Fiat currencies are classified separately.
+- Tokens are auto-verified across venues only when the same chain and exact
+  contract address are unambiguous for each venue asset and appear on at least
+  two exchanges.
+- A ticker or name match alone is never treated as proof.
+- Manual, reviewed mappings can be supplied in
+  `config/asset_identity_overrides.jsonl`. Start from
+  `config/asset_identity_overrides.example.jsonl`; copy it and add one record
+  per venue-specific asset after checking the exchange's asset definition.
+  Each record must explicitly set `identity_verified: true` and include
+  evidence. Do not map wrapped or bridged assets to their underlying asset
+  unless that equivalence has been deliberately verified.
+
+The asset registry stores both a human-readable `canonical_asset` and a
+separate `canonical_asset_id`. The latter is used for cross-exchange identity;
+the former is a display/selection label. Review the unresolved queue before
+expecting a broad market universe. Unverified markets are deliberately excluded
+from arbitrage subscriptions.
+
+## 4. Build selected-market availability
 
 Run:
 
@@ -33,52 +72,80 @@ cargo run --release --bin arb_setup
 ```
 
 Outputs:
+
 - `data/setup/selected_markets.jsonl`
 - `data/setup/setup_report.json`
 - `data/setup/setup_report.html`
 
-The live engine prefers this selected catalogue. Fiat-quoted markets are
-excluded; stablecoin markets remain.
+Only selected spot crypto/crypto markets with verified base and quote asset
+identities are admitted. Fiat markets are excluded; stablecoins remain when
+their identities are verified. The setup report counts markets skipped because
+one or both asset identities were unresolved.
 
-## 4. Assess working inventory
+## 5. Connect exchange accounts with read-only API keys
 
-The normalized account snapshot format is shown in
-`config/inventory_import.example.json`. Copy it to
-`config/inventory_import.json`, replace the examples with verified exchange
-balance exports, and run:
+Copy `config/account_connections.example.json` to
+`config/account_connections.json`. Include only the accounts you want to
+assess. Credentials are read from environment variables; they are not stored
+in the JSON file or written to reports.
+
+Example for a Bitstamp account:
 
 ```sh
-cargo run --release --bin arb_inventory
+export ARB_BITSTAMP_API_KEY='your-read-only-api-key'
+export ARB_BITSTAMP_SECRET='your-api-secret'
+cargo run --release --bin arb_inventory_live
+```
+
+Some exchanges also require a passphrase or UID. The account configuration
+supports `password_env` and `uid_env`; their default variable names are
+`ARB_<EXCHANGE>_PASSWORD` and `ARB_<EXCHANGE>_UID`.
+
+**Important security settings at the exchange:** create API keys with balance
+read permission only. Disable trading, withdrawals and transfers. The Rust
+collector itself only calls CCXT's spot `fetch_balance` method; it contains
+no order-placement, transfer or withdrawal call.
+
+The live adapter uses the CCXT Pro exchange implementations compiled into this
+project. Venues not compiled into the current dependency (including CoinJar
+and BTC Markets in this build) are rejected explicitly rather than silently
+omitted; they need dedicated read-only adapters. If any configured account
+fails, the new treasury snapshot is not installed.
+
+Run:
+
+```sh
+cargo run --release --bin arb_inventory_live
 ```
 
 Outputs:
+
 - `data/inventory/treasury.json`
 - `data/inventory/inventory_report.json`
 
-Classifications:
-- `trading`: available amount is passed to the working treasury.
-- `reserved`: retained in the report but not made available to arbitrage.
-- `excluded`: excluded from trading availability.
+Available balances are used as trading inventory. Exchange-reported used
+balances are retained as reserved. Assets listed in `excluded_assets`, or
+accounts classified as `reserved` or `excluded`, are not made available to
+the arbitrage engine. Only spot account balances are currently supported;
+margin, derivatives, separate funding wallets, open-order reconciliation,
+deposits, withdrawals and ledger history remain separate work.
 
-Decimal values must be quoted strings. Available + reserved + in-flight
-must not exceed total. The engine loads this assessed treasury when present;
-otherwise it retains the legacy `config/treasury.json` fallback.
+## 6. Manual snapshot fallback
 
-**Current limitation:** the importer consumes a normalized balance snapshot;
-it does not yet authenticate to exchanges or retrieve balances itself. Do not
-put API credentials in the JSON file. Read-only exchange balance adapters,
-secret handling, refresh scheduling, open-order reconciliation and
-deposit/withdrawal detection remain to be implemented. Do not enable live
-execution on the basis of a manually imported or stale snapshot.
+The older `arb_inventory` binary remains available for importing a verified
+snapshot from `config/inventory_import.json`. It is a manual fallback, not a
+live exchange connector.
 
-## Setup command sequence
+## Command sequence
 
 ```sh
 cargo run --release --bin arb_catalogue
+# Review the identity audit and add reviewed overrides if required.
 cargo run --release --bin arb_setup
-cargo run --release --bin arb_inventory
+cargo run --release --bin arb_inventory_live
 cargo run --release --bin arb_engine
 ```
 
-Only run inventory assessment after replacing the example snapshot with
-verified account balances.
+Do not start the scanner if the catalogue report is incomplete or if the
+verified identity coverage is insufficient for the assets you selected. Do
+not enable live execution on the basis of an unreviewed or stale inventory.
