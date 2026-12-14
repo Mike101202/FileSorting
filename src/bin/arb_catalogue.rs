@@ -5,54 +5,63 @@ use std::{collections::{BTreeSet, HashSet}, env, fs, path::PathBuf, process::Com
 
 #[derive(Clone, Copy)]
 enum Pagination { None, BybitCursor, OkxAfter, CoinbaseAfter }
-struct Source { id: &'static str, file: &'static str, url: &'static str, pagination: Pagination }
+#[derive(Clone, Copy)]
+enum ResponseShape { RootArray, KeyArray(&'static str), NestedArray(&'static str, &'static str), ObjectValues(&'static str) }
+struct Source { id: &'static str, file: &'static str, url: &'static str, pagination: Pagination, shape: ResponseShape }
 const SOURCES: &[Source] = &[
- Source{id:"binance",file:"binance.json",url:"https://api.binance.com/api/v3/exchangeInfo",pagination:Pagination::None},
- Source{id:"bybit",file:"bybit_no_limit.json",url:"https://api.bybit.com/v5/market/instruments-info?category=spot&limit=1000",pagination:Pagination::BybitCursor},
- Source{id:"bitstamp",file:"bitstamp.json",url:"https://www.bitstamp.net/api/v2/trading-pairs-info/",pagination:Pagination::None},
- Source{id:"coinjar",file:"coinjar.json",url:"https://api.exchange.coinjar.com/products",pagination:Pagination::None},
- Source{id:"bitget",file:"bitget.json",url:"https://api.bitget.com/api/v2/spot/public/symbols",pagination:Pagination::None},
- Source{id:"coinbase",file:"coinbase_complete.json",url:"https://api.exchange.coinbase.com/products?limit=1000",pagination:Pagination::CoinbaseAfter},
- Source{id:"okx",file:"okx.json",url:"https://www.okx.com/api/v5/public/instruments?instType=SPOT&limit=100",pagination:Pagination::OkxAfter},
- Source{id:"kraken",file:"kraken.json",url:"https://api.kraken.com/0/public/AssetPairs",pagination:Pagination::None},
- Source{id:"mexc",file:"mexc.json",url:"https://api.mexc.com/api/v3/exchangeInfo",pagination:Pagination::None},
- Source{id:"gate",file:"gateio.json",url:"https://api.gateio.ws/api/v4/spot/currency_pairs",pagination:Pagination::None},
- Source{id:"kucoin",file:"kucoin.json",url:"https://api.kucoin.com/api/v2/symbols",pagination:Pagination::None},
- Source{id:"cryptocom",file:"cryptocom.json",url:"https://api.crypto.com/exchange/v1/public/get-instruments",pagination:Pagination::None},
- Source{id:"btcmarkets",file:"btc_markets.json",url:"https://api.btcmarkets.net/v3/markets",pagination:Pagination::None},
+ Source{id:"binance",file:"binance.json",url:"https://api.binance.com/api/v3/exchangeInfo",pagination:Pagination::None,shape:ResponseShape::KeyArray("symbols")},
+ Source{id:"bybit",file:"bybit_no_limit.json",url:"https://api.bybit.com/v5/market/instruments-info?category=spot&limit=1000",pagination:Pagination::BybitCursor,shape:ResponseShape::NestedArray("result","list")},
+ Source{id:"bitstamp",file:"bitstamp.json",url:"https://www.bitstamp.net/api/v2/trading-pairs-info/",pagination:Pagination::None,shape:ResponseShape::RootArray},
+ Source{id:"coinjar",file:"coinjar.json",url:"https://api.exchange.coinjar.com/products",pagination:Pagination::None,shape:ResponseShape::RootArray},
+ Source{id:"bitget",file:"bitget.json",url:"https://api.bitget.com/api/v2/spot/public/symbols",pagination:Pagination::None,shape:ResponseShape::KeyArray("data")},
+ Source{id:"coinbase",file:"coinbase_complete.json",url:"https://api.exchange.coinbase.com/products?limit=1000",pagination:Pagination::CoinbaseAfter,shape:ResponseShape::RootArray},
+ Source{id:"okx",file:"okx.json",url:"https://www.okx.com/api/v5/public/instruments?instType=SPOT&limit=100",pagination:Pagination::OkxAfter,shape:ResponseShape::KeyArray("data")},
+ Source{id:"kraken",file:"kraken.json",url:"https://api.kraken.com/0/public/AssetPairs",pagination:Pagination::None,shape:ResponseShape::ObjectValues("result")},
+ Source{id:"mexc",file:"mexc.json",url:"https://api.mexc.com/api/v3/exchangeInfo",pagination:Pagination::None,shape:ResponseShape::KeyArray("symbols")},
+ Source{id:"gate",file:"gateio.json",url:"https://api.gateio.ws/api/v4/spot/currency_pairs",pagination:Pagination::None,shape:ResponseShape::RootArray},
+ Source{id:"kucoin",file:"kucoin.json",url:"https://api.kucoin.com/api/v2/symbols",pagination:Pagination::None,shape:ResponseShape::KeyArray("data")},
+ Source{id:"cryptocom",file:"cryptocom.json",url:"https://api.crypto.com/exchange/v1/public/get-instruments",pagination:Pagination::None,shape:ResponseShape::NestedArray("result","data")},
+ Source{id:"btcmarkets",file:"btc_markets.json",url:"https://api.btcmarkets.net/v3/markets",pagination:Pagination::None,shape:ResponseShape::RootArray},
 ];
 
 fn venue_id(s: &str) -> String {
  match s.to_ascii_lowercase().as_str() {
   "gate.io"|"gateio"=>"gate".into(), "crypto.com"|"cryptocom"=>"cryptocom".into(),
   "btc markets"|"btcmarkets"=>"btcmarkets".into(), "coinbase exchange"|"coinbase"=>"coinbase".into(),
-  other=>other.replace('.',"").replace(' ',""),
+  other=>other.replace('.', "").replace(' ', ""),
  }
 }
 fn selected_source(id: &str, selected: &BTreeSet<String>) -> bool { selected.contains(&venue_id(id)) }
-fn rows_mut<'a>(body: &'a mut Value, pagination: Pagination) -> Result<&'a mut Vec<Value>> {
- let path: &[&str] = match pagination {
-  Pagination::BybitCursor=>&["result","list"], Pagination::OkxAfter=>&["data"],
-  Pagination::CoinbaseAfter|Pagination::None=>&[],
- };
- let mut at=body;
- for key in path { at=at.get_mut(*key).with_context(||format!("missing response field {key}"))?; }
- at.as_array_mut().context("market response rows are not an array")
+fn array_path(shape: ResponseShape) -> &'static [&'static str] {
+ match shape {
+  ResponseShape::RootArray=>&[],
+  ResponseShape::KeyArray(a)=>&[a],
+  ResponseShape::NestedArray(a,b)=>&[a,b],
+  ResponseShape::ObjectValues(_)=>&[],
+ }
 }
-fn rows(body: &Value, pagination: Pagination) -> Result<&Vec<Value>> {
- let path: &[&str] = match pagination {
-  Pagination::BybitCursor=>&["result","list"], Pagination::OkxAfter=>&["data"],
-  Pagination::CoinbaseAfter|Pagination::None=>&[],
- };
+fn rows(body: &Value, shape: ResponseShape) -> Result<Vec<Value>> {
+ match shape {
+  ResponseShape::ObjectValues(key)=>body.get(key).and_then(Value::as_object)
+   .map(|m|m.values().cloned().collect()).context("market response object map is missing or invalid"),
+  _=>{
+   let mut at=body;
+   for key in array_path(shape) { at=at.get(*key).with_context(||format!("missing response field {key}"))?; }
+   Ok(at.as_array().context("market response rows are not an array")?.clone())
+  }
+ }
+}
+fn rows_mut<'a>(body: &'a mut Value, shape: ResponseShape) -> Result<&'a mut Vec<Value>> {
+ if matches!(shape,ResponseShape::ObjectValues(_)){bail!("cannot append paginated rows into object-map response");}
  let mut at=body;
- for key in path { at=at.get(*key).with_context(||format!("missing response field {key}"))?; }
- at.as_array().context("market response rows are not an array")
+ for key in array_path(shape) { at=at.get_mut(*key).with_context(||format!("missing response field {key}"))?; }
+ at.as_array_mut().context("market response rows are not an array")
 }
 fn api_error(body: &Value) -> bool {
  if let Some(code)=body.get("retCode").and_then(Value::as_i64) { if code!=0 {return true;} }
  if let Some(code)=body.get("code") {
-  if let Some(n)=code.as_i64() { if n!=0 {return true;} }
-  if let Some(s)=code.as_str() { if !matches!(s,"0"|"00000"|"") {return true;} }
+  if let Some(n)=code.as_i64() { if n!=0 && n!=200 {return true;} }
+  if let Some(s)=code.as_str() { if !matches!(s,"0"|"00000"|"200"|"") {return true;} }
  }
  body.get("error").and_then(Value::as_array).is_some_and(|a|!a.is_empty())
 }
@@ -62,6 +71,16 @@ fn next_url(base: &str, key: &str, value: &str) -> Result<Url> {
  Ok(url)
 }
 async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize, usize)> {
+ if matches!(source.pagination,Pagination::None) {
+  let response=client.get(source.url).send().await.with_context(||format!("{} request failed",source.id))?;
+  if !response.status().is_success(){bail!("{} HTTP {}",source.id,response.status());}
+  let body:Value=response.json().await.with_context(||format!("{} invalid JSON",source.id))?;
+  if api_error(&body){bail!("{} API returned an error payload",source.id);}
+  let count=rows(&body,source.shape)?.len();
+  if count==0 {bail!("{} returned an empty market catalogue",source.id);}
+  return Ok((body,count,1));
+ }
+
  let mut body: Option<Value>=None;
  let mut seen=HashSet::<String>::new();
  let mut cursor: Option<String>=None;
@@ -81,7 +100,7 @@ async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize,
   let cb_after=response.headers().get("CB-AFTER").and_then(|v|v.to_str().ok()).map(str::to_owned);
   let page:Value=response.json().await.with_context(||format!("{} invalid JSON",source.id))?;
   if api_error(&page){bail!("{} API returned an error payload",source.id);}
-  let page_rows=rows(&page,source.pagination)?.clone();
+  let page_rows=rows(&page,source.shape)?;
   if page_rows.is_empty(){
    if matches!(source.pagination,Pagination::OkxAfter) && cursor.is_some(){break;}
    bail!("{} returned an empty page",source.id);
@@ -92,22 +111,19 @@ async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize,
     Pagination::BybitCursor=>row.get("symbol").and_then(Value::as_str),
     Pagination::OkxAfter=>row.get("instId").and_then(Value::as_str),
     Pagination::CoinbaseAfter=>row.get("id").and_then(Value::as_str),
-    Pagination::None=>row.get("symbol").or_else(||row.get("url_symbol")).or_else(||row.get("id")).and_then(Value::as_str),
+    Pagination::None=>None,
    }.unwrap_or("").to_owned();
-   if !identity.is_empty() && !seen.insert(identity.clone()) { continue; }
+   if !identity.is_empty() && !seen.insert(identity) { continue; }
    total_rows+=1;
    if body.is_none() {
-    body=Some(match source.pagination {
-     Pagination::BybitCursor=>json!({"retCode":0,"retMsg":"OK","result":{"category":"spot","list":[]}}),
-     Pagination::OkxAfter=>json!({"code":"0","msg":"","data":[]}),
-     Pagination::CoinbaseAfter|Pagination::None=>Value::Array(Vec::new()),
+    body=Some(match source.shape {
+     ResponseShape::NestedArray("result","list")=>json!({"retCode":0,"retMsg":"OK","result":{"category":"spot","list":[]}}),
+     ResponseShape::KeyArray("data")=>json!({"code":"0","msg":"","data":[]}),
+     ResponseShape::RootArray=>Value::Array(Vec::new()),
+     _=>bail!("{} paginated response shape is not supported",source.id),
     });
    }
-   match source.pagination {
-    Pagination::BybitCursor=>rows_mut(body.as_mut().unwrap(),source.pagination)?.push(row),
-    Pagination::OkxAfter=>rows_mut(body.as_mut().unwrap(),source.pagination)?.push(row),
-    Pagination::CoinbaseAfter|Pagination::None=>body.as_mut().unwrap().as_array_mut().unwrap().push(row),
-   }
+   rows_mut(body.as_mut().unwrap(),source.shape)?.push(row);
   }
   cursor=match source.pagination {
    Pagination::BybitCursor=>page.get("result").and_then(|v|v.get("nextPageCursor")).and_then(Value::as_str).filter(|s|!s.is_empty()).map(str::to_owned),
@@ -116,13 +132,9 @@ async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize,
    _=>None,
   };
   if cursor.is_none(){break;}
-  if matches!(source.pagination,Pagination::OkxAfter) {
-   // OKX's after cursor is the last instrument id in the current response.
-   if page_len==0 {break;}
-  }
  }
  let aggregate=body.context("no catalogue rows collected")?;
- let count=rows(&aggregate,source.pagination)?.len();
+ let count=rows(&aggregate,source.shape)?.len();
  if count==0 || count!=total_rows {bail!("{} failed row-count validation",source.id);}
  Ok((aggregate,count,page_count))
 }
