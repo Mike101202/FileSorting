@@ -1,6 +1,7 @@
 use anyhow::{Context,Result};
 use rust_decimal::Decimal;
 use serde::{Deserialize,Serialize};
+use serde_json::Value;
 use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},path::Path};
 fn one()->Decimal{Decimal::ONE}
 #[derive(Clone,Copy,Debug,Eq,PartialEq,Serialize,Deserialize)]
@@ -15,17 +16,37 @@ pub struct AssetMapping{
 }
 #[derive(Clone,Debug,Default)]
 pub struct AssetRegistry{mappings:BTreeMap<(String,String),AssetMapping>}
+fn venue_id(v:&str)->String{match v.to_ascii_lowercase().as_str(){
+ "btc markets"|"btcmarkets"=>"btcmarkets".into(),"gate.io"|"gateio"=>"gate".into(),
+ "crypto.com"|"cryptocom"=>"cryptocom".into(),x=>x.replace(' ',"").replace('.',"")
+}}
+fn parse_class(v:&str)->AssetClass{match v.to_ascii_lowercase().as_str(){
+ "crypto"|"coin"|"native"=>"crypto".parse().map(|_|AssetClass::Crypto).unwrap_or(AssetClass::Unknown),
+ "stablecoin"|"stable_coin"=>"stablecoin".parse().map(|_|AssetClass::Stablecoin).unwrap_or(AssetClass::Unknown),
+ "fiat"|"fiat_currency"=>AssetClass::Fiat,"tokenized"|"wrapped"=>AssetClass::Tokenized,_=>AssetClass::Unknown
+}}
 impl AssetRegistry{
  pub fn load_jsonl(path:impl AsRef<Path>)->Result<Self>{
   let f=File::open(path.as_ref()).with_context(||format!("open asset registry {}",path.as_ref().display()))?;
   let mut out=Self::default();
   for (i,line) in BufReader::new(f).lines().enumerate(){let line=line?;if line.trim().is_empty(){continue;}
-   let m:AssetMapping=serde_json::from_str(&line).with_context(||format!("asset registry line {}",i+1))?;
+   let v:Value=serde_json::from_str(&line).with_context(||format!("asset registry line {}",i+1))?;
+   let venue=v.get("venue").or_else(||v.get("exchange")).and_then(Value::as_str).unwrap_or("");
+   let code=v.get("exchange_asset_code").or_else(||v.get("asset_code")).or_else(||v.get("code")).or_else(||v.get("symbol")).and_then(Value::as_str).unwrap_or("");
+   if venue.is_empty()||code.is_empty(){continue;}
+   let canonical=v.get("canonical_asset").or_else(||v.get("canonical_code")).and_then(Value::as_str).unwrap_or(code);
+   let class=parse_class(v.get("asset_class").or_else(||v.get("class")).and_then(Value::as_str).unwrap_or("unknown"));
+   let verified=v.get("identity_verified").or_else(||v.get("verified")).and_then(Value::as_bool).unwrap_or(false);
+   let scale=v.get("unit_scale").and_then(|x|x.as_str().map(str::to_owned).or_else(||x.as_number().map(|n|n.to_string()))).and_then(|s|s.parse().ok()).unwrap_or(Decimal::ONE);
+   let m=AssetMapping{venue:venue_id(venue),exchange_asset_code:code.into(),canonical_asset:canonical.into(),
+    asset_class:class,identity_verified:verified,unit_scale:scale,
+    contract_address:v.get("contract_address").and_then(Value::as_str).map(str::to_owned),
+    chain:v.get("chain").and_then(Value::as_str).map(str::to_owned)};
    out.mappings.insert((m.venue.clone(),m.exchange_asset_code.clone()),m);
   }Ok(out)
  }
  pub fn insert(&mut self,m:AssetMapping){self.mappings.insert((m.venue.clone(),m.exchange_asset_code.clone()),m);}
- pub fn get(&self,venue:&str,code:&str)->Option<&AssetMapping>{self.mappings.get(&(venue.into(),code.into()))}
+ pub fn get(&self,venue:&str,code:&str)->Option<&AssetMapping>{self.mappings.get(&(venue_id(venue),code.into()))}
  pub fn canonical_crypto(&self,venue:&str,code:&str)->Option<&str>{
   let m=self.get(venue,code)?;
   if !m.identity_verified||!matches!(m.asset_class,AssetClass::Crypto|AssetClass::Stablecoin){return None;}
