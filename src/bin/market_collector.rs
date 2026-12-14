@@ -3,7 +3,7 @@ use std::{fs::{File,OpenOptions},io::Write};
 use tokio::sync::mpsc;
 use arb14_exchange_sweep::engine::{
  assets::AssetRegistry,market_registry::MarketRegistry,ccxt_feed::launch_ccxt_feeds,
- feed::{BookStore,MarketEvent},journal::{EventJournal,JournalEvent},
+ feed::{BookStore,MarketEvent},journal::{EventJournal,JournalEvent},native_feed::launch_native_feeds,
 };
 
 #[tokio::main]
@@ -14,7 +14,7 @@ async fn main()->Result<()>{
  let markets=MarketRegistry::load_jsonl(market_path)?;
  let assets=AssetRegistry::load_jsonl(asset_path)?;
  let (tx,mut rx)=mpsc::channel::<MarketEvent>(50_000);
- let tasks=launch_ccxt_feeds(&markets,&assets,tx);
+ let mut tasks=launch_ccxt_feeds(&markets,&assets,tx.clone());\n tasks.extend(launch_native_feeds(&markets,&assets,tx));
  let mut store=BookStore::default();
  let mut journal=EventJournal::open("data/live_events.jsonl")?;
  std::fs::create_dir_all("data")?;
