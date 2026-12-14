@@ -52,6 +52,9 @@ async fn main()->Result<()> {
  let status=Command::new("python3").arg(root.join("normalize_markets.py")).current_dir(&root).status()
   .context("run normalize_markets.py (Python 3 is required)")?;
  if !status.success(){bail!("market normalisation failed; do not start scanner");}
+ let registry_status=Command::new("python3").arg(root.join("build_exchange_asset_registry.py")).current_dir(&root).status()
+  .context("build exchange asset registry")?;
+ if !registry_status.success(){bail!("exchange asset registry build failed; do not start scanner");}
  let report=serde_json::json!({"generated_at_utc":chrono::Utc::now().to_rfc3339(),"successful_downloads":successes,"failures":failures,"selected_exchanges":selected});
  fs::write(root.join("market_catalogues/download_report.json"),serde_json::to_vec_pretty(&report)?)?;
  println!("Downloaded {successes} exchange catalogues. Review market_catalogues/download_report.json before proceeding.");
