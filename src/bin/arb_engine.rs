@@ -264,7 +264,7 @@ fn launch_opportunity_monitor(
                     }
                 };
                 match event {
-                    MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid } => {
+                    MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid, .. } => {
                         let venue = book.market.venue.clone();
                         if let Err(error) = books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid) {
                             books.mark_venue(&venue, BookHealth::Recovering);
@@ -282,7 +282,7 @@ fn launch_opportunity_monitor(
                         }
                     }
                     MarketEvent::Delta { market, exchange_ts_ms, received_at_ms: _, sequence,
-                        previous_sequence, bids, asks, checksum_valid } => {
+                        previous_sequence, bids, asks, checksum_valid, .. } => {
                         if let Err(error) = books.delta(&market, received_at_ms, exchange_ts_ms,
                             sequence, previous_sequence, &bids, &asks, checksum_valid) {
                             books.mark_venue(&market.venue, BookHealth::Recovering);
@@ -597,7 +597,7 @@ async fn main() -> Result<()> {
             if feed_assets.is_fiat(&book.market.venue, &book.market.base)
                 || feed_assets.is_fiat(&book.market.venue, &book.market.quote) { continue; }
             let event = MarketEvent::Snapshot {
-                book: book.clone(), exchange_ts_ms: None, complete: true, checksum_valid: true, raw_payload: None,
+                book: book.clone(), exchange_ts_ms: None, complete: true, checksum_valid: true, raw_payload: None, raw_payload: None,
             };
             journal_event(&mut journal, &event)?;
             if replay_books.snapshot(book.clone(), None, true, true).is_err() { continue; }
@@ -653,14 +653,14 @@ async fn main() -> Result<()> {
     while let Some(event) = rx.recv().await {
         journal_event(&mut journal, &event)?;
         match event {
-            MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid } => {
+            MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid, .. } => {
                 let venue = book.market.venue.clone();
                 if let Err(error) = feed_books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid) {
                     feed_books.mark_venue(&venue, BookHealth::Recovering);
                     eprintln!("Feed rejected snapshot {venue} {}: {error}", book.market.native_symbol);
                 }
             }
-            MarketEvent::Delta { market, exchange_ts_ms, received_at_ms, sequence, previous_sequence, bids, asks, checksum_valid } => {
+            MarketEvent::Delta { market, exchange_ts_ms, received_at_ms, sequence, previous_sequence, bids, asks, checksum_valid, .. } => {
                 if let Err(error) = feed_books.delta(&market, received_at_ms, exchange_ts_ms,
                     sequence, previous_sequence, &bids, &asks, checksum_valid) {
                     feed_books.mark_venue(&market.venue, BookHealth::Recovering);
