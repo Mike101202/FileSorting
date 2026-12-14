@@ -26,7 +26,7 @@ Keep the collected and normalized JSON files in place. The runtime expects:
 - `config/treasury.json`
 - `config/trade_control.json`
 
-Set `ARB_DATA_DIR` if these files are stored outside the repository (the earlier collector/normaliser data may remain in `~/Downloads/arbitrage/arb14_exchange_sweep`). The JSONL files are inputs, not disposable build artifacts. The engine does not regenerate or overwrite them. The separately collected `asset_metadata_20261214_033555.jsonl` can be supplied with `ARB_ASSET_METADATA`; it is indexed into `data/transfer/` without being treated as proof of asset identity.
+Set `ARB_DATA_DIR` if these files are stored outside the repository (the earlier collector/normaliser data may remain in `~/Downloads/arbitrage/arb14_exchange_sweep`). The JSONL files are inputs, not disposable build artifacts. The engine does not regenerate or overwrite them. The runtime reads the exchange-code inventory separately from the curated identity registry. The separately collected `asset_metadata_20261214_033555.jsonl` can be supplied with `ARB_ASSET_METADATA`; it is indexed into `data/transfer/` without being treated as proof of asset identity.
 
 The curated `asset_registry.jsonl` is deliberately separate from the exchange-code inventory. Start from `asset_registry.example.jsonl` only as a schema example, then add reviewed mappings for each venue/asset. The engine will collect market data with the exchange inventory even when no identities are verified, but it will not report cross-venue opportunities until the curated register is populated. The feed inventory and curated identity registry are deliberately separate. The feed inventory lets the collector subscribe to the full non-fiat spot universe. The curated `asset_registry.jsonl` controls cross-exchange joins and must distinguish candidate ticker matches from verified identity mappings. If it is absent, per-market monitoring and shock detection still run, but direct cross-exchange profitability and transfer-route matching remain disabled. Do not mark a match verified merely because two exchanges use the same ticker. Wrapped assets, bridged tokens and contract variants need their own identity/chain treatment.
 
@@ -58,9 +58,11 @@ To replay the already-collected full-depth REST JSONL snapshots through the same
 
 ```bash
 cargo run --release --bin arb_engine -- --replay /path/to/orderbooks_20261212T082020Z.jsonl
+# or the earlier 14-venue collector session:
+cargo run --release --bin arb_engine -- --replay /path/to/orderbooks_20261213T082642Z.jsonl
 ```
 
-Replay requires the normalized market and asset registries plus fee and treasury configuration under `ARB_DATA_DIR`. It uses the exchange receive timestamps in the snapshot records; older books naturally age out rather than being compared as if they were simultaneous.
+Replay requires the normalized market catalogue and exchange-code inventory under `ARB_DATA_DIR`; the curated identity registry is optional but required before cross-exchange joins are enabled. It accepts both the eight-venue probe schema and the earlier 14-venue REST sweep schema, resolves legacy coin/quote records to native market IDs from the catalogue, and uses the recorded receive timestamps. Older books naturally age out rather than being compared as if they were simultaneous.
 
 Optional settings:
 
