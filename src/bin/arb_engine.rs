@@ -598,7 +598,7 @@ async fn main() -> Result<()> {
         let replay_name = args.get(1).context("usage: cargo run --release --bin arb_engine -- --replay /path/to/orderbooks.jsonl")?;
         let replay_path = PathBuf::from(replay_name);
         let replay_path = if replay_path.is_absolute() { replay_path } else { root.join(replay_path) };
-        let mut records = Vec::new();
+        let mut records: Vec<(Book, Value)> = Vec::new();
         let file = File::open(&replay_path).with_context(|| format!("open replay file {}", replay_path.display()))?;
         for (line_no, line) in BufReader::new(file).lines().enumerate() {
             let line = line?;
@@ -609,16 +609,16 @@ async fn main() -> Result<()> {
             } else {
                 parse_legacy_sweep_record(&value, &markets)
             }.with_context(|| format!("parse replay line {}", line_no + 1))?;
-            records.push(book);
+            records.push((book, value));
         }
-        records.sort_by_key(|b| b.received_at_ms);
+        records.sort_by_key(|(book, _)| book.received_at_ms);
         let mut replay_books = BookStore::default();
         let mut replay_tracker = OpportunityTracker::default();
         let mut replay_ripple = RippleEngine::default();
         let mut replay_study = RippleStudy::default();
         let mut replay_orders = OrderLedger::default();
         let mut accepted = 0usize;
-        for book in records {
+        for (book, value) in records {
             if book.health != BookHealth::Online { continue; }
             if !markets.eligible(&book.market.venue, &book.market.native_symbol) { continue; }
             if feed_assets.is_fiat(&book.market.venue, &book.market.base)
