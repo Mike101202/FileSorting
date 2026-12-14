@@ -1,16 +1,24 @@
 use anyhow::Result;
-use std::{fs::{File,OpenOptions},io::Write};
+use serde::Serialize;
+use std::{collections::BTreeMap,fs::OpenOptions,io::Write};
 use tokio::sync::mpsc;
 use arb14_exchange_sweep::engine::{
  assets::AssetRegistry,market_registry::MarketRegistry,ccxt_feed::launch_ccxt_feeds,
  feed::{BookStore,MarketEvent},journal::{EventJournal,JournalEvent},native_feed::launch_native_feeds,
 };
 
+#[derive(Default,Serialize)]
+struct FeedStatus {
+ snapshots:u64,
+ deltas:u64,
+ faults:u64,
+ last_event_ms:Option<i64>,
+ last_fault:Option<String>,
+}
+
 #[tokio::main]
 async fn main()->Result<()>{
  let args:Vec<String>=std::env::args().collect();
- // Create output directories before opening append-only journals.
- std::fs::create_dir_all("data")?;
  std::fs::create_dir_all("data/feed_health")?;
  let market_path=args.get(1).map(String::as_str).unwrap_or("normalized_market_data/markets.jsonl");
  let asset_path=args.get(2).map(String::as_str).unwrap_or("normalized_market_data/exchange_asset_registry.jsonl");
@@ -24,37 +32,72 @@ async fn main()->Result<()>{
  let mut store=BookStore::default();
  let mut journal=EventJournal::open("data/live_events.jsonl")?;
  let mut books=OpenOptions::new().create(true).append(true).open("data/live_books.jsonl")?;
+ let mut health=OpenOptions::new().create(true).append(true).open("data/feed_health/status.jsonl")?;
+ let mut status:BTreeMap<String,FeedStatus>=BTreeMap::new();
+ let mut ticker=tokio::time::interval(std::time::Duration::from_secs(10));
+ ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
  println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}",
   tasks.len(),markets.len(),assets.len(),channel_capacity);
  println!("Feed health: CCXT multiplexed support is enabled for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Bitstamp, Coinbase, Kraken, MEXC and Gate.io are explicitly withheld pending dedicated multiplexed adapters.");
- while let Some(event)=rx.recv().await{
-  let (event_type,venue,market,received,sequence,exchange_ts)=match &event{
-   MarketEvent::Snapshot{book,exchange_ts_ms,..}=>("book_snapshot",Some(book.market.venue.clone()),Some(book.market.native_symbol.clone()),book.received_at_ms,book.sequence,*exchange_ts_ms),
-   MarketEvent::Delta{market,received_at_ms,sequence,exchange_ts_ms,..}=>("book_delta",Some(market.venue.clone()),Some(market.native_symbol.clone()),*received_at_ms,*sequence,*exchange_ts_ms),
-   MarketEvent::Heartbeat{venue,received_at_ms}=>("heartbeat",Some(venue.clone()),None,*received_at_ms,None,None),
-   MarketEvent::Fault{venue,received_at_ms,..}=>("feed_fault",Some(venue.clone()),None,*received_at_ms,None,None),
-  };
-  let payload=serde_json::to_value(&event)?;
-  journal.append(&JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received),
-   event_type:event_type.into(),venue:venue.clone(),market:market.clone(),exchange_ts_ms:exchange_ts,received_ts_ms:received,sequence,payload})?;
-  let result=match event{
-   MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid,..}=>{
-    let key=book.market.clone();
-    match store.snapshot(book,exchange_ts_ms,complete,checksum_valid){
-     Ok(())=>store.get(&key).cloned(),Err(e)=>{eprintln!("Rejected snapshot {} {}: {}",key.venue,key.native_symbol,e);None}
+ loop {
+  tokio::select! {
+   event=rx.recv()=>{
+    let Some(event)=event else{break;};
+    let (event_type,venue,market,received,sequence,exchange_ts)=match &event{
+     MarketEvent::Snapshot{book,exchange_ts_ms,..}=>("book_snapshot",Some(book.market.venue.clone()),Some(book.market.native_symbol.clone()),book.received_at_ms,book.sequence,*exchange_ts_ms),
+     MarketEvent::Delta{market,received_at_ms,sequence,exchange_ts_ms,..}=>("book_delta",Some(market.venue.clone()),Some(market.native_symbol.clone()),*received_at_ms,*sequence,*exchange_ts_ms),
+     MarketEvent::Heartbeat{venue,received_at_ms}=>("heartbeat",Some(venue.clone()),None,*received_at_ms,None,None),
+     MarketEvent::Fault{venue,received_at_ms,..}=>("feed_fault",Some(venue.clone()),None,*received_at_ms,None,None),
+    };
+    if let Some(v)=venue.as_deref(){
+     let s=status.entry(v.to_string()).or_default();
+     s.last_event_ms=Some(received);
+     match &event{
+      MarketEvent::Snapshot{..}=>s.snapshots+=1,
+      MarketEvent::Delta{..}=>s.deltas+=1,
+      MarketEvent::Fault{category,detail,..}=>{s.faults+=1;s.last_fault=Some(format!("{category}: {detail}"));},
+      MarketEvent::Heartbeat{..}=>{},
+     }
     }
-   },
-   MarketEvent::Delta{market,exchange_ts_ms,received_at_ms,sequence,previous_sequence,bids,asks,checksum_valid,..}=>{
-    match store.delta(&market,received_at_ms,exchange_ts_ms,sequence,previous_sequence,&bids,&asks,checksum_valid){
-     Ok(())=>store.get(&market).cloned(),Err(e)=>{eprintln!("Invalidated book {} {}: {}",market.venue,market.native_symbol,e);None}
+    let payload=serde_json::to_value(&event)?;
+    journal.append(&JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received),
+     event_type:event_type.into(),venue:venue.clone(),market:market.clone(),exchange_ts_ms:exchange_ts,received_ts_ms:received,sequence,payload})?;
+    let result=match event{
+     MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid,..}=>{
+      let key=book.market.clone();
+      match store.snapshot(book,exchange_ts_ms,complete,checksum_valid){
+       Ok(())=>store.get(&key).cloned(),Err(e)=>{eprintln!("Rejected snapshot {} {}: {}",key.venue,key.native_symbol,e);None}
+      }
+     },
+     MarketEvent::Delta{market,exchange_ts_ms,received_at_ms,sequence,previous_sequence,bids,asks,checksum_valid,..}=>{
+      match store.delta(&market,received_at_ms,exchange_ts_ms,sequence,previous_sequence,&bids,&asks,checksum_valid){
+       Ok(())=>store.get(&market).cloned(),Err(e)=>{eprintln!("Invalidated book {} {}: {}",market.venue,market.native_symbol,e);None}
+      }
+     },
+     MarketEvent::Heartbeat{..}|MarketEvent::Fault{..}=>None,
+    };
+    if let Some(book)=result{
+     serde_json::to_writer(&mut books,&book)?;
+     books.write_all(b"\n")?;
+     books.flush()?;
     }
-   },
-   MarketEvent::Heartbeat{..}|MarketEvent::Fault{..}=>None,
-  };
-  if let Some(book)=result{
-   serde_json::to_writer(&mut books,&book)?;
-   books.write_all(b"\n")?;
-   books.flush()?;
+   }
+   _=ticker.tick()=>{
+    let now=chrono::Utc::now().timestamp_millis();
+    let all=store.all();
+    for (venue,s) in &status{
+     let book_count=all.iter().filter(|b|b.market.venue==*venue).count();
+     let row=serde_json::json!({
+      "captured_at_ms":now,"venue":venue,"snapshots":s.snapshots,"deltas":s.deltas,
+      "faults":s.faults,"last_event_ms":s.last_event_ms,
+      "seconds_since_last_event":s.last_event_ms.map(|t|now.saturating_sub(t)/1000),
+      "last_fault":s.last_fault,"validated_books":book_count
+     });
+     serde_json::to_writer(&mut health,&row)?;
+     health.write_all(b"\n")?;
+    }
+    health.flush()?;
+   }
   }
  }
  drop(tasks);
