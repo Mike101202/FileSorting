@@ -319,8 +319,7 @@ fn process_ripple(
         // is complete. Cross-market propagation is stricter and requires both
         // asset identities to be verified.
         if let (Some(base), Some(quote)) = (base, quote) {
-            let fee_rate = fee_token_balance(fees, &Treasury::default(), &book.market.venue);
-            let fee_rate = fees.resolve_taker(&book.market.venue, &book.market.native_symbol, now_ms, fee_rate).map(|p| p.rate);
+            let fee_rate = fees.resolve_taker(&book.market.venue, &book.market.native_symbol, now_ms, None).map(|p| p.rate);
             let responses: Vec<RippleResponse> = study.ingest(shock, &base, &quote, fee_rate, 60_000);
             for response in responses { append_jsonl(response_path, &response)?; }
         }
