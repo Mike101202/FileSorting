@@ -92,7 +92,7 @@ fn journal_event(journal: &mut EventJournal, event: &MarketEvent) -> Result<()> 
         market,
         exchange_ts_ms,
         received_ts_ms,
-        local_receive_monotonic_ns: monotonic_ns(),
+        ingest_monotonic_ns: monotonic_ns(),
         sequence,
         payload: serde_json::to_value(event)?,
     })
