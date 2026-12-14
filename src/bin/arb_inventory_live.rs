@@ -1,6 +1,6 @@
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
-use ccxt_pro::{Config, ExchangeVisitor, Params, TypedExchange};
+use ccxt::{Config, ExchangeVisitor, Params, TypedExchange};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -102,7 +102,7 @@ fn decimal_f64(value: f64) -> Result<Decimal> {
     if !value.is_finite() || value < 0.0 { bail!("exchange returned an invalid balance amount"); }
     Decimal::from_str(&value.to_string()).context("convert CCXT balance number to decimal")
 }
-fn balance_rows(exchange: &str, balance: ccxt_pro::types::Balances, classification: &str, excluded: &BTreeSet<String>) -> Result<Vec<BalanceRow>> {
+fn balance_rows(exchange: &str, balance: ccxt::types::Balances, classification: &str, excluded: &BTreeSet<String>) -> Result<Vec<BalanceRow>> {
     let mut codes = BTreeSet::new();
     codes.extend(balance.total.keys().cloned());
     codes.extend(balance.free.keys().cloned());
@@ -158,7 +158,7 @@ async fn fetch_account(account: &AccountConfig) -> Result<Vec<BalanceRow>> {
     if let Some(uid) = optional_secret(account, "uid") { config = config.uid(&uid); }
     let excluded = account.excluded_assets.iter().map(|s| s.to_ascii_uppercase()).collect();
     let visitor = ReadOnlyBalanceVisitor { venue: account.exchange.clone(), classification: account.classification.clone(), excluded };
-    let result = ccxt_pro::exchanges::with_exchange_config(&venue_id(&account.exchange), config, visitor).await;
+    let result = ccxt::exchanges::with_exchange_config(&venue_id(&account.exchange), config, visitor).await;
     match result {
         Some(result) => result,
         None => bail!("{} has no compiled CCXT Pro account adapter. This venue needs a dedicated read-only adapter.", account.exchange),
