@@ -5,6 +5,7 @@ pub mod feed;
 pub mod fees;
 pub mod journal;
 pub mod monitor;
+pub mod market_registry;
 pub mod reconcile;
 pub mod risk;
 pub mod ripple;
