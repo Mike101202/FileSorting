@@ -12,7 +12,7 @@ fn fee_policies(books:&[Book],registry:&FeeRegistry,treasury:&Treasury,now:i64)-
  let mut out=BTreeMap::new();
  for b in books{
   let token=registry.venues.get(&b.market.venue).and_then(|r|r.third_token.clone()
-   .or_else(||r.fee_currency.strip_prefix("third:").map(str::to_owned)))
+   .or_else(||r.fee_currency.get(6..).filter(|_|r.fee_currency.to_ascii_lowercase().starts_with("third:")).map(str::to_owned)))
    .map(|t|treasury.available(&b.market.venue,&t));
   if let Some(p)=registry.resolve_taker(&b.market.venue,&b.market.native_symbol,now,token){
    out.insert((b.market.venue.clone(),b.market.native_symbol.clone()),p);
