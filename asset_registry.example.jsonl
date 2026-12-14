@@ -1,0 +1,3 @@
+{"venue":"binance","exchange_asset_code":"BTC","canonical_asset":"BTC","asset_class":"crypto","identity_verified":false,"contract_address":null,"chain":null}
+{"venue":"bitstamp","exchange_asset_code":"XBT","canonical_asset":"BTC","asset_class":"crypto","identity_verified":false,"contract_address":null,"chain":null}
+{"venue":"binance","exchange_asset_code":"USDT","canonical_asset":"USDT","asset_class":"stablecoin","identity_verified":false,"contract_address":null,"chain":null}
