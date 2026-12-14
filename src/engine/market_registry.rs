@@ -67,6 +67,12 @@ impl MarketRegistry{
   }Ok(out)
  }
  pub fn get(&self,venue:&str,symbol:&str)->Option<&MarketRecord>{self.markets.get(&(venue.into(),symbol.into()))}
+ pub fn find_by_assets(&self,venue_name:&str,base:&str,quote:&str)->Option<&MarketRecord>{
+  let venue_id=venue(venue_name);
+  self.markets.values().find(|m|m.venue==venue_id&&m.spot&&m.tradable
+   &&ccxt_asset(&m.base).eq_ignore_ascii_case(base)
+   &&ccxt_asset(&m.quote).eq_ignore_ascii_case(quote))
+ }
  pub fn eligible(&self,venue:&str,symbol:&str)->bool{self.get(venue,symbol).map(|m|m.spot&&m.tradable).unwrap_or(false)}
  pub fn rules_map(&self)->BTreeMap<(String,String),MarketRules>{
   self.markets.iter().filter(|(_,m)|m.spot&&m.tradable).map(|(k,m)|(k.clone(),m.rules.clone())).collect()
