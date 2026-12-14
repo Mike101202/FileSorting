@@ -6,6 +6,7 @@ pub mod feed;
 pub mod fees;
 pub mod journal;
 pub mod monitor;
+pub mod native_feed;
 pub mod orders;
 pub mod market_registry;
 pub mod reconcile;
