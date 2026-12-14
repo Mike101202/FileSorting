@@ -99,17 +99,20 @@ cargo run --release --bin arb_inventory_live
 
 Some exchanges also require a passphrase or UID. The account configuration
 supports `password_env` and `uid_env`; their default variable names are
-`ARB_<EXCHANGE>_PASSWORD` and `ARB_<EXCHANGE>_UID`.
+`ARB_<EXCHANGE>_PASSWORD` and `ARB_<EXCHANGE>_UID`. CoinJar Exchange uses
+`ARB_COINJAR_API_KEY` as a Bearer token and does not need a separate secret.
 
 **Important security settings at the exchange:** create API keys with balance
 read permission only. Disable trading, withdrawals and transfers. The Rust
 collector itself only calls CCXT's spot `fetch_balance` method; it contains
 no order-placement, transfer or withdrawal call.
 
-The live adapter uses the CCXT Pro exchange implementations compiled into this
-project. Venues not compiled into the current dependency (including CoinJar
-and BTC Markets in this build) are rejected explicitly rather than silently
-omitted; they need dedicated read-only adapters. If any configured account
+The account collector uses CCXT's typed REST adapters for Binance, Bybit,
+Bitstamp, Bitget, Coinbase, OKX, Kraken, MEXC, Gate.io, KuCoin, Crypto.com and
+BTC Markets. CoinJar Exchange has a dedicated Bearer-token GET-only adapter.
+The CoinJar adapter is for **CoinJar Exchange**, not the separate consumer
+CoinJar wallet. CoinJar Exchange documents a `readonly` API-key scope; use
+that scope rather than a trading or all-access key. If any configured account
 fails, the new treasury snapshot is not installed.
 
 Run:
