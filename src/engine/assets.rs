@@ -3,7 +3,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize,Serialize};
 use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},path::Path};
 fn one()->Decimal{Decimal::ONE}
-#[derive(Clone,Debug,Eq,PartialEq,Serialize,Deserialize)]
+#[derive(Clone,Copy,Debug,Eq,PartialEq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum AssetClass{Crypto,Stablecoin,Fiat,Tokenized,Unknown}
 #[derive(Clone,Debug,Serialize,Deserialize)]
