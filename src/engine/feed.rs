@@ -115,4 +115,15 @@ mod tests{
   assert_eq!(store.get(&key).unwrap().health,BookHealth::Recovering);
   assert!(store.delta(&key,3,None,Some(13),Some(12),&[],&[],true).is_err());
  }
+ #[test]
+ fn invalid_replacement_snapshot_quarantines_previous_book(){
+  let mut store=BookStore::default();let book=sample();let key=book.market.clone();
+  store.snapshot(book,None,true,true).unwrap();
+  let mut invalid=sample();invalid.received_at_ms=2;
+  invalid.bids[0].price=Decimal::new(102,0);
+  assert!(store.snapshot(invalid,None,true,true).is_err());
+  let previous=store.get(&key).unwrap();
+  assert_eq!(previous.bids[0].price,Decimal::new(99,0));
+  assert_eq!(previous.health,BookHealth::Recovering);
+ }
 }
