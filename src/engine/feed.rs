@@ -21,9 +21,17 @@ pub struct BookMeta{pub exchange_ts_ms:Option<i64>,pub complete:bool,pub checksu
 pub struct BookStore{books:BTreeMap<MarketKey,Book>,meta:BTreeMap<MarketKey,BookMeta>}
 impl BookStore{
  pub fn snapshot(&mut self,mut book:Book,exchange_ts_ms:Option<i64>,complete:bool,checksum_valid:bool)->Result<(),String>{
-  if !complete||!checksum_valid{book.health=BookHealth::Recovering;return Err("snapshot incomplete or checksum invalid".into());}
-  book.health=BookHealth::Online;book.validate(i64::MAX,book.received_at_ms)?;
-  let key=book.market.clone();self.meta.insert(key.clone(),BookMeta{exchange_ts_ms,complete,checksum_valid,last_sync_ms:book.received_at_ms});
+  let key=book.market.clone();
+  if !complete||!checksum_valid{
+   if let Some(previous)=self.books.get_mut(&key){previous.health=BookHealth::Recovering;}
+   return Err("snapshot incomplete or checksum invalid".into());
+  }
+  book.health=BookHealth::Online;
+  if let Err(error)=book.validate(i64::MAX,book.received_at_ms){
+   if let Some(previous)=self.books.get_mut(&key){previous.health=BookHealth::Recovering;}
+   return Err(error);
+  }
+  self.meta.insert(key.clone(),BookMeta{exchange_ts_ms,complete,checksum_valid,last_sync_ms:book.received_at_ms});
   self.books.insert(key,book);Ok(())
  }
  /// Apply a delta transactionally. A malformed update must never leave partially
