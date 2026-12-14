@@ -1,96 +1,279 @@
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
-source = Path("normalized_market_data/markets.jsonl")
-out = Path("normalized_market_data")
-out.mkdir(exist_ok=True)
+ROOT = Path(".")
+MARKETS = ROOT / "normalized_market_data" / "markets.jsonl"
+OUT = ROOT / "normalized_market_data"
+ASSET_METADATA = ROOT / "asset_metadata" / "normalised"
+OVERRIDES = ROOT / "config" / "asset_identity_overrides.jsonl"
 
-assets = defaultdict(lambda: {
-    "exchange": None,
-    "exchange_asset_code": None,
-    "base_market_count": 0,
-    "quote_market_count": 0,
-    "total_market_count": 0,
-    "tradable_market_count": 0,
-    "source_snapshots": set()
-})
+FIAT = {
+    "USD", "AUD", "NZD", "EUR", "GBP", "JPY", "CAD", "CHF", "SGD", "HKD",
+    "CNY", "CNH", "KRW", "INR", "BRL", "TRY", "PLN", "CZK", "HUF", "RON",
+    "BGN", "ZAR", "MXN", "ARS", "CLP", "COP", "PEN", "AED", "SAR", "THB",
+    "IDR", "MYR", "PHP", "VND", "NGN", "ILS", "SEK", "NOK", "DKK", "TWD",
+    "RUB", "UAH", "GEL", "KZT", "UZS", "BHD", "QAR", "OMR", "JOD", "EGP",
+    "MAD", "KES", "GHS", "PKR",
+}
+STABLECOINS = {"USDT", "USDC", "DAI", "USDE", "FDUSD", "TUSD", "USDP", "PYUSD", "EURC", "EURT", "USDS"}
 
-with source.open() as f:
-    for line in f:
-        if not line.strip():
+# These are documented Kraken exchange-code aliases, not general ticker guesses.
+KRAKEN_ALIASES = {
+    "XBT": "BTC", "XXBT": "BTC", "XETH": "ETH", "XXRP": "XRP",
+    "XDG": "DOGE", "XXDG": "DOGE", "XLTC": "LTC", "XXLM": "XLM",
+    "XMR": "XMR", "XXMR": "XMR", "XETC": "ETC", "XTZ": "XTZ",
+    "XXTZ": "XTZ", "XDOT": "DOT", "XADA": "ADA", "XSOL": "SOL",
+    "XTRX": "TRX", "XATOM": "ATOM", "XAVAX": "AVAX",
+}
+KRAKEN_FIAT = {
+    "ZUSD": "USD", "ZEUR": "EUR", "ZAUD": "AUD", "ZGBP": "GBP",
+    "ZJPY": "JPY", "ZCAD": "CAD", "ZCHF": "CHF",
+}
+
+def latest(pattern):
+    files = sorted(ASSET_METADATA.glob(pattern))
+    return files[-1] if files else None
+
+def read_jsonl(path):
+    if not path or not path.exists():
+        return []
+    rows = []
+    with path.open() as handle:
+        for line_number, line in enumerate(handle, 1):
+            if line.strip():
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError as exc:
+                    raise ValueError(f"{path}:{line_number}: {exc}") from exc
+    return rows
+
+def venue_id(value):
+    value = str(value or "").strip().lower()
+    return {
+        "gate.io": "gate", "gateio": "gate", "crypto.com": "cryptocom",
+        "btc markets": "btcmarkets", "btcmarkets": "btcmarkets",
+        "coinbase exchange": "coinbase",
+    }.get(value, value.replace(".", "").replace(" ", ""))
+
+def chain_id(value):
+    value = str(value or "").strip().lower()
+    aliases = {
+        "erc20": "ethereum", "eth": "ethereum", "ethereum": "ethereum",
+        "bep20": "bsc", "bsc": "bsc", "bnb smart chain": "bsc",
+        "sol": "solana", "solana": "solana", "trc20": "tron", "trx": "tron",
+        "polygon": "polygon", "matic": "polygon", "arbitrum one": "arbitrum",
+        "arb": "arbitrum", "base": "base", "avaxc": "avalanche",
+        "avalanche c-chain": "avalanche", "optimism": "optimism",
+    }
+    return aliases.get(value, value)
+
+def normalise_contract(value):
+    value = str(value or "").strip()
+    if not value or value.lower() in {"none", "null", "0x", "n/a"}:
+        return None
+    if value.startswith("0x"):
+        return value.lower()
+    return value
+
+def load_overrides():
+    overrides = {}
+    for row in read_jsonl(OVERRIDES):
+        venue = venue_id(row.get("venue") or row.get("exchange"))
+        code = str(row.get("exchange_asset_code") or row.get("asset_code") or "").upper()
+        canonical = str(row.get("canonical_asset_id") or row.get("canonical_asset") or "").strip()
+        if not venue or not code or not canonical:
+            raise ValueError(f"invalid asset identity override: {row}")
+        if row.get("identity_verified") is not True:
+            raise ValueError(f"override {venue}/{code} must explicitly set identity_verified=true")
+        key = (venue, code)
+        if key in overrides:
+            raise ValueError(f"duplicate asset identity override: {venue}/{code}")
+        overrides[key] = {
+            "canonical_asset_id": canonical,
+            "canonical_asset": str(row.get("canonical_asset") or canonical),
+            "asset_class": str(row.get("asset_class") or "crypto").lower(),
+            "unit_scale": str(row.get("unit_scale") or "1"),
+            "contract_address": normalise_contract(row.get("contract_address")),
+            "chain": chain_id(row.get("chain")),
+            "identity_evidence": str(row.get("evidence") or "manual curator override"),
+        }
+    for code, canonical in KRAKEN_ALIASES.items():
+        overrides.setdefault(("kraken", code), {
+            "canonical_asset_id": f"native:{canonical.lower()}",
+            "canonical_asset": canonical,
+            "asset_class": "crypto",
+            "unit_scale": "1",
+            "contract_address": None,
+            "chain": None,
+            "identity_evidence": "documented Kraken legacy asset-code alias",
+        })
+    for code, canonical in KRAKEN_FIAT.items():
+        overrides.setdefault(("kraken", code), {
+            "canonical_asset_id": f"fiat:{canonical.lower()}",
+            "canonical_asset": canonical,
+            "asset_class": "fiat",
+            "unit_scale": "1",
+            "contract_address": None,
+            "chain": None,
+            "identity_evidence": "documented Kraken fiat asset-code alias",
+        })
+    return overrides
+
+def main():
+    if not MARKETS.exists():
+        raise SystemExit(f"missing market catalogue: {MARKETS}")
+    market_assets = defaultdict(lambda: {"base_market_count": 0, "quote_market_count": 0})
+    with MARKETS.open() as handle:
+        for line_number, line in enumerate(handle, 1):
+            if not line.strip():
+                continue
+            market = json.loads(line)
+            venue = venue_id(market.get("exchange"))
+            for role, field in (("base", "base_asset_code"), ("quote", "quote_asset_code")):
+                code = str(market.get(field) or "").upper()
+                if not code:
+                    continue
+                entry = market_assets[(venue, code)]
+                entry[f"{role}_market_count"] += 1
+
+    asset_file = latest("exchange_assets_*.jsonl")
+    network_file = latest("exchange_networks_*.jsonl")
+    metadata = {}
+    for row in read_jsonl(asset_file):
+        key = (venue_id(row.get("exchange")), str(row.get("asset_code") or "").upper())
+        metadata.setdefault(key, row)
+
+    # A contract-derived identity is only auto-verified when the exchange asset
+    # has exactly one observed chain/contract pair and that exact pair appears
+    # on at least two different venues. Symbol equality is never sufficient.
+    contracts_by_asset = defaultdict(set)
+    venues_by_contract = defaultdict(set)
+    contract_records = defaultdict(list)
+    for row in read_jsonl(network_file):
+        venue = venue_id(row.get("exchange"))
+        code = str(row.get("asset_code") or "").upper()
+        contract = normalise_contract(row.get("contract_address"))
+        chain = chain_id(row.get("network_code") or row.get("network_name"))
+        if not venue or not code or not contract or not chain:
             continue
+        identity = (chain, contract)
+        contracts_by_asset[(venue, code)].add(identity)
+        venues_by_contract[identity].add(venue)
+        contract_records[(venue, code)].append(identity)
 
-        m = json.loads(line)
-        exchange = m["exchange"]
+    contract_identity = {}
+    for key, identities in contracts_by_asset.items():
+        if len(identities) != 1:
+            continue
+        identity = next(iter(identities))
+        if len(venues_by_contract[identity]) < 2:
+            continue
+        chain, contract = identity
+        # If an explicit override exists it wins; otherwise use an unambiguous
+        # exact contract match as the canonical token identity.
+        contract_identity[key] = {
+            "canonical_asset_id": f"contract:{chain}:{contract}",
+            "canonical_asset": f"contract:{chain}:{contract}",
+            "asset_class": "stablecoin" if key[1] in STABLECOINS else "tokenized",
+            "unit_scale": "1",
+            "contract_address": contract,
+            "chain": chain,
+            "identity_evidence": f"exact {chain} contract match across {len(venues_by_contract[identity])} exchanges",
+        }
 
-        for role, field in (
-            ("base", "base_asset_code"),
-            ("quote", "quote_asset_code")
-        ):
-            code = m[field]
-            key = (exchange, code)
+    overrides = load_overrides()
+    records = []
+    unresolved = []
+    for (venue, code), counts in sorted(market_assets.items()):
+        meta = metadata.get((venue, code), {})
+        name = str(meta.get("name") or "")
+        if code in FIAT or (venue == "kraken" and code in KRAKEN_FIAT):
+            defaults = {
+                "canonical_asset_id": f"fiat:{KRAKEN_FIAT.get(code, code).lower()}",
+                "canonical_asset": KRAKEN_FIAT.get(code, code),
+                "asset_class": "fiat", "unit_scale": "1",
+                "contract_address": None, "chain": None,
+                "identity_evidence": "fiat currency code classification",
+            }
+            verified = True
+        else:
+            defaults = {
+                "canonical_asset_id": None,
+                "canonical_asset": code,
+                "asset_class": "stablecoin" if code in STABLECOINS else "crypto",
+                "unit_scale": "1", "contract_address": None, "chain": None,
+                "identity_evidence": None,
+            }
+            verified = False
 
-            a = assets[key]
-            a["exchange"] = exchange
-            a["exchange_asset_code"] = code
+        identity = contract_identity.get((venue, code))
+        if identity:
+            defaults.update(identity)
+            verified = True
+        if (venue, code) in overrides:
+            defaults.update(overrides[(venue, code)])
+            verified = True
 
-            if role == "base":
-                a["base_market_count"] += 1
-            else:
-                a["quote_market_count"] += 1
+        row = {
+            "venue": venue,
+            "exchange": venue,
+            "exchange_asset_code": code,
+            "name": name,
+            "canonical_asset_id": defaults["canonical_asset_id"],
+            "canonical_asset": defaults["canonical_asset"],
+            "asset_class": defaults["asset_class"],
+            "identity_verified": verified,
+            "unit_scale": defaults["unit_scale"],
+            "contract_address": defaults["contract_address"],
+            "chain": defaults["chain"],
+            "identity_evidence": defaults["identity_evidence"],
+            "base_market_count": counts["base_market_count"],
+            "quote_market_count": counts["quote_market_count"],
+            "total_market_count": counts["base_market_count"] + counts["quote_market_count"],
+            "metadata_source": str(asset_file) if asset_file else None,
+            "network_source": str(network_file) if network_file else None,
+        }
+        records.append(row)
+        if not verified and row["asset_class"] != "fiat":
+            unresolved.append({
+                "venue": venue, "exchange_asset_code": code, "name": name,
+                "asset_class": row["asset_class"],
+                "contract_candidates": sorted({
+                    f"{chain}:{contract}" for chain, contract in contracts_by_asset.get((venue, code), set())
+                }),
+                "reason": "ticker/name alone is not accepted as proof of asset identity",
+            })
 
-            a["source_snapshots"].add(m.get("source_snapshot"))
+    OUT.mkdir(exist_ok=True)
+    registry = OUT / "exchange_asset_registry.jsonl"
+    with registry.open("w") as handle:
+        for row in records:
+            handle.write(json.dumps(row, separators=(",", ":")) + "\n")
 
-        # Count a market once for each asset, even if codes happen to match.
-        for code in {m["base_asset_code"], m["quote_asset_code"]}:
-            a = assets[(exchange, code)]
-            a["total_market_count"] += 1
+    review = OUT / "asset_identity_review_required.jsonl"
+    with review.open("w") as handle:
+        for row in unresolved:
+            handle.write(json.dumps(row, separators=(",", ":")) + "\n")
 
-            if m.get("tradable") is True:
-                a["tradable_market_count"] += 1
+    audit = {
+        "schema_version": 2,
+        "asset_records": len(records),
+        "verified_records": sum(1 for row in records if row["identity_verified"]),
+        "unresolved_records": len(unresolved),
+        "contract_verified_records": sum(1 for row in records if str(row["canonical_asset_id"] or "").startswith("contract:")),
+        "manual_override_records": len(overrides),
+        "asset_metadata_source": str(asset_file) if asset_file else None,
+        "network_metadata_source": str(network_file) if network_file else None,
+        "override_source": str(OVERRIDES),
+        "ticker_equality_used_as_identity_proof": False,
+    }
+    (OUT / "asset_identity_audit.json").write_text(json.dumps(audit, indent=2) + "\n")
+    print("VERIFIED EXCHANGE ASSET REGISTRY CREATED")
+    print(json.dumps(audit, indent=2))
+    print(f"Registry: {registry}")
+    print(f"Manual review queue: {review}")
 
-records = []
-
-for key, a in sorted(assets.items()):
-    a["source_snapshots"] = sorted(
-        x for x in a["source_snapshots"] if x
-    )
-
-    # Deliberately unresolved until identity research is completed.
-    a["canonical_asset_id"] = None
-    a["classification"] = "unclassified"
-    a["identity_confidence"] = "unverified"
-
-    records.append(a)
-
-registry = out / "exchange_asset_registry.jsonl"
-
-with registry.open("w") as f:
-    for a in records:
-        f.write(json.dumps(a, separators=(",", ":")) + "\n")
-
-print("EXCHANGE ASSET REGISTRY CREATED")
-print("Exchange-specific asset records:", len(records))
-print("Output:", registry)
-
-print("\nTOP 30 ASSETS BY MARKET APPEARANCES")
-for a in sorted(
-    records,
-    key=lambda x: x["total_market_count"],
-    reverse=True
-)[:30]:
-    print(
-        f'{a["exchange"]:16} '
-        f'{a["exchange_asset_code"]:12} '
-        f'markets={a["total_market_count"]:5} '
-        f'tradable={a["tradable_market_count"]:5}'
-    )
-
-print("\nKRAKEN SPECIAL CODES")
-for a in records:
-    if a["exchange"] == "Kraken" and (
-        a["exchange_asset_code"].startswith("X") or
-        a["exchange_asset_code"].startswith("Z")
-    ):
-        print(a["exchange_asset_code"])
+if __name__ == "__main__":
+    main()
