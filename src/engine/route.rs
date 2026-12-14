@@ -262,6 +262,9 @@ mod multi_venue_tests{
   let mut treasury=Treasury::default();
   treasury.balances.insert("a|USDT".into(),Balance{total:d("10"),available:d("10"),reserved:Decimal::ZERO,
    in_flight:Decimal::ZERO,updated_at_ms:10_000});
+  let without_transfers=find_multi_venue_routes(&books,&fees,&BTreeMap::new(),&assets,&[],&treasury,
+   2_000,10_000,5,d("10"),d("0.1"));
+  assert!(without_transfers.is_empty(),"cross-venue scan must not teleport assets");
   let found=find_multi_venue_routes(&books,&fees,&BTreeMap::new(),&assets,&transfers,&treasury,
    2_000,10_000,5,d("10"),d("0.1"));
   assert!(found.iter().any(|r|r.start_venue=="a"&&r.start_asset=="USDT"
