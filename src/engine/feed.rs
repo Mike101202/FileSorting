@@ -59,6 +59,9 @@ impl BookStore{
  pub fn get(&self,key:&MarketKey)->Option<&Book>{self.books.get(key)}
  pub fn all(&self)->Vec<Book>{self.books.values().cloned().collect()}
  pub fn count_venue(&self,venue:&str)->usize{self.books.keys().filter(|k|k.venue==venue).count()}
+ pub fn count_stale_venue(&self,venue:&str,now_ms:i64,max_age_ms:i64)->usize{
+  self.books.iter().filter(|(key,book)|key.venue==venue&&now_ms.saturating_sub(book.received_at_ms)>max_age_ms).count()
+ }
  pub fn mark_venue(&mut self,venue:&str,health:BookHealth){for (k,b) in self.books.iter_mut(){if k.venue==venue{b.health=health;}}}
 }
 fn apply(levels:&mut Vec<Level>,updates:&[LevelUpdate],descending:bool){
