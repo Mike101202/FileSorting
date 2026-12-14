@@ -386,7 +386,7 @@ fn launch_ripple_monitor(
 }
 
 
-fn populate_expected_taker_fee(fill: &mut ObservedFill, fees: &FeeRegistry, markets: &MarketRegistry) {
+fn populate_expected_fill_fee(fill: &mut ObservedFill, fees: &FeeRegistry, markets: &MarketRegistry) {
     if fill.expected_fee.is_some() { return; }
     let venue = venue_id(&fill.venue);
     let Some(market) = markets.get(&venue, &fill.market) else { return; };
@@ -459,7 +459,7 @@ fn launch_fill_reconciler(
             match tail.read_new::<ObservedFill>() {
                 Ok(fills) => {
                     for mut fill in fills {
-                        populate_expected_taker_fee(&mut fill, &fees, &markets);
+                        populate_expected_fill_fee(&mut fill, &fees, &markets);
                         if let Some(variance) = ledger.ingest(&fill) {
                             if let Err(error) = append_jsonl(&output_path, &variance) {
                                 eprintln!("Fee reconciliation write failed: {error}");
