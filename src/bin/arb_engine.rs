@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},str::FromStr};
 use arb14_exchange_sweep::engine::{
  Book,BookHealth,FeeRate,Level,MarketKey,VenueFee,assets::AssetRegistry,
- execution::MarketRules,fees::FeeRegistry,direct::scan_direct,route::find_cycles,
+ execution::MarketRules,fees::FeeRegistry,market_registry::MarketRegistry,direct::scan_direct,route::find_cycles,
  ripple::{RippleEngine,RippleConfig},treasury::Treasury,journal::{EventJournal,JournalEvent},
 };
 fn dec(v:&Value)->Result<Decimal>{Ok(Decimal::from_str(v.as_str().unwrap_or(&v.to_string()))?)}
@@ -57,7 +57,7 @@ fn main()->Result<()>{
  let books_path=args.get(1).map(String::as_str).unwrap_or("orderbooks.jsonl");
  let fee_path=args.get(2).map(String::as_str).unwrap_or("fee_registry.json");
  let treasury_path=args.get(3).map(String::as_str).unwrap_or("treasury.json");
- let asset_path=args.get(4).map(String::as_str).unwrap_or("asset_registry.jsonl");
+ let asset_path=args.get(4).map(String::as_str).unwrap_or("asset_registry.jsonl");\n let market_path=args.get(5).map(String::as_str).unwrap_or("normalized_market_data/markets.jsonl");
  let now=chrono::Utc::now().timestamp_millis();
  let history=load_books(books_path)?;
  let mut latest:BTreeMap<(String,String),Book>=BTreeMap::new();
@@ -70,12 +70,12 @@ fn main()->Result<()>{
   fees.insert(venue.clone(),VenueFee{maker:r.maker_rate.map(|x|FeeRate{rate:x,verified:r.verified}),taker:Some(FeeRate{rate,verified:true})});
  }}
  let treasury=load_treasury(treasury_path)?;
- let rules:BTreeMap<(String,String),MarketRules>=BTreeMap::new();
+ let rules=market_registry.rules_map();
  let book_time=books.iter().map(|b|b.received_at_ms).max().unwrap_or(now);
  let direct=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,book_time,Decimal::ZERO);
  let cycles=find_cycles(&books,&fees,&rules,2_000,book_time,5,Decimal::ONE,Decimal::ZERO);
  println!("ARBITRAGE ENGINE — MONITOR / REPLAY MODE");
- println!("Historical book events: {} | latest eligible books: {} | verified fee venues: {} | asset mappings: {} | treasury nodes: {}",history.len(),books.len(),fees.len(),assets.len(),treasury.balances.len());
+ println!("Historical book events: {} | latest eligible books: {} | verified fee venues: {} | asset mappings: {} | market records: {} | treasury nodes: {}",history.len(),books.len(),fees.len(),assets.len(),market_registry.len(),treasury.balances.len());
  println!("Executable direct cross-exchange candidates: {}",direct.len());
  for o in direct.iter().take(30){println!("{:>10}% {} {} -> {} qty={} profit={} {}",o.net_return_pct,o.base,o.buy_venue,o.sell_venue,o.base_quantity,o.profit,o.quote);}
  println!("Executable same-venue cycles (2–5 legs): {}",cycles.len());
