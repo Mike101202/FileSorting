@@ -13,6 +13,8 @@ struct FeedStatus {
  deltas:u64,
  faults:u64,
  last_event_ms:Option<i64>,
+ last_book_ms:Option<i64>,
+ last_heartbeat_ms:Option<i64>,
  last_fault:Option<String>,
 }
 
@@ -53,10 +55,10 @@ async fn main()->Result<()>{
      let s=status.entry(v.to_string()).or_default();
      s.last_event_ms=Some(received);
      match &event{
-      MarketEvent::Snapshot{..}=>s.snapshots+=1,
-      MarketEvent::Delta{..}=>s.deltas+=1,
+      MarketEvent::Snapshot{..}=>{s.snapshots+=1;s.last_book_ms=Some(received);},
+      MarketEvent::Delta{..}=>{s.deltas+=1;s.last_book_ms=Some(received);},
       MarketEvent::Fault{category,detail,..}=>{s.faults+=1;s.last_fault=Some(format!("{category}: {detail}"));},
-      MarketEvent::Heartbeat{..}=>{},
+      MarketEvent::Heartbeat{..}=>s.last_heartbeat_ms=Some(received),
      }
     }
     let payload=serde_json::to_value(&event)?;
@@ -90,7 +92,8 @@ async fn main()->Result<()>{
      let row=serde_json::json!({
       "captured_at_ms":now,"venue":venue,"snapshots":s.snapshots,"deltas":s.deltas,
       "faults":s.faults,"last_event_ms":s.last_event_ms,
-      "seconds_since_last_event":s.last_event_ms.map(|t|now.saturating_sub(t)/1000),
+      "last_book_ms":s.last_book_ms,"seconds_since_last_book":s.last_book_ms.map(|t|now.saturating_sub(t)/1000),
+      "last_heartbeat_ms":s.last_heartbeat_ms,"seconds_since_heartbeat":s.last_heartbeat_ms.map(|t|now.saturating_sub(t)/1000),
       "last_fault":s.last_fault,"validated_books":book_count,"stale_books_over_2s":stale_books
      });
      serde_json::to_writer(&mut health,&row)?;
