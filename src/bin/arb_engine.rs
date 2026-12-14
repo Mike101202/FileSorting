@@ -118,7 +118,7 @@ fn parse_levels(value: &Value) -> Result<Vec<Level>> {
         } else {
             Ok(Level {
                 price: decimal_value(row.get("price").context("missing object level price")?)?,
-                amount: decimal_value(row.get("amount").context("missing object level amount")?)?,
+                amount: decimal_value(row.get("amount").or_else(|| row.get("qty")).or_else(|| row.get("size")).context("missing object level amount")?)?,
             })
         }
     }).collect()
@@ -171,6 +171,45 @@ fn parse_snapshot_record(value: &Value) -> Result<Book> {
         health: if valid { BookHealth::Online } else { BookHealth::Offline },
     };
     Ok(book)
+}
+
+
+/// Parse the earlier 14-venue sweep schema (exchange/coin/quote/received_at).
+/// The native market ID is resolved against the saved market catalogue, not
+/// guessed from a ticker string.
+fn parse_legacy_sweep_record(value: &Value, markets: &MarketRegistry) -> Result<Book> {
+    let exchange = value.get("exchange").and_then(Value::as_str).context("legacy snapshot has no exchange")?;
+    let base = value.get("coin").and_then(Value::as_str).context("legacy snapshot has no coin")?;
+    let quote = value.get("quote").and_then(Value::as_str).context("legacy snapshot has no quote")?;
+    let market = markets.find_by_assets(exchange, base, quote)
+        .with_context(|| format!("no eligible native market for {exchange} {base}/{quote}"))?;
+    let raw = value.get("raw").or_else(|| value.get("raw_payload")).unwrap_or(&Value::Null);
+    let bids = raw.get("bids").filter(|v| v.is_array())
+        .or_else(|| value.get("bids")).context("legacy snapshot has no bid levels")?;
+    let asks = raw.get("asks").filter(|v| v.is_array())
+        .or_else(|| value.get("asks")).context("legacy snapshot has no ask levels")?;
+    let received = timestamp_value(value.get("received_at").unwrap_or(&Value::Null))
+        .or_else(|| timestamp_value(value.get("response_body_received_at_utc").unwrap_or(&Value::Null)))
+        .or_else(|| timestamp_value(value.get("requested_at").unwrap_or(&Value::Null))
+            .map(|t| t.saturating_add(value.get("elapsed_ms").and_then(Value::as_i64).unwrap_or(0))))
+        .context("legacy snapshot has no receive timestamp")?;
+    let sequence = raw.get("lastUpdateId").and_then(Value::as_u64)
+        .or_else(|| raw.get("sequence").and_then(Value::as_u64))
+        .or_else(|| value.get("sequence").and_then(Value::as_u64));
+    let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(true);
+    Ok(Book {
+        market: MarketKey {
+            venue: market.venue.clone(),
+            native_symbol: market.native_symbol.clone(),
+            base: market.base.clone(),
+            quote: market.quote.clone(),
+        },
+        bids: parse_levels(bids)?,
+        asks: parse_levels(asks)?,
+        received_at_ms: received,
+        sequence,
+        health: if ok { BookHealth::Online } else { BookHealth::Offline },
+    })
 }
 
 fn load_treasury(path: &Path) -> Result<Treasury> {
@@ -448,7 +487,12 @@ async fn main() -> Result<()> {
             let line = line?;
             if line.trim().is_empty() { continue; }
             let value: Value = serde_json::from_str(&line).with_context(|| format!("decode replay line {}", line_no + 1))?;
-            records.push(parse_snapshot_record(&value).with_context(|| format!("parse replay line {}", line_no + 1))?);
+            let book = if value.get("market").is_some() {
+                parse_snapshot_record(&value)
+            } else {
+                parse_legacy_sweep_record(&value, &markets)
+            }.with_context(|| format!("parse replay line {}", line_no + 1))?;
+            records.push(book);
         }
         records.sort_by_key(|b| b.received_at_ms);
         let mut replay_books = BookStore::default();
