@@ -100,7 +100,7 @@ Required fields:
 - `side`, `liquidity`, `quantity`, `price`
 - `actual_fee`, `actual_fee_currency`, `received_at_ms`
 
-Optional expected-fee fields are `expected_fee` and `expected_fee_currency`. Use decimal strings for monetary values. A missing expected fee or currency mismatch is recorded as a reconciliation exception, not silently treated as a match. The fill file is an append-only input; do not edit or truncate it while the engine is running.
+If optional `expected_fee` and `expected_fee_currency` are absent, the reconciler derives the expected charge from the fee registry, native market, side, quantity, price and fill timestamp for both taker fees and maker rebates. Use decimal strings for monetary values. The output records the fee-confidence level; a missing schedule or currency mismatch is an exception, not silently treated as a match. The opportunity engine itself remains taker-only until passive fill probability is modelled. The fill file is an append-only input; do not edit or truncate it while the engine is running.
 
 ## Safety and implementation boundary
 
