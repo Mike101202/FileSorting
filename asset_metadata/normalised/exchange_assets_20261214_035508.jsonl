@@ -1,0 +1,1093 @@
+{"exchange":"BTC Markets","asset_code":"AAVE","name":"Aave","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"ADA","name":"Cardano","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"ALGO","name":"Algorand","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"AUD","name":"Australian Dollar","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"AUDF","name":"Forte AUD","status":"Offline"}
+{"exchange":"BTC Markets","asset_code":"AUDM","name":"Macropod","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"AVAX","name":"Avalanche","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"AXS","name":"Axie Infinity","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"BAT","name":"Basic Attention Token","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"BCH","name":"Bitcoin Cash","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"BNB","name":"BNB","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"BSV","name":"Bitcoin SV","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"BTC","name":"Bitcoin","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"COMP","name":"Compound","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"DOGE","name":"Dogecoin","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"DOT","name":"Polkadot","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"ENA","name":"Ethena","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"ENJ","name":"Enjin Coin","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"ETC","name":"Ethereum Classic","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"ETH","name":"Ethereum","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"ETHW","name":"EthereumPoW","status":"Withdrawal Only"}
+{"exchange":"BTC Markets","asset_code":"FLR","name":"Flare","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"GLM","name":"Golem","status":"Withdrawal Only"}
+{"exchange":"BTC Markets","asset_code":"GNT","name":"Golem","status":"Offline"}
+{"exchange":"BTC Markets","asset_code":"HBAR","name":"Hedera","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"HYPE","name":"Hyperliquid","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"IMX","name":"Immutable X","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"LINK","name":"Chainlink","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"LTC","name":"Litecoin","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"MANA","name":"Decentraland","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"MCAU","name":"Meld Gold","status":"Withdrawal Only"}
+{"exchange":"BTC Markets","asset_code":"MNT","name":"Mantle","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"NEAR","name":"NEAR Protocol","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"OMG","name":"OMG Network","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"ONDO","name":"Ondo","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"PENDLE","name":"Pendle","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"POWR","name":"Powerledger","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"RLUSD","name":"Ripple USD","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"RNDR","name":"Render","status":"Withdrawal Only"}
+{"exchange":"BTC Markets","asset_code":"SAND","name":"The Sandbox","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"SGB","name":"Songbird","status":"Withdrawal Only"}
+{"exchange":"BTC Markets","asset_code":"SOL","name":"Solana","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"SPX","name":"SPX6900","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"SUI","name":"SUI","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"UNI","name":"Uniswap","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"USDC","name":"USD Coin","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"USDT","name":"Tether","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"XAUT","name":"Tether Gold","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"XLM","name":"Stellar","status":"Online"}
+{"exchange":"BTC Markets","asset_code":"XRP","name":"XRP","status":"Online"}
+{"exchange":"Bitstamp","asset_code":"1INCH","name":"1inch","status":null}
+{"exchange":"Bitstamp","asset_code":"AAVE","name":"Aave","status":null}
+{"exchange":"Bitstamp","asset_code":"ADA","name":"Cardano","status":null}
+{"exchange":"Bitstamp","asset_code":"AERO","name":"Aerodrome Finance","status":null}
+{"exchange":"Bitstamp","asset_code":"ALGO","name":"Algorand","status":null}
+{"exchange":"Bitstamp","asset_code":"AMP","name":"Amp","status":null}
+{"exchange":"Bitstamp","asset_code":"APE","name":"ApeCoin","status":null}
+{"exchange":"Bitstamp","asset_code":"APT","name":"Aptos","status":null}
+{"exchange":"Bitstamp","asset_code":"ARB","name":"Arbitrum","status":null}
+{"exchange":"Bitstamp","asset_code":"ASTER","name":"Aster","status":null}
+{"exchange":"Bitstamp","asset_code":"ATOM","name":"Cosmos","status":null}
+{"exchange":"Bitstamp","asset_code":"AUDIO","name":"Audius","status":null}
+{"exchange":"Bitstamp","asset_code":"AVAX","name":"Avalanche","status":null}
+{"exchange":"Bitstamp","asset_code":"AVNT","name":"Veranta","status":null}
+{"exchange":"Bitstamp","asset_code":"AXS","name":"Axie Infinity","status":null}
+{"exchange":"Bitstamp","asset_code":"BAT","name":"Basic Attention Token","status":null}
+{"exchange":"Bitstamp","asset_code":"BCH","name":"Bitcoin Cash","status":null}
+{"exchange":"Bitstamp","asset_code":"BILL","name":"Billions Network","status":null}
+{"exchange":"Bitstamp","asset_code":"BIO","name":"Bio Protocol","status":null}
+{"exchange":"Bitstamp","asset_code":"BLUR","name":"Blur","status":null}
+{"exchange":"Bitstamp","asset_code":"BNB","name":"BNB","status":null}
+{"exchange":"Bitstamp","asset_code":"BOBA","name":"Boba network","status":null}
+{"exchange":"Bitstamp","asset_code":"BOME","name":"Book Of Meme","status":null}
+{"exchange":"Bitstamp","asset_code":"BONK","name":"Bonk","status":null}
+{"exchange":"Bitstamp","asset_code":"BTC","name":"Bitcoin","status":null}
+{"exchange":"Bitstamp","asset_code":"CAKE","name":"PancakeSwap","status":null}
+{"exchange":"Bitstamp","asset_code":"CASHCAT","name":"Cash Cat","status":null}
+{"exchange":"Bitstamp","asset_code":"CC","name":"Canton","status":null}
+{"exchange":"Bitstamp","asset_code":"CHIP","name":"CHIP","status":null}
+{"exchange":"Bitstamp","asset_code":"CHZ","name":"Chiliz","status":null}
+{"exchange":"Bitstamp","asset_code":"COMP","name":"Compound","status":null}
+{"exchange":"Bitstamp","asset_code":"COREUM","name":"Coreum","status":null}
+{"exchange":"Bitstamp","asset_code":"CRV","name":"Curve DAO","status":null}
+{"exchange":"Bitstamp","asset_code":"CSPR","name":"Casper","status":null}
+{"exchange":"Bitstamp","asset_code":"CTSI","name":"Cartesi","status":null}
+{"exchange":"Bitstamp","asset_code":"CTX","name":"Cryptex Finance","status":null}
+{"exchange":"Bitstamp","asset_code":"CXT","name":"Covalent X Token","status":null}
+{"exchange":"Bitstamp","asset_code":"DAI","name":"Dai","status":null}
+{"exchange":"Bitstamp","asset_code":"DOGE","name":"Dogecoin","status":null}
+{"exchange":"Bitstamp","asset_code":"DOT","name":"Polkadot","status":null}
+{"exchange":"Bitstamp","asset_code":"EGLD","name":"MultiversX","status":null}
+{"exchange":"Bitstamp","asset_code":"EIGEN","name":"EigenCloud","status":null}
+{"exchange":"Bitstamp","asset_code":"ENA","name":"Ethena","status":null}
+{"exchange":"Bitstamp","asset_code":"ENJ","name":"Enjin Coin","status":null}
+{"exchange":"Bitstamp","asset_code":"ENS","name":"Ethereum Name Service","status":null}
+{"exchange":"Bitstamp","asset_code":"ETC","name":"Ethereum Classic","status":null}
+{"exchange":"Bitstamp","asset_code":"ETH","name":"Ethereum","status":null}
+{"exchange":"Bitstamp","asset_code":"ETH2","name":"Staked Ether","status":null}
+{"exchange":"Bitstamp","asset_code":"ETH2R","name":"Staked Ether Rewards","status":null}
+{"exchange":"Bitstamp","asset_code":"EUR","name":"Euro","status":null}
+{"exchange":"Bitstamp","asset_code":"EURC","name":"EURC","status":null}
+{"exchange":"Bitstamp","asset_code":"EURCV","name":"EUR CoinVertible","status":null}
+{"exchange":"Bitstamp","asset_code":"FARTCOIN","name":"Fartcoin","status":null}
+{"exchange":"Bitstamp","asset_code":"FET","name":"Artificial Superintelligence Alliance","status":null}
+{"exchange":"Bitstamp","asset_code":"FIGHT","name":"Fight","status":null}
+{"exchange":"Bitstamp","asset_code":"FLOKI","name":"FLOKI","status":null}
+{"exchange":"Bitstamp","asset_code":"FLR","name":"Flare","status":null}
+{"exchange":"Bitstamp","asset_code":"FTM","name":"Fantom","status":null}
+{"exchange":"Bitstamp","asset_code":"GALA","name":"Gala","status":null}
+{"exchange":"Bitstamp","asset_code":"GBP","name":"British Pound","status":null}
+{"exchange":"Bitstamp","asset_code":"GRAM","name":"Gram","status":null}
+{"exchange":"Bitstamp","asset_code":"GRT","name":"The Graph","status":null}
+{"exchange":"Bitstamp","asset_code":"GUSD","name":"Gemini Dollar","status":null}
+{"exchange":"Bitstamp","asset_code":"GYEN","name":"GYEN","status":null}
+{"exchange":"Bitstamp","asset_code":"HBAR","name":"Hedera","status":null}
+{"exchange":"Bitstamp","asset_code":"HYPE","name":"Hyperliquid","status":null}
+{"exchange":"Bitstamp","asset_code":"ICP","name":"Internet Computer","status":null}
+{"exchange":"Bitstamp","asset_code":"IMX","name":"Immutable X","status":null}
+{"exchange":"Bitstamp","asset_code":"INJ","name":"Injective Protocol","status":null}
+{"exchange":"Bitstamp","asset_code":"JTO","name":"Jito","status":null}
+{"exchange":"Bitstamp","asset_code":"JUP","name":"Jupiter","status":null}
+{"exchange":"Bitstamp","asset_code":"KNC","name":"Kyber Network","status":null}
+{"exchange":"Bitstamp","asset_code":"LDO","name":"Lido DAO","status":null}
+{"exchange":"Bitstamp","asset_code":"LINK","name":"Chainlink","status":null}
+{"exchange":"Bitstamp","asset_code":"LIT","name":"Lighter","status":null}
+{"exchange":"Bitstamp","asset_code":"LMWR","name":"LimeWire","status":null}
+{"exchange":"Bitstamp","asset_code":"LRC","name":"Loopring","status":null}
+{"exchange":"Bitstamp","asset_code":"LTC","name":"Litecoin","status":null}
+{"exchange":"Bitstamp","asset_code":"MANA","name":"Decentraland","status":null}
+{"exchange":"Bitstamp","asset_code":"MATIC","name":"Polygon","status":null}
+{"exchange":"Bitstamp","asset_code":"MEGA","name":"MegaEth","status":null}
+{"exchange":"Bitstamp","asset_code":"MELANIA","name":"Melania Meme","status":null}
+{"exchange":"Bitstamp","asset_code":"MEW","name":"cat in a dogs world","status":null}
+{"exchange":"Bitstamp","asset_code":"MKR","name":"Maker","status":null}
+{"exchange":"Bitstamp","asset_code":"MNT","name":"Mantle","status":null}
+{"exchange":"Bitstamp","asset_code":"MOG","name":"Mog Coin","status":null}
+{"exchange":"Bitstamp","asset_code":"MON","name":"Monad","status":null}
+{"exchange":"Bitstamp","asset_code":"MOODENG","name":"Moo Deng","status":null}
+{"exchange":"Bitstamp","asset_code":"MORPHO","name":"Morpho","status":null}
+{"exchange":"Bitstamp","asset_code":"NEAR","name":"NEAR Protocol","status":null}
+{"exchange":"Bitstamp","asset_code":"ONDO","name":"Ondo","status":null}
+{"exchange":"Bitstamp","asset_code":"OP","name":"Optimism","status":null}
+{"exchange":"Bitstamp","asset_code":"ORCA","name":"Orca","status":null}
+{"exchange":"Bitstamp","asset_code":"PAXG","name":"PAX Gold","status":null}
+{"exchange":"Bitstamp","asset_code":"PENDLE","name":"Pendle","status":null}
+{"exchange":"Bitstamp","asset_code":"PENGU","name":"Pudgy Penguins","status":null}
+{"exchange":"Bitstamp","asset_code":"PEPE","name":"Pepe","status":null}
+{"exchange":"Bitstamp","asset_code":"PERP","name":"Perpetual Protocol","status":null}
+{"exchange":"Bitstamp","asset_code":"PNUT","name":"Peanut the Squirrel","status":null}
+{"exchange":"Bitstamp","asset_code":"POL","name":"Polygon Ecosystem Token","status":null}
+{"exchange":"Bitstamp","asset_code":"PONS","name":"Pons","status":null}
+{"exchange":"Bitstamp","asset_code":"POPCAT","name":"Popcat","status":null}
+{"exchange":"Bitstamp","asset_code":"PYTH","name":"Pyth Network","status":null}
+{"exchange":"Bitstamp","asset_code":"PYUSD","name":"PayPal USD","status":null}
+{"exchange":"Bitstamp","asset_code":"QNT","name":"Quant","status":null}
+{"exchange":"Bitstamp","asset_code":"RAY","name":"Raydium","status":null}
+{"exchange":"Bitstamp","asset_code":"RE","name":"RE","status":null}
+{"exchange":"Bitstamp","asset_code":"RENDER","name":"Render","status":null}
+{"exchange":"Bitstamp","asset_code":"RGT","name":"Rari Governance Token","status":null}
+{"exchange":"Bitstamp","asset_code":"RLUSD","name":"Ripple USD","status":null}
+{"exchange":"Bitstamp","asset_code":"RNDR","name":"Render Token","status":null}
+{"exchange":"Bitstamp","asset_code":"S","name":"Sonic","status":null}
+{"exchange":"Bitstamp","asset_code":"SAND","name":"The Sandbox","status":null}
+{"exchange":"Bitstamp","asset_code":"SEI","name":"SEI","status":null}
+{"exchange":"Bitstamp","asset_code":"SENT","name":"Sentient","status":null}
+{"exchange":"Bitstamp","asset_code":"SGB","name":"Songbird","status":null}
+{"exchange":"Bitstamp","asset_code":"SGD","name":"Singapore dollar","status":null}
+{"exchange":"Bitstamp","asset_code":"SHIB","name":"Shiba Inu","status":null}
+{"exchange":"Bitstamp","asset_code":"SKL","name":"SKALE","status":null}
+{"exchange":"Bitstamp","asset_code":"SKR","name":"Seeker","status":null}
+{"exchange":"Bitstamp","asset_code":"SKY","name":"Sky","status":null}
+{"exchange":"Bitstamp","asset_code":"SMT","name":"Swarm Markets","status":null}
+{"exchange":"Bitstamp","asset_code":"SNX","name":"Synthetix","status":null}
+{"exchange":"Bitstamp","asset_code":"SOL","name":"Solana","status":null}
+{"exchange":"Bitstamp","asset_code":"SPK","name":"Spark","status":null}
+{"exchange":"Bitstamp","asset_code":"STORJ","name":"Storj","status":null}
+{"exchange":"Bitstamp","asset_code":"STRK","name":"Starknet","status":null}
+{"exchange":"Bitstamp","asset_code":"SUI","name":"Sui","status":null}
+{"exchange":"Bitstamp","asset_code":"SUSHI","name":"Sushi","status":null}
+{"exchange":"Bitstamp","asset_code":"SYRUP","name":"Syrup","status":null}
+{"exchange":"Bitstamp","asset_code":"TAI","name":"TARS AI","status":null}
+{"exchange":"Bitstamp","asset_code":"TAO","name":"Bittensor","status":null}
+{"exchange":"Bitstamp","asset_code":"TIA","name":"Celestia","status":null}
+{"exchange":"Bitstamp","asset_code":"TRAC","name":"OriginTrail","status":null}
+{"exchange":"Bitstamp","asset_code":"TRUF","name":"TRUF.Network","status":null}
+{"exchange":"Bitstamp","asset_code":"TRUMP","name":"Official Trump","status":null}
+{"exchange":"Bitstamp","asset_code":"TRX","name":"TRON","status":null}
+{"exchange":"Bitstamp","asset_code":"TURBO","name":"Turbo","status":null}
+{"exchange":"Bitstamp","asset_code":"UMA","name":"UMA","status":null}
+{"exchange":"Bitstamp","asset_code":"UNI","name":"Uniswap","status":null}
+{"exchange":"Bitstamp","asset_code":"USD","name":"U.S. dollar","status":null}
+{"exchange":"Bitstamp","asset_code":"USDC","name":"USDC","status":null}
+{"exchange":"Bitstamp","asset_code":"USDG","name":"Global Dollar","status":null}
+{"exchange":"Bitstamp","asset_code":"USDT","name":"Tether","status":null}
+{"exchange":"Bitstamp","asset_code":"UST","name":"TerraUSD","status":null}
+{"exchange":"Bitstamp","asset_code":"VCHF","name":"VNX Swiss Franc","status":null}
+{"exchange":"Bitstamp","asset_code":"VEGA","name":"Vega Protocol","status":null}
+{"exchange":"Bitstamp","asset_code":"VEUR","name":"VNX Euro","status":null}
+{"exchange":"Bitstamp","asset_code":"VIRTUAL","name":"Virtuals Protocol","status":null}
+{"exchange":"Bitstamp","asset_code":"VVV","name":"Venice Token","status":null}
+{"exchange":"Bitstamp","asset_code":"W","name":"Wormhole","status":null}
+{"exchange":"Bitstamp","asset_code":"WBTC","name":"Wrapped Bitcoin","status":null}
+{"exchange":"Bitstamp","asset_code":"WECAN","name":"Wecan Group","status":null}
+{"exchange":"Bitstamp","asset_code":"WEN","name":"Wen","status":null}
+{"exchange":"Bitstamp","asset_code":"WIF","name":"dogwifhat","status":null}
+{"exchange":"Bitstamp","asset_code":"WLD","name":"Worldcoin","status":null}
+{"exchange":"Bitstamp","asset_code":"WLFI","name":"World Liberty Financial","status":null}
+{"exchange":"Bitstamp","asset_code":"WOO","name":"WOO","status":null}
+{"exchange":"Bitstamp","asset_code":"XCHNG","name":"Chainge","status":null}
+{"exchange":"Bitstamp","asset_code":"XCN","name":"Onyxcoin","status":null}
+{"exchange":"Bitstamp","asset_code":"XDC","name":"XDC Network","status":null}
+{"exchange":"Bitstamp","asset_code":"XLM","name":"Stellar","status":null}
+{"exchange":"Bitstamp","asset_code":"XPL","name":"Plasma","status":null}
+{"exchange":"Bitstamp","asset_code":"XRP","name":"XRP","status":null}
+{"exchange":"Bitstamp","asset_code":"XSGD","name":"StraitsX Singapore Dollar","status":null}
+{"exchange":"Bitstamp","asset_code":"XTZ","name":"Tezos","status":null}
+{"exchange":"Bitstamp","asset_code":"YFI","name":"yearn.finance","status":null}
+{"exchange":"Bitstamp","asset_code":"ZEC","name":"Zcash","status":null}
+{"exchange":"Bitstamp","asset_code":"ZETA","name":"ZetaChain","status":null}
+{"exchange":"Bitstamp","asset_code":"ZK","name":"ZKsync","status":null}
+{"exchange":"Bitstamp","asset_code":"ZORA","name":"Zora","status":null}
+{"exchange":"Bitstamp","asset_code":"ZRO","name":"LayerZero","status":null}
+{"exchange":"Bitstamp","asset_code":"ZRX","name":"0x Protocol","status":null}
+{"exchange":"Bitstamp","asset_code":"ZUSD","name":"ZUSD","status":null}
+{"exchange":"Kraken","asset_code":"0G","name":"0G","status":"enabled"}
+{"exchange":"Kraken","asset_code":"1INCH","name":"1INCH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"2Z","name":"2Z","status":"enabled"}
+{"exchange":"Kraken","asset_code":"A","name":"A","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AAVE","name":"AAVE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AB","name":"AB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ACA","name":"ACA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ACH","name":"ACH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ACT","name":"ACT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ACU","name":"ACU","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ACX","name":"ACX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ADA","name":"ADA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ADA.S","name":"ADA.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ADI","name":"ADI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ADX","name":"ADX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AED","name":"AED","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AED.HOLD","name":"AED.HOLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AERO","name":"AERO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AEVO","name":"AEVO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AGLD","name":"AGLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AI","name":"AI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AI16Z","name":"AI16Z","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AI3","name":"AI3","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AIN","name":"AIN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AIO","name":"AIO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AIOZ","name":"AIOZ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AIR","name":"AIR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AIXBT","name":"AIXBT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AKE","name":"AKE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AKT","name":"AKT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALCH","name":"ALCH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALCX","name":"ALCX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALEO","name":"ALEO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALGO","name":"ALGO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALGO.S","name":"ALGO.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALICE","name":"ALICE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALIGN","name":"ALIGN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALKIMI","name":"ALKIMI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALLO","name":"ALLO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALMANAK","name":"ALMANAK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALPHA","name":"ALPHA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALT","name":"ALT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ALTHEA","name":"ALTHEA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AMI","name":"AMI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ANIME","name":"ANIME","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ANKR","name":"ANKR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ANLOG","name":"ANLOG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ANON","name":"ANON","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ANSEM","name":"ANSEM","status":"withdrawal_only"}
+{"exchange":"Kraken","asset_code":"ANTS","name":"ANTS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"APE","name":"APE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"APENFT","name":"APENFT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"API3","name":"API3","status":"enabled"}
+{"exchange":"Kraken","asset_code":"APR","name":"APR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"APT","name":"APT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"APU","name":"APU","status":"enabled"}
+{"exchange":"Kraken","asset_code":"APXUSD","name":"APXUSD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"APYUSD","name":"APYUSD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AR","name":"AR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ARB","name":"ARB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ARC","name":"ARC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ARKM","name":"ARKM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ARPA","name":"ARPA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ART","name":"ART","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ARX","name":"ARX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ASRR","name":"ASRR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ASSET","name":"ASSET","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ASTER","name":"ASTER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ASTR","name":"ASTR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ATH","name":"ATH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ATLAS","name":"ATLAS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ATOM","name":"ATOM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ATOM.S","name":"ATOM.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ATOM21.S","name":"ATOM21.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUCTION","name":"AUCTION","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUD.HOLD","name":"AUD.HOLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUDIO","name":"AUDIO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUDX","name":"AUDX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUGUR","name":"AUGUR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUKI","name":"AUKI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AURA","name":"AURA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUSD","name":"AUSD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUSDC","name":"AUSDC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUSDT","name":"AUSDT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUSDT0","name":"AUSDT0","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AUSDTB","name":"AUSDTB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AVA","name":"AVA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AVAAI","name":"AVAAI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AVAX","name":"AVAX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AVL","name":"AVL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AVNT","name":"AVNT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AVT","name":"AVT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AXS","name":"AXS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"AZTEC","name":"AZTEC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"B2","name":"B2","status":"enabled"}
+{"exchange":"Kraken","asset_code":"B3","name":"B3","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BABY","name":"BABY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BABYSHARK","name":"BABYSHARK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BADGER","name":"BADGER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BAL","name":"BAL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BANANAS31","name":"BANANAS31","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BAND","name":"BAND","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BASED","name":"BASED","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BAT","name":"BAT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BCH","name":"BCH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BDX","name":"BDX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BDXN","name":"BDXN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BEAM","name":"BEAM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BELDEX","name":"BELDEX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BERA","name":"BERA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BERT","name":"BERT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BFI","name":"BFI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BGB","name":"BGB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BICO","name":"BICO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BIGTIME","name":"BIGTIME","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BILL","name":"BILL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BILLY","name":"BILLY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BIO","name":"BIO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BIT","name":"BIT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BKS","name":"BKS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BLEND","name":"BLEND","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BLESS","name":"BLESS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BLUAI","name":"BLUAI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BLUE","name":"BLUE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BLUR","name":"BLUR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BLZ","name":"BLZ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BMB","name":"BMB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BMT","name":"BMT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BNB","name":"BNB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BNC","name":"BNC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BNKR","name":"BNKR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BNT","name":"BNT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BOB","name":"BOB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BOBA","name":"BOBA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BODEN","name":"BODEN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BOND","name":"BOND","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BONK","name":"BONK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BONZO","name":"BONZO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BOS","name":"BOS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BREV","name":"BREV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BRICK","name":"BRICK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BRL","name":"BRL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BRL1","name":"BRL1","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BSU","name":"BSU","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BSX","name":"BSX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BTR","name":"BTR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"BTT","name":"BTT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"C98","name":"C98","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CAD.HOLD","name":"CAD.HOLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CAKE","name":"CAKE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CAMP","name":"CAMP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CAP","name":"CAP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CARV","name":"CARV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CASH","name":"CASH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CAT","name":"CAT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CC","name":"CC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CCD","name":"CCD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CELO","name":"CELO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CELR","name":"CELR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CFG","name":"CFG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CFX","name":"CFX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CHECK","name":"CHECK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CHEEMS","name":"CHEEMS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CHEX","name":"CHEX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CHF","name":"CHF","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CHF.HOLD","name":"CHF.HOLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CHILLHOUSE","name":"CHILLHOUSE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CHIP","name":"CHIP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CHR","name":"CHR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CHZ","name":"CHZ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CLANKER","name":"CLANKER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CLOUD","name":"CLOUD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CLV","name":"CLV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CMETH","name":"CMETH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"COMP","name":"COMP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"COOKIE","name":"COOKIE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"COPM","name":"COPM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"COQ","name":"COQ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CORN","name":"CORN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"COTI","name":"COTI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"COW","name":"COW","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CPOOL","name":"CPOOL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CQT","name":"CQT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CRO","name":"CRO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CRV","name":"CRV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CSM","name":"CSM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CSPR","name":"CSPR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CT","name":"CT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CTC","name":"CTC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CTR","name":"CTR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CTSI","name":"CTSI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CVC","name":"CVC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CVX","name":"CVX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CXT","name":"CXT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"CYBER","name":"CYBER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DAG","name":"DAG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DAI","name":"DAI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DASH","name":"DASH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DBR","name":"DBR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DCR","name":"DCR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DEBIT","name":"DEBIT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DEEP","name":"DEEP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DEGEN","name":"DEGEN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DENT","name":"DENT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DGAI","name":"DGAI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DMC","name":"DMC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DNA","name":"DNA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DOG","name":"DOG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DOGS","name":"DOGS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DOLO","name":"DOLO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DOS","name":"DOS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DOT","name":"DOT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DOT.P","name":"DOT.P","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DOT.S","name":"DOT.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DOT28.S","name":"DOT28.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DOVU","name":"DOVU","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DRIFT","name":"DRIFT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DRV","name":"DRV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DUAL","name":"DUAL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DUCK","name":"DUCK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DYDX","name":"DYDX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"DYM","name":"DYM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EAT","name":"EAT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EDEN","name":"EDEN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EDGE","name":"EDGE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EDGEX","name":"EDGEX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EDU","name":"EDU","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EGLD","name":"EGLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EIGEN","name":"EIGEN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ELIZAOS","name":"ELIZAOS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ELX","name":"ELX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ENA","name":"ENA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ENJ","name":"ENJ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ENS","name":"ENS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ENSO","name":"ENSO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EOS","name":"EOS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EPT","name":"EPT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ES","name":"ES","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ESP","name":"ESP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ESPORTS","name":"ESPORTS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ESX","name":"ESX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ETH.INK","name":"ETH.INK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ETH2","name":"ETH2","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ETH2.S","name":"ETH2.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ETHFI","name":"ETHFI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ETHW","name":"ETHW","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EUL","name":"EUL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EUR.HOLD","name":"EUR.HOLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EUR.M","name":"EUR.M","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EURC","name":"EURC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EURCV","name":"EURCV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EUROP","name":"EUROP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EURQ","name":"EURQ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EURR","name":"EURR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EURT","name":"EURT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EV","name":"EV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EVAA","name":"EVAA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"EWT","name":"EWT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FARM","name":"FARM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FARTCOIN","name":"FARTCOIN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FET","name":"FET","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FF","name":"FF","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FHE","name":"FHE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FIDA","name":"FIDA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FIDD","name":"FIDD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FIGHT","name":"FIGHT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FIL","name":"FIL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FIS","name":"FIS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLOCK","name":"FLOCK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLOKI","name":"FLOKI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLOW","name":"FLOW","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLOW.S","name":"FLOW.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLOW14.S","name":"FLOW14.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLOWH","name":"FLOWH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLOWH.S","name":"FLOWH.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLR","name":"FLR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLR.S","name":"FLR.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLUX","name":"FLUX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FLY","name":"FLY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FOLD","name":"FOLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FOLKS","name":"FOLKS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FOREST","name":"FOREST","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FORTH","name":"FORTH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FRNT","name":"FRNT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FTM","name":"FTM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FUN","name":"FUN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FWOG","name":"FWOG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"FXS","name":"FXS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"G","name":"G","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GAIA","name":"GAIA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GAIB","name":"GAIB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GAL","name":"GAL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GALA","name":"GALA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GAME2","name":"GAME2","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GARI","name":"GARI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GAS","name":"GAS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GBP.HOLD","name":"GBP.HOLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GENIUS","name":"GENIUS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GENS","name":"GENS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GFI","name":"GFI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GHIBLI","name":"GHIBLI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GHST","name":"GHST","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GIB","name":"GIB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GIGA","name":"GIGA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GLMR","name":"GLMR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GMT","name":"GMT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GMX","name":"GMX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GNO","name":"GNO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GNOT","name":"GNOT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GOAT","name":"GOAT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GOMINING","name":"GOMINING","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GRASS","name":"GRASS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GRIFFAIN","name":"GRIFFAIN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GRT","name":"GRT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GRT.S","name":"GRT.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GRT28.S","name":"GRT28.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GST","name":"GST","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GTC","name":"GTC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GUN","name":"GUN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"GWEI","name":"GWEI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"H","name":"H","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HBAR","name":"HBAR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HDX","name":"HDX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HFT","name":"HFT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HIPPO","name":"HIPPO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HMSTR","name":"HMSTR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HNT","name":"HNT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HOLO","name":"HOLO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HONEY","name":"HONEY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HOUSE","name":"HOUSE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HPOS10I","name":"HPOS10I","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HSK","name":"HSK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HUMANITY","name":"HUMANITY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HYPE","name":"HYPE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"HYPER.CORE","name":"HYPER.CORE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"IAG","name":"IAG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ICNT","name":"ICNT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ICP","name":"ICP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"IDEX","name":"IDEX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"IDOS","name":"IDOS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"IMX","name":"IMX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"IN","name":"IN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"INFI","name":"INFI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"INIT","name":"INIT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"INJ","name":"INJ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"INTR","name":"INTR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"INX","name":"INX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"IP","name":"IP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"IR","name":"IR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"JAAAC","name":"JAAAC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"JAILSTOOL","name":"JAILSTOOL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"JASMY","name":"JASMY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"JITOSOL","name":"JITOSOL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"JOE","name":"JOE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"JST","name":"JST","status":"enabled"}
+{"exchange":"Kraken","asset_code":"JTO","name":"JTO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"JUNO","name":"JUNO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"JUP","name":"JUP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"K","name":"K","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KAITO","name":"KAITO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KAR","name":"KAR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KAS","name":"KAS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KAT","name":"KAT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KAVA","name":"KAVA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KAVA.S","name":"KAVA.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KAVA21.S","name":"KAVA21.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KBTC","name":"KBTC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KEEP","name":"KEEP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KERNEL","name":"KERNEL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KET","name":"KET","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KEY","name":"KEY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KFEE","name":"FEE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KGEN","name":"KGEN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KII","name":"KII","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KILT","name":"KILT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KIN","name":"KIN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KINT","name":"KINT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KINTO","name":"KINTO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KMNO","name":"KMNO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KNC","name":"KNC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KNTQ","name":"KNTQ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KOBAN","name":"KOBAN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KOR","name":"KOR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KP3R","name":"KP3R","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KSM","name":"KSM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KSM.P","name":"KSM.P","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KSM.S","name":"KSM.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KSM07.S","name":"KSM07.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KTA","name":"KTA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KUJI","name":"KUJI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"KULA","name":"KULA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"L3","name":"L3","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LAPTOP","name":"LAPTOP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LAVA","name":"LAVA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LAYER","name":"LAYER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LCAP","name":"LCAP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LCX","name":"LCX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LDO","name":"LDO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LIGHTER","name":"LIGHTER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LINEA","name":"LINEA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LINK","name":"LINK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LION","name":"LION","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LIT","name":"LIT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LMWR","name":"LMWR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LOBO","name":"LOBO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LOCKIN","name":"LOCKIN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LOFI","name":"LOFI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LPT","name":"LPT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LQTY","name":"LQTY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LRC","name":"LRC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LSETH","name":"LSETH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LSK","name":"LSK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LSSOL","name":"LSSOL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LUNA","name":"LUNA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LUNA.S","name":"LUNA.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"LUNA2","name":"LUNA2","status":"enabled"}
+{"exchange":"Kraken","asset_code":"M","name":"M","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MANA","name":"MANA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MANTRA","name":"MANTRA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MASK","name":"MASK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MAT","name":"MAT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MATIC","name":"MATIC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MATIC.S","name":"MATIC.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MATIC04.S","name":"MATIC04.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MC","name":"MC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ME","name":"ME","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MEGA","name":"MEGA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MELANIA","name":"MELANIA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MEME","name":"MEME","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MERL","name":"MERL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MET","name":"MET","status":"enabled"}
+{"exchange":"Kraken","asset_code":"METH","name":"METH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"METIS","name":"METIS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MEW","name":"MEW","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MEZO","name":"MEZO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MF","name":"MF","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MICHI","name":"MICHI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MIM","name":"MIM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MINA","name":"MINA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MINA.S","name":"MINA.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MIR","name":"MIR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MIRA","name":"MIRA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MIRROR","name":"MIRROR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MKR","name":"MKR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MNGO","name":"MNGO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MNT","name":"MNT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MOCA","name":"MOCA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MOG","name":"MOG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MON","name":"MON","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MOODENG","name":"MOODENG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MOON","name":"MOON","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MORPHO","name":"MORPHO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MOVE","name":"MOVE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MOVR","name":"MOVR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MPL","name":"MPL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MSOL","name":"MSOL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MUBARAK","name":"MUBARAK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MULTI","name":"MULTI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MV","name":"MV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MXC","name":"MXC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MXNB","name":"MXNB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"MYX","name":"MYX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NANO","name":"NANO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NATG","name":"NATG","status":"withdrawal_only"}
+{"exchange":"Kraken","asset_code":"NEAR","name":"NEAR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NEIRO","name":"NEIRO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NEO","name":"NEO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NES","name":"NES","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NEWT","name":"NEWT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NEX","name":"NEX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NEXO","name":"NEXO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NIGHT","name":"NIGHT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NIL","name":"NIL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NMR","name":"NMR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NOBODY","name":"NOBODY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NOCK","name":"NOCK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NODE","name":"NODE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NODL","name":"NODL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NOS","name":"NOS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NOT","name":"NOT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NPC","name":"NPC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NTRN","name":"NTRN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"NYM","name":"NYM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OBOL","name":"OBOL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OCEAN","name":"OCEAN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ODOS","name":"ODOS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OETH","name":"OETH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OGN","name":"OGN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OKB","name":"OKB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OM","name":"OM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OMG","name":"OMG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OMI","name":"OMI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OMNI","name":"OMNI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ONDO","name":"ONDO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ONE","name":"ONE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OOB","name":"OOB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OP","name":"OP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OPEN","name":"OPEN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OPN","name":"OPN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ORCA","name":"ORCA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ORDER","name":"ORDER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OSMO","name":"OSMO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OTP","name":"OTP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OUSD","name":"OUSD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OXT","name":"OXT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"OXY","name":"OXY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PACK","name":"PACK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PACT","name":"PACT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PARA","name":"PARA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PARTI","name":"PARTI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PATHUSD","name":"PATHUSD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PAXG","name":"PAXG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PDA","name":"PDA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PEAQ","name":"PEAQ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PEARL","name":"PEARL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PENDLE","name":"PENDLE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PENGU","name":"PENGU","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PEP","name":"PEP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PEPE","name":"PEPE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PEPECOIN","name":"PEPECOIN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PERP","name":"PERP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PHA","name":"PHA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PI","name":"PI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PICA","name":"PICA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PIEVERSE","name":"PIEVERSE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PIPE","name":"PIPE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PLA","name":"PLA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PLANCK","name":"PLANCK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PLAY","name":"PLAY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PLUME","name":"PLUME","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PNT","name":"PNT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PNUT","name":"PNUT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"POL","name":"POL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"POLIS","name":"POLIS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"POLS","name":"POLS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"POND","name":"POND","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PONKE","name":"PONKE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PONS","name":"PONS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"POPCAT","name":"POPCAT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PORTAL","name":"PORTAL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"POWR","name":"POWR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PRCL","name":"PRCL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PRIME","name":"PRIME","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PRO","name":"PRO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PROMPT","name":"PROMPT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PROS","name":"PROS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PROVE","name":"PROVE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PSTAKE","name":"PSTAKE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PTB","name":"PTB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PUFFER","name":"PUFFER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PUMP","name":"PUMP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PUPS","name":"PUPS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PWT","name":"PWT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PYTH","name":"PYTH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"PYUSD","name":"PYUSD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"Q","name":"Q","status":"enabled"}
+{"exchange":"Kraken","asset_code":"QCAD","name":"QCAD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"QI","name":"QI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"QNT","name":"QNT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"QTUM","name":"QTUM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"QUAI","name":"QUAI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"QUID","name":"QUID","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RAD","name":"RAD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RAIIN","name":"RAIIN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RAILS","name":"RAILS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RAIN","name":"RAIN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RARE","name":"RARE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RARI","name":"RARI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RAVE","name":"RAVE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RAY","name":"RAY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RBC","name":"RBC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RE","name":"RE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RED","name":"RED","status":"enabled"}
+{"exchange":"Kraken","asset_code":"REKT","name":"REKT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"REN","name":"REN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RENDER","name":"RENDER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"REPPO","name":"REPPO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"REPV2","name":"REPV2","status":"enabled"}
+{"exchange":"Kraken","asset_code":"REQ","name":"REQ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RETARDIO","name":"RETARDIO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"REZ","name":"REZ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RHEA","name":"RHEA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RIVER","name":"RIVER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RIZE","name":"RIZE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RLC","name":"RLC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RLS","name":"RLS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RLUSD","name":"RLUSD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RNBW","name":"RNBW","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ROBO","name":"ROBO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ROLL","name":"ROLL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ROOK","name":"ROOK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RPL","name":"RPL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RSC","name":"RSC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RSR","name":"RSR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RUJI","name":"RUJI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RUNE","name":"RUNE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"RVV","name":"RVV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"S","name":"S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SAFE","name":"SAFE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SAGA","name":"SAGA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SAHARA","name":"SAHARA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SAMO","name":"SAMO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SAND","name":"SAND","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SAPIEN","name":"SAPIEN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SAROS","name":"SAROS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SAUCE","name":"SAUCE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SBR","name":"SBR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SC","name":"SC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SCA","name":"SCA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SCOR","name":"SCOR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SCRT","name":"SCRT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SCRT.S","name":"SCRT.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SCRT21.S","name":"SCRT21.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SDN","name":"SDN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SEI","name":"SEI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SENT","name":"SENT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SFI","name":"SFI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SGB","name":"SGB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SHAPE","name":"SHAPE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SHIB","name":"SHIB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SHX","name":"SHX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SIDEKICK","name":"SIDEKICK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SIGMA","name":"SIGMA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SIGN","name":"SIGN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SKR","name":"SKR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SKY","name":"SKY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SLAY","name":"SLAY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SLX","name":"SLX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SN44","name":"SN44","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SN51","name":"SN51","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SN62","name":"SN62","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SN64","name":"SN64","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SN75","name":"SN75","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SN8","name":"SN8","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SNEK","name":"SNEK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SNX","name":"SNX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SODA","name":"SODA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SOFID","name":"SOFID","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SOGNI","name":"SOGNI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SOL","name":"SOL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SOL.S","name":"SOL.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SOL03.S","name":"SOL03.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SOLV","name":"SOLV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SOMI","name":"SOMI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SONIC","name":"SONIC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SOON","name":"SOON","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SOSO","name":"SOSO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SPACE","name":"SPACE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SPC","name":"SPC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SPELL","name":"SPELL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SPICE","name":"SPICE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SPK","name":"SPK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SPX","name":"SPX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SRM","name":"SRM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SSV","name":"SSV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ST","name":"ST","status":"enabled"}
+{"exchange":"Kraken","asset_code":"STABLE","name":"STABLE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"STBL","name":"STBL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"STEP","name":"STEP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"STETH","name":"STETH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"STG","name":"STG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"STORJ","name":"STORJ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"STRD","name":"STRD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"STRK","name":"STRK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"STRN","name":"STRN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"STX","name":"STX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SUI","name":"SUI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SUKU","name":"SUKU","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SUN","name":"SUN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SUNDOG","name":"SUNDOG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SUP","name":"SUP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SUPER","name":"SUPER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SUSHI","name":"SUSHI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SWARMS","name":"SWARMS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SWEAT","name":"SWEAT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SWELL","name":"SWELL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SXP","name":"SXP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SXT","name":"SXT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SYN","name":"SYN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SYND","name":"SYND","status":"enabled"}
+{"exchange":"Kraken","asset_code":"SYRUP","name":"SYRUP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"T","name":"T","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TAC","name":"TAC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TAKE","name":"TAKE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TANSSI","name":"TANSSI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TAO","name":"TAO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TBTC","name":"TBTC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TCS","name":"TCS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TEA","name":"TEA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TEER","name":"TEER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TEL","name":"TEL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TENEO","name":"TENEO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TERM","name":"TERM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TGBP","name":"TGBP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"THQ","name":"THQ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TIA","name":"TIA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TITCOIN","name":"TITCOIN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TLM","name":"TLM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TMX","name":"TMX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TNSR","name":"TNSR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TOKE","name":"TOKE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TOKEN","name":"TOKEN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TON","name":"TON","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TOSHI","name":"TOSHI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TRAC","name":"TRAC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TREAD","name":"TREAD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TREE","name":"TREE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TREMP","name":"TREMP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TRIA","name":"TRIA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TRIBE","name":"TRIBE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TRU","name":"TRU","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TRUMP","name":"TRUMP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TRUST","name":"TRUST","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TRX","name":"TRX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TRX.S","name":"TRX.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TURBO","name":"TURBO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TUSD","name":"TUSD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TVK","name":"TVK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"TX","name":"TX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"U","name":"U","status":"enabled"}
+{"exchange":"Kraken","asset_code":"U2U","name":"U2U","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UAI","name":"UAI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UFD","name":"UFD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UMA","name":"UMA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UMXM","name":"UMXM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UNFI","name":"UNFI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UNI","name":"UNI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UNITAS","name":"UNITAS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UNITE","name":"UNITE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UP","name":"UP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UPLSETH","name":"UPLSETH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UPUSDC","name":"UPUSDC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"US","name":"US","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USAT","name":"USAT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USD.HOLD","name":"USD.HOLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USD.M","name":"USD.M","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USD1","name":"USD1","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDB","name":"USDB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDC","name":"USDC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDC.CORE","name":"USDC.CORE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDC.M","name":"USDC.M","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDD","name":"USDD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDE","name":"USDE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDG","name":"USDG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDGO","name":"USDGO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDPT","name":"USDPT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDQ","name":"USDQ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDR","name":"USDR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDS","name":"USDS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDSM","name":"USDSM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDSUI","name":"USDSUI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDT","name":"USDT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDT.M","name":"USDT.M","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDT0","name":"USDT0","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDT0.TEMPO","name":"USDT0.TEMPO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDTB","name":"USDTB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USDUC","name":"USDUC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USD_CREDIT","name":"USD_CREDIT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USELESS","name":"USELESS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UST","name":"UST","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USTABLES","name":"USTABLES","status":"enabled"}
+{"exchange":"Kraken","asset_code":"USUAL","name":"USUAL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"UXLINK","name":"UXLINK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VANRY","name":"VANRY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VELO","name":"VELO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VELVET","name":"VELVET","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VERONA","name":"VERONA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VERSE","name":"VERSE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VET","name":"VET","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VFY","name":"VFY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VINE","name":"VINE","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VIRTUAL","name":"VIRTUAL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VOOI","name":"VOOI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VSN","name":"VSN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VTHO","name":"VTHO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VULT","name":"VULT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"VVV","name":"VVV","status":"enabled"}
+{"exchange":"Kraken","asset_code":"W","name":"W","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WAL","name":"WAL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WAR","name":"WAR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WARD","name":"WARD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WAXL","name":"WAXL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WBT","name":"WBT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WBTC","name":"WBTC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WCT","name":"WCT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WELL","name":"WELL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WEMIX","name":"WEMIX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WEN","name":"WEN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WETH","name":"WETH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WFB","name":"WFB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WIF","name":"WIF","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WIN","name":"WIN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WINGS","name":"WINGS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WLD","name":"WLD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WLFI","name":"WLFI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WMTX","name":"WMTX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WOJAK","name":"WOJAK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WOO","name":"WOO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"WSOL","name":"WSOL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XAN","name":"XAN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XAUT","name":"XAUT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XBT.M","name":"XBT.M","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XCN","name":"XCN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XDC","name":"XDC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XDP","name":"XDP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XETC","name":"ETC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XETH","name":"ETH","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XION","name":"XION","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XL1","name":"XL1","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XLA","name":"XLA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XLTC","name":"LTC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XMLN","name":"MLN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XMN","name":"XMN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XNAP","name":"XNAP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XNY","name":"XNY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XPL","name":"XPL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XREP","name":"REP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XRT","name":"XRT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XTEN","name":"XTEN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XTER","name":"XTER","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XTZ","name":"XTZ","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XTZ.S","name":"XTZ.S","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XU3O8","name":"XU3O8","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XXBT","name":"XBT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XXDG","name":"XDG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XXLM","name":"XLM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XXMR","name":"XMR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XXRP","name":"XRP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XYO","name":"XYO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"XZEC","name":"ZEC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"YALA","name":"YALA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"YB","name":"YB","status":"enabled"}
+{"exchange":"Kraken","asset_code":"YFI","name":"YFI","status":"enabled"}
+{"exchange":"Kraken","asset_code":"YGG","name":"YGG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"YOM","name":"YOM","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZAMA","name":"ZAMA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZARS","name":"ARS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZAUD","name":"AUD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZBCN","name":"ZBCN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZBT","name":"ZBT","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZCAD","name":"CAD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZCHF","name":"ZCHF","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZCLP","name":"CLP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZCOP","name":"COP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZDKK","name":"DKK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZEREBRO","name":"ZEREBRO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZETA","name":"ZETA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZEUR","name":"EUR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZEUS","name":"ZEUS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZEX","name":"ZEX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZGBP","name":"GBP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZGEL","name":"GEL","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZGHS","name":"GHS","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZIG","name":"ZIG","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZJPY","name":"JPY","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZK","name":"ZK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZKP","name":"ZKP","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZLKR","name":"LKR","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZMXN","name":"MXN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZORA","name":"ZORA","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZPLN","name":"PLN","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZRC","name":"ZRC","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZRO","name":"ZRO","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZRX","name":"ZRX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZSEK","name":"SEK","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZUGX","name":"UGX","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZUSD","name":"USD","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZVND","name":"VND","status":"enabled"}
+{"exchange":"Kraken","asset_code":"ZXOF","name":"XOF","status":"enabled"}

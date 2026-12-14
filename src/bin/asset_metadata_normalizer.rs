@@ -1,0 +1,444 @@
+use anyhow::{Context, Result};
+use chrono::Utc;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::fs;
+
+#[derive(Serialize)]
+struct Asset {
+    exchange: String,
+    asset_code: String,
+    name: Option<String>,
+    status: Option<String>,
+    evidence_records: usize,
+    source_file: String,
+}
+
+#[derive(Serialize)]
+struct Network {
+    exchange: String,
+    asset_code: String,
+    network_code: Option<String>,
+    network_name: Option<String>,
+    contract_address: Option<String>,
+    deposit_enabled: Option<String>,
+    withdraw_enabled: Option<String>,
+    source_file: String,
+    raw_record: Value,
+}
+
+fn get(v: &Value, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(x) = v.get(*key) {
+            let s = match x {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                Value::Bool(b) => Some(b.to_string()),
+                _ => None,
+            };
+            if s.as_ref().is_some_and(|s| !s.trim().is_empty()) {
+                return s;
+            }
+        }
+    }
+    None
+}
+
+fn latest_raw(prefix: &str) -> Result<String> {
+    let mut files: Vec<String> = std::fs::read_dir("asset_metadata/raw")?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            (n.starts_with(prefix) && n.ends_with(".json")).then_some(n)
+        })
+        .collect();
+
+    files.sort();
+    let name = files
+        .pop()
+        .with_context(|| format!("No raw file for {prefix}"))?;
+    Ok(format!("asset_metadata/raw/{name}"))
+}
+
+fn load(path: &str) -> Result<Value> {
+    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+}
+
+fn records(root: &Value) -> Vec<Value> {
+    if let Some(a) = root.as_array() {
+        return a.clone();
+    }
+    if let Some(a) = root.get("data").and_then(Value::as_array) {
+        return a.clone();
+    }
+    Vec::new()
+}
+
+fn add_asset(
+    assets: &mut BTreeMap<(String, String), Asset>,
+    exchange: &str,
+    code: Option<String>,
+    name: Option<String>,
+    status: Option<String>,
+    source: &str,
+) -> Option<String> {
+    let code = code?.trim().to_uppercase();
+    if code.is_empty() {
+        return None;
+    }
+
+    let key = (exchange.to_string(), code.clone());
+
+    assets
+        .entry(key)
+        .and_modify(|a| {
+            a.evidence_records += 1;
+            if a.name.is_none() {
+                a.name = name.clone();
+            }
+            if a.status.is_none() {
+                a.status = status.clone();
+            }
+        })
+        .or_insert(Asset {
+            exchange: exchange.to_string(),
+            asset_code: code.clone(),
+            name,
+            status,
+            evidence_records: 1,
+            source_file: source.to_string(),
+        });
+
+    Some(code)
+}
+
+fn add_network(
+    networks: &mut BTreeMap<String, Network>,
+    exchange: &str,
+    code: &str,
+    row: &Value,
+    source: &str,
+) {
+    let network_code = get(
+        row,
+        &[
+            "chain",
+            "chainId",
+            "chain_id",
+            "chainName",
+            "network",
+            "network_id",
+            "id",
+        ],
+    );
+    let network_name = get(row, &["chainName", "networkName", "network_name", "name"]);
+    let contract = get(
+        row,
+        &["contractAddress", "contract_address", "addr", "contract"],
+    );
+
+    if network_code.is_none() && network_name.is_none() && contract.is_none() {
+        return;
+    }
+
+    let key = format!(
+        "{}|{}|{}|{}",
+        exchange,
+        code,
+        network_code.as_deref().unwrap_or(""),
+        contract.as_deref().unwrap_or("")
+    );
+
+    networks.entry(key).or_insert(Network {
+        exchange: exchange.to_string(),
+        asset_code: code.to_string(),
+        network_code,
+        network_name,
+        contract_address: contract,
+        deposit_enabled: get(
+            row,
+            &[
+                "deposit_enabled",
+                "isDepositEnabled",
+                "rechargeable",
+                "deposit_disabled",
+            ],
+        ),
+        withdraw_enabled: get(
+            row,
+            &[
+                "withdraw_enabled",
+                "isWithdrawEnabled",
+                "withdrawable",
+                "withdraw_disabled",
+            ],
+        ),
+        source_file: source.to_string(),
+        raw_record: row.clone(),
+    });
+}
+
+fn process_rows(
+    exchange: &str,
+    source: &str,
+    rows: &[Value],
+    code_keys: &[&str],
+    name_keys: &[&str],
+    status_keys: &[&str],
+    network_keys: &[&str],
+    direct_network: bool,
+    assets: &mut BTreeMap<(String, String), Asset>,
+    networks: &mut BTreeMap<String, Network>,
+) -> (usize, usize) {
+    let mut accepted = 0;
+    let mut rejected = 0;
+
+    for row in rows {
+        let code = add_asset(
+            assets,
+            exchange,
+            get(row, code_keys),
+            get(row, name_keys),
+            get(row, status_keys),
+            source,
+        );
+
+        let Some(code) = code else {
+            rejected += 1;
+            continue;
+        };
+        accepted += 1;
+
+        for key in network_keys {
+            if let Some(list) = row.get(*key).and_then(Value::as_array) {
+                for network in list {
+                    add_network(networks, exchange, &code, network, source);
+                }
+            }
+        }
+
+        if direct_network {
+            add_network(networks, exchange, &code, row, source);
+        }
+    }
+
+    (accepted, rejected)
+}
+
+fn main() -> Result<()> {
+    fs::create_dir_all("asset_metadata/normalised")?;
+
+    let mut assets = BTreeMap::new();
+    let mut networks = BTreeMap::new();
+    let mut audit = Vec::new();
+
+    // Exchange-specific field maps.
+    let configs: Vec<(&str, &str, &[&str], &[&str], &[&str], &[&str], bool)> = vec![
+        (
+            "Bitstamp",
+            "bitstamp_",
+            &["currency"],
+            &["name"],
+            &["status"],
+            &["networks"],
+            false,
+        ),
+        (
+            "Bitget",
+            "bitget_",
+            &["coin", "coinName", "currency"],
+            &["name", "fullName"],
+            &["status"],
+            &["chains"],
+            false,
+        ),
+        (
+            "Coinbase",
+            "coinbase_",
+            &["id"],
+            &["name"],
+            &["status"],
+            &["supported_networks", "networks"],
+            false,
+        ),
+        (
+            "Gate.io",
+            "gateio_",
+            &["currency"],
+            &["name"],
+            &["delisted"],
+            &["chains"],
+            true,
+        ),
+        (
+            "KuCoin",
+            "kucoin_",
+            &["currency"],
+            &["fullName", "name"],
+            &["isActive"],
+            &["chains"],
+            false,
+        ),
+    ];
+
+    for (exchange, prefix, codes, names, statuses, network_keys, direct) in configs {
+        let source = latest_raw(prefix)?;
+        let root = load(&source)?;
+        let rows = records(&root);
+
+        let (accepted, rejected) = process_rows(
+            exchange,
+            &source,
+            &rows,
+            codes,
+            names,
+            statuses,
+            network_keys,
+            direct,
+            &mut assets,
+            &mut networks,
+        );
+
+        audit.push(json!({
+            "exchange": exchange,
+            "source_file": source,
+            "source_records": rows.len(),
+            "records_with_asset_code": accepted,
+            "records_without_asset_code": rejected
+        }));
+    }
+
+    // CoinJar: product rows contain two currency objects, not asset rows.
+    {
+        let source = latest_raw("coinjar_")?;
+        let root = load(&source)?;
+        let rows = records(&root);
+        let mut accepted = 0;
+
+        for product in &rows {
+            for side in ["base_currency", "counter_currency"] {
+                let currency = &product[side];
+                if currency.is_null() {
+                    continue;
+                }
+
+                if add_asset(
+                    &mut assets,
+                    "CoinJar",
+                    get(currency, &["iso_code", "code", "symbol"]),
+                    get(currency, &["name", "full_name"]),
+                    None,
+                    &source,
+                )
+                .is_some()
+                {
+                    accepted += 1;
+                }
+            }
+        }
+
+        audit.push(json!({
+            "exchange": "CoinJar",
+            "source_file": source,
+            "product_records": rows.len(),
+            "currency_references_extracted": accepted
+        }));
+    }
+
+    // Kraken: currency codes are object keys inside result.
+    {
+        let source = latest_raw("kraken_")?;
+        let root = load(&source)?;
+        let result = root
+            .get("result")
+            .and_then(Value::as_object)
+            .context("Kraken response has no result object")?;
+
+        for (code, row) in result {
+            add_asset(
+                &mut assets,
+                "Kraken",
+                Some(code.clone()),
+                get(row, &["altname"]),
+                get(row, &["status"]),
+                &source,
+            );
+        }
+
+        audit.push(json!({
+            "exchange": "Kraken",
+            "source_file": source,
+            "source_records": result.len(),
+            "records_with_asset_code": result.len()
+        }));
+    }
+
+    // BTC Markets
+    {
+        let source = latest_raw("btc_markets_")?;
+        let root = load(&source)?;
+        let rows = records(&root);
+
+        let (accepted, rejected) = process_rows(
+            "BTC Markets",
+            &source,
+            &rows,
+            &["assetName"],
+            &["assetFullName"],
+            &["status"],
+            &[],
+            false,
+            &mut assets,
+            &mut networks,
+        );
+
+        audit.push(json!({
+            "exchange": "BTC Markets",
+            "source_file": source,
+            "source_records": rows.len(),
+            "records_with_asset_code": accepted,
+            "records_without_asset_code": rejected
+        }));
+    }
+
+    let asset_list: Vec<&Asset> = assets.values().collect();
+    let network_list: Vec<&Network> = networks.values().collect();
+
+    let stamp = Utc::now().format("%Y%m%d_%H%M%S");
+    let asset_path = format!("asset_metadata/normalised/exchange_assets_{stamp}.jsonl");
+    let network_path = format!("asset_metadata/normalised/exchange_networks_{stamp}.jsonl");
+    let audit_path = format!("asset_metadata/normalised/asset_metadata_audit_{stamp}.json");
+
+    let mut output = String::new();
+    for item in &asset_list {
+        output.push_str(&serde_json::to_string(item)?);
+        output.push('\n');
+    }
+    fs::write(&asset_path, output)?;
+
+    let mut output = String::new();
+    for item in &network_list {
+        output.push_str(&serde_json::to_string(item)?);
+        output.push('\n');
+    }
+    fs::write(&network_path, output)?;
+
+    let report = json!({
+        "created_at": Utc::now().to_rfc3339(),
+        "exchanges": audit,
+        "unique_exchange_assets": asset_list.len(),
+        "unique_exchange_networks": network_list.len(),
+        "asset_file": asset_path,
+        "network_file": network_path
+    });
+
+    fs::write(&audit_path, serde_json::to_vec_pretty(&report)?)?;
+
+    println!("ASSET METADATA NORMALISER");
+    println!("Unique assets:   {}", asset_list.len());
+    println!("Unique networks: {}", network_list.len());
+    println!("Audit: {}", audit_path);
+
+    Ok(())
+}
