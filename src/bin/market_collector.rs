@@ -36,6 +36,7 @@ async fn main()->Result<()>{
  let mut books=OpenOptions::new().create(true).append(true).open("data/live_books.jsonl")?;
  let mut health=OpenOptions::new().create(true).append(true).open("data/feed_health/status.jsonl")?;
  let mut status:BTreeMap<String,FeedStatus>=BTreeMap::new();
+ let mut event_counter:u64=0;
  let mut ticker=tokio::time::interval(std::time::Duration::from_secs(10));
  ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
  println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}",
@@ -62,8 +63,10 @@ async fn main()->Result<()>{
      }
     }
     let payload=serde_json::to_value(&event)?;
-    journal.append(&JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received),
-     event_type:event_type.into(),venue:venue.clone(),market:market.clone(),exchange_ts_ms:exchange_ts,received_ts_ms:received,sequence,payload})?;
+    event_counter=event_counter.saturating_add(1);
+    journal.append(&JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received,event_counter),
+     event_type:event_type.into(),venue:venue.clone(),market:market.clone(),exchange_ts_ms:exchange_ts,received_ts_ms:received,
+     ingest_monotonic_ns:event_counter,sequence,payload})?;
     let result=match event{
      MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid,..}=>{
       let key=book.market.clone();
