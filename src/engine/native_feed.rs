@@ -1,4 +1,3 @@
-use anyhow::Result;
 use chrono::{DateTime,Utc};
 use futures_util::{SinkExt,StreamExt};
 use rust_decimal::Decimal;
@@ -8,7 +7,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::{connect_async,tungstenite::Message};
 use crate::engine::{
- Book,BookHealth,Level,MarketKey,MarketSubscription,MarketRegistry,AssetRegistry,
+ Book,BookHealth,Level,MarketKey,assets::AssetRegistry,market_registry::{MarketRegistry,MarketSubscription},
  feed::{MarketEvent,LevelUpdate,AdapterFault},
 };
 
