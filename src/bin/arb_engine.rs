@@ -236,8 +236,6 @@ fn launch_opportunity_monitor(
     cycle_path: PathBuf,
     multi_venue_path: PathBuf,
     transfer_routes: Vec<TransferRoute>,
-    shock_path: PathBuf,
-    response_path: PathBuf,
     order_path: PathBuf,
 ) -> Result<tokio::task::JoinHandle<()>> {
     let mut tail = JsonlTail::open_from_end(&journal_path)?;
@@ -245,8 +243,6 @@ fn launch_opportunity_monitor(
         let mut books = BookStore::default();
         let mut tracker = OpportunityTracker::default();
         let mut multi_tracker = OpportunityTracker::default();
-        let mut ripple_detector = RippleEngine::default();
-        let mut ripple_study = RippleStudy::default();
         let mut order_ledger = OrderLedger::default();
         let mut interval = tokio::time::interval(Duration::from_millis(100));
         loop {
@@ -275,10 +271,6 @@ fn launch_opportunity_monitor(
                             eprintln!("Monitor rejected snapshot {venue} {}: {error}", book.market.native_symbol);
                             continue;
                         }
-                        if let Err(error) = process_ripple(&book, &assets, &fees, &mut ripple_detector,
-                            &mut ripple_study, &shock_path, &response_path, received_at_ms) {
-                            eprintln!("Ripple monitor error: {error}");
-                        }
                         if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
                             &rules, &treasury, &mut tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
                             &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
@@ -294,10 +286,6 @@ fn launch_opportunity_monitor(
                             continue;
                         }
                         if let Some(book) = books.get(&market).cloned() {
-                            if let Err(error) = process_ripple(&book, &assets, &fees, &mut ripple_detector,
-                                &mut ripple_study, &shock_path, &response_path, received_at_ms) {
-                                eprintln!("Ripple monitor error: {error}");
-                            }
                             if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
                                 &rules, &treasury, &mut tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
                                 &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
@@ -316,6 +304,68 @@ fn launch_opportunity_monitor(
             for closed in tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
                 if let Err(error) = append_jsonl::<OpportunityEvent>(&opportunity_path, &closed) {
                     eprintln!("Opportunity expiry write failed: {error}");
+                }
+            }
+        }
+    });
+    Ok(handle)
+}
+
+
+fn launch_ripple_monitor(
+    journal_path: PathBuf,
+    assets: AssetRegistry,
+    fees: FeeRegistry,
+    shock_path: PathBuf,
+    response_path: PathBuf,
+) -> Result<tokio::task::JoinHandle<()>> {
+    let mut tail = JsonlTail::open_from_end(&journal_path)?;
+    let handle = tokio::spawn(async move {
+        let mut books = BookStore::default();
+        let mut detector = RippleEngine::default();
+        let mut study = RippleStudy::default();
+        let mut interval = tokio::time::interval(Duration::from_millis(100));
+        loop {
+            interval.tick().await;
+            let records = match tail.read_new::<JournalEvent>() {
+                Ok(records) => records,
+                Err(error) => {
+                    eprintln!("Ripple monitor journal read failed: {error}");
+                    continue;
+                }
+            };
+            for record in records {
+                let received_at_ms = record.received_ts_ms;
+                let event: MarketEvent = match serde_json::from_value(record.payload) {
+                    Ok(event) => event,
+                    Err(error) => {
+                        eprintln!("Ripple monitor rejected journal event {}: {error}", record.event_id);
+                        continue;
+                    }
+                };
+                match event {
+                    MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid, .. } => {
+                        if books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid).is_ok() {
+                            if let Err(error) = process_ripple(&book, &assets, &fees, &mut detector,
+                                &mut study, &shock_path, &response_path, received_at_ms) {
+                                eprintln!("Ripple monitor processing error: {error}");
+                            }
+                        }
+                    }
+                    MarketEvent::Delta { market, exchange_ts_ms, sequence, previous_sequence,
+                        bids, asks, checksum_valid, .. } => {
+                        if books.delta(&market, received_at_ms, exchange_ts_ms, sequence,
+                            previous_sequence, &bids, &asks, checksum_valid).is_ok() {
+                            if let Some(book) = books.get(&market).cloned() {
+                                if let Err(error) = process_ripple(&book, &assets, &fees, &mut detector,
+                                    &mut study, &shock_path, &response_path, received_at_ms) {
+                                    eprintln!("Ripple monitor processing error: {error}");
+                                }
+                            }
+                        }
+                    }
+                    MarketEvent::Fault { venue, .. } => books.mark_venue(&venue, BookHealth::Degraded),
+                    MarketEvent::Heartbeat { .. } => {}
                 }
             }
         }
@@ -674,7 +724,10 @@ async fn main() -> Result<()> {
     let _opportunity_monitor_task = launch_opportunity_monitor(
         journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), treasury.clone(),
         control.clone(), risk_config.clone(), opportunity_path, cycle_path, multi_venue_path,
-        transfer_routes.clone(), shock_path, response_path, order_path,
+        transfer_routes.clone(), order_path,
+    )?;
+    let _ripple_monitor_task = launch_ripple_monitor(
+        journal_path.clone(), assets.clone(), fees.clone(), shock_path, response_path,
     )?;
 
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
