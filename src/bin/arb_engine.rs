@@ -790,7 +790,9 @@ async fn main() -> Result<()> {
     // Keep the exchange-code inventory used for feed filtering separate from
     // the curated, identity-verified registry used for cross-venue comparisons.
     let feed_asset_path = root.join("normalized_market_data/exchange_asset_registry.jsonl");
-    let asset_path = root.join("asset_registry.jsonl");
+    let generated_asset_path = root.join("normalized_market_data/verified_asset_registry.jsonl");
+    let legacy_asset_path = root.join("asset_registry.jsonl");
+    let asset_path = if generated_asset_path.exists() { generated_asset_path } else { legacy_asset_path };
     let fee_path = root.join("config/fees.json");
     let assessed_treasury_path = root.join("data/inventory/treasury.json");
     let treasury_path = if assessed_treasury_path.exists() {
