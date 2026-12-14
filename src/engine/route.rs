@@ -1,7 +1,7 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use crate::engine::{execution::{simulate, Conversion, MarketRules, Side}, Book, VenueFee};
+use crate::engine::{execution::{simulate, Conversion, MarketRules, Side}, fees::FeePolicy, Book};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RouteResult {
@@ -15,7 +15,7 @@ struct Edge<'a> { book: &'a Book, from: String, to: String, side: Side }
 /// opportunities are evaluated separately and require pre-positioned balances at
 /// both venues; this function never assumes an instant transfer.
 pub fn find_cycles(
-    books: &[Book], fees: &BTreeMap<String, VenueFee>, rules: &BTreeMap<(String,String), MarketRules>,
+    books: &[Book], fees: &BTreeMap<(String,String), FeePolicy>, rules: &BTreeMap<(String,String), MarketRules>,
     max_age_ms: i64, now_ms: i64, max_legs: usize, seed: Decimal, min_return_pct: Decimal,
 ) -> Vec<RouteResult> {
     let mut venues: BTreeMap<String, Vec<Edge>> = BTreeMap::new();
@@ -48,7 +48,7 @@ fn walk(venue:&str, start:&str, current:&str, amount:Decimal, edges:&[Edge<'_>],
     for e in edges.iter().filter(|e| e.from == current) {
         let closes = e.to == start && !path.is_empty();
         if !closes && used.contains(&e.to) { continue; }
-        let Some(fee) = fees.get(venue) else { continue; };
+        let Some(fee) = fees.get(&(venue.to_string(),e.book.market.native_symbol.clone())) else { continue; };
         let rule = rules.get(&(venue.to_string(),e.book.market.native_symbol.clone())).cloned().unwrap_or_default();
         let Ok(c) = simulate(e.book,e.side,amount,fee,&rule,age,now) else { continue; };
         let next = c.output_amount;
