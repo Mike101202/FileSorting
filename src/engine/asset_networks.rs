@@ -175,7 +175,7 @@ impl AssetNetworkRegistry {
                     withdrawal_fee: fee,
                     minimum,
                     maximum,
-                    estimated_seconds: source.processing_time_seconds.unwrap_or(0),
+                    estimated_seconds,
                     enabled: true,
                     verified: true,
                 });
