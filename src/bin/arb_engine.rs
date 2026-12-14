@@ -473,7 +473,7 @@ fn append_direct_opportunities(
         }
     }
 
-    if env::var("ARB_ENABLE_TRANSFER_SCAN").as_deref() == Ok("1") && !transfer_routes.is_empty() {
+    if env::var("ARB_ENABLE_TRANSFER_SCAN").ok().as_deref() == Some("1") && !transfer_routes.is_empty() {
         let mut all_policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
         for book in &all {
             let token_balance = fee_token_balance(fees, treasury, &book.market.venue);
