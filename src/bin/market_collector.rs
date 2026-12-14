@@ -38,7 +38,7 @@ async fn main()->Result<()>{
  ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
  println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}",
   tasks.len(),markets.len(),assets.len(),channel_capacity);
- println!("Feed health: CCXT multiplexed support is enabled for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Bitstamp, Coinbase, Kraken, MEXC and Gate.io are explicitly withheld pending dedicated multiplexed adapters.");
+ println!("Feed health: CCXT multiplexed support is enabled for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX, plus native Kraken v2. Bitstamp, Coinbase, MEXC and Gate.io are explicitly withheld pending dedicated multiplexed adapters.");
  loop {
   tokio::select! {
    event=rx.recv()=>{
