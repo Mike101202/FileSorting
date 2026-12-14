@@ -65,11 +65,11 @@ async fn coinjar_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent
        let book=Book{market:market.clone(),bids:levels(&payload["bids"]),asks:levels(&payload["asks"]),
         received_at_ms:received,sequence:None,health:BookHealth::Online};
        let complete=!book.bids.is_empty()&&!book.asks.is_empty();
-       tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:None,complete,checksum_valid:true}).await
+       tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:None,complete,checksum_valid:true,raw_payload:Some(v.clone())}).await
         .map_err(|e|fault(venue,"event_channel",e))?;
       }else if event=="update"{
        let _=tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:None,received_at_ms:received,
-        sequence:None,previous_sequence:None,bids:updates(&payload["bids"]),asks:updates(&payload["asks"]),checksum_valid:true}).await
+        sequence:None,previous_sequence:None,bids:updates(&payload["bids"]),asks:updates(&payload["asks"]),checksum_valid:true,raw_payload:Some(v.clone())}).await
         .map_err(|e|fault(venue,"event_channel",e))?;
       }
      }
@@ -122,7 +122,7 @@ async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEv
      local.insert(id.into(),(bids,asks,seq));
      let book=Book{market:market.clone(),bids:bids_vec,asks:asks_vec,received_at_ms:received,sequence:Some(seq),health:BookHealth::Online};
      let complete=!book.bids.is_empty()&&!book.asks.is_empty();
-     tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:Some(received),complete,checksum_valid:true}).await
+     tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:Some(received),complete,checksum_valid:true,raw_payload:Some(v.clone())}).await
       .map_err(|e|fault(venue,"event_channel",e))?;
     }else{
      if !local.contains_key(id){return Err(fault(venue,"snapshot_missing",format!("incremental update before snapshot for {id}")));}
@@ -136,7 +136,7 @@ async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEv
      if actual!=expected{return Err(fault(venue,"checksum_mismatch",format!("{id}: expected {expected}, computed {actual}")));}
      let prev=*previous;*previous=seq;
      tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:Some(received),received_at_ms:received,
-      sequence:Some(seq),previous_sequence:Some(prev),bids:bid_updates,asks:ask_updates,checksum_valid:true}).await
+      sequence:Some(seq),previous_sequence:Some(prev),bids:bid_updates,asks:ask_updates,checksum_valid:true,raw_payload:Some(v.clone())}).await
       .map_err(|e|fault(venue,"event_channel",e))?;
     }
    }
