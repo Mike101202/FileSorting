@@ -31,7 +31,8 @@ use arb14_exchange_sweep::engine::{
     orders::{ExecutionMode, OrderLedger, TradeControl},
     risk::{self, RiskConfig},
     ripple::{RippleEngine, RippleResponse, RippleStudy},
-    route::find_cycles,
+    route::{find_cycles, find_multi_venue_routes},
+    transfer::TransferRoute,
     reconcile::{FillLedger, ObservedFill},
     treasury::Treasury,
     Book, BookHealth, Level, MarketKey,
@@ -366,6 +367,8 @@ fn append_direct_opportunities(
     out_path: &Path,
     cycle_path: &Path,
     order_path: &Path,
+    multi_venue_path: &Path,
+    transfer_routes: &[TransferRoute],
     now_ms: i64,
 ) -> Result<()> {
     let base_id = assets.canonical_crypto(&changed.market.venue, &changed.market.base).map(str::to_owned);
@@ -460,6 +463,24 @@ fn append_direct_opportunities(
         }
     }
 
+    if env::var("ARB_ENABLE_TRANSFER_SCAN").as_deref() == Ok("1") && !transfer_routes.is_empty() {
+        let mut all_policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
+        for book in &all {
+            let token_balance = fee_token_balance(fees, treasury, &book.market.venue);
+            if let Some(policy) = fees.resolve_taker(&book.market.venue, &book.market.native_symbol, now_ms, token_balance) {
+                all_policies.insert((book.market.venue.clone(), book.market.native_symbol.clone()), policy);
+            }
+        }
+        let routes = find_multi_venue_routes(
+            &all, &all_policies, rules, assets, transfer_routes, treasury,
+            risk_config.max_book_age_ms, now_ms, 5, decimal_env("ARB_ROUTE_SEED", "1"),
+            risk_config.min_net_return_pct,
+        );
+        for route in routes {
+            append_jsonl(multi_venue_path, &route)?;
+        }
+    }
+
     for closed in tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
         append_jsonl::<OpportunityEvent>(out_path, &closed)?;
     }
@@ -532,18 +553,20 @@ async fn main() -> Result<()> {
     let nested_metadata = root.join("asset_metadata/asset_metadata_20261214_033555.jsonl");
     let metadata_path = env::var_os("ARB_ASSET_METADATA").map(PathBuf::from)
         .unwrap_or_else(|| if default_metadata.exists() { default_metadata } else { nested_metadata });
-    if metadata_path.exists() {
+    let transfer_routes = if metadata_path.exists() {
         let network_registry = AssetNetworkRegistry::load_jsonl(&metadata_path)?;
-        let transfer_routes = network_registry.verified_transfer_routes(&assets);
+        let routes = network_registry.verified_transfer_routes(&assets);
         replace_jsonl(&root.join("data/transfer/asset_network_inventory.jsonl"), &network_registry.records)?;
-        replace_jsonl(&root.join("data/transfer/verified_transfer_routes.jsonl"), &transfer_routes)?;
+        replace_jsonl(&root.join("data/transfer/verified_transfer_routes.jsonl"), &routes)?;
         eprintln!(
             "Asset network metadata loaded: {} records; {} verified transfer routes. Source: {}",
-            network_registry.records.len(), transfer_routes.len(), metadata_path.display()
+            network_registry.records.len(), routes.len(), metadata_path.display()
         );
+        routes
     } else {
         eprintln!("Asset network metadata not found at {}; set ARB_ASSET_METADATA to enable transfer-network analysis.", metadata_path.display());
-    }
+        Vec::new()
+    };
 
     let treasury = load_treasury(&treasury_path)?;
     let control = load_trade_control(&control_path);
@@ -560,6 +583,7 @@ async fn main() -> Result<()> {
     let journal_path = root.join("data/journal/market_events.jsonl");
     let opportunity_path = root.join("data/opportunities/direct.jsonl");
     let cycle_path = root.join("data/opportunities/cycles.jsonl");
+    let multi_venue_path = root.join("data/opportunities/multi_venue.jsonl");
     let shock_path = root.join("data/ripple/shocks.jsonl");
     let response_path = root.join("data/ripple/responses.jsonl");
     let order_path = root.join("data/orders/paper_orders.jsonl");
@@ -607,7 +631,7 @@ async fn main() -> Result<()> {
                 &shock_path, &response_path, now)?;
             append_direct_opportunities(&book, &replay_books, &assets, &fees, &rules, &treasury,
                 &mut replay_tracker, &control, &risk_config, &mut replay_orders,
-                &opportunity_path, &cycle_path, &order_path, now)?;
+                &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, now)?;
         }
         eprintln!("Replay complete: {} valid crypto/crypto books accepted from {}; same live calculation path used.", accepted, replay_path.display());
         return Ok(());
