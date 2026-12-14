@@ -72,8 +72,8 @@ fn main()->Result<()>{
  let treasury=load_treasury(treasury_path)?;
  let mut fees:BTreeMap<(String,String),FeePolicy>=BTreeMap::new();
  for b in &books{
-  let fee_token=registry.venues.get(&b.market.venue).and_then(|r|r.third_token.as_ref())
-   .map(|token|treasury.available(&b.market.venue,token));
+  let fee_token=registry.venues.get(&b.market.venue).and_then(|r|r.third_token.clone().or_else(||r.fee_currency.to_ascii_lowercase().strip_prefix("third:").map(str::to_owned)))
+   .map(|token|treasury.available(&b.market.venue,&token));
   if let Some(policy)=registry.resolve_taker(&b.market.venue,&b.market.native_symbol,now,fee_token){
    fees.insert((b.market.venue.clone(),b.market.native_symbol.clone()),policy);
   }
