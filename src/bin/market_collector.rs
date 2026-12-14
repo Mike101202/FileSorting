@@ -22,15 +22,15 @@ async fn main()->Result<()>{
  let mut books=OpenOptions::new().create(true).append(true).open("data/live_books.jsonl")?;
  println!("Live market collector started: {} CCXT feed tasks, {} catalogue records, {} asset mappings",tasks.len(),markets.len(),assets.len());
  while let Some(event)=rx.recv().await{
-  let (event_type,venue,market,received,sequence)=match &event{
-   MarketEvent::Snapshot{book,..}=>("book_snapshot",Some(book.market.venue.clone()),Some(book.market.native_symbol.clone()),book.received_at_ms,book.sequence),
-   MarketEvent::Delta{market,received_at_ms,sequence,..}=>("book_delta",Some(market.venue.clone()),Some(market.native_symbol.clone()),*received_at_ms,*sequence),
-   MarketEvent::Heartbeat{venue,received_at_ms}=>("heartbeat",Some(venue.clone()),None,*received_at_ms,None),
-   MarketEvent::Fault{venue,received_at_ms,..}=>("feed_fault",Some(venue.clone()),None,*received_at_ms,None),
+  let (event_type,venue,market,received,sequence,exchange_ts)=match &event{
+   MarketEvent::Snapshot{book,exchange_ts_ms,..}=>("book_snapshot",Some(book.market.venue.clone()),Some(book.market.native_symbol.clone()),book.received_at_ms,book.sequence,*exchange_ts_ms),
+   MarketEvent::Delta{market,received_at_ms,sequence,exchange_ts_ms,..}=>("book_delta",Some(market.venue.clone()),Some(market.native_symbol.clone()),*received_at_ms,*sequence,*exchange_ts_ms),
+   MarketEvent::Heartbeat{venue,received_at_ms}=>("heartbeat",Some(venue.clone()),None,*received_at_ms,None,None),
+   MarketEvent::Fault{venue,received_at_ms,..}=>("feed_fault",Some(venue.clone()),None,*received_at_ms,None,None),
   };
   let payload=serde_json::to_value(&event)?;
   journal.append(&JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received),
-   event_type:event_type.into(),venue:venue.clone(),market:market.clone(),exchange_ts_ms:None,received_ts_ms:received,sequence,payload})?;
+   event_type:event_type.into(),venue:venue.clone(),market:market.clone(),exchange_ts_ms:exchange_ts,received_ts_ms:received,sequence,payload})?;
   let result=match event{
    MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid}=>{
     let key=book.market.clone();
