@@ -1,12 +1,12 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize,Serialize};
-use crate::engine::{Book,VenueFee};
+use crate::engine::{Book,fees::{FeePolicy,calculate_taker_fee}};
 
 #[derive(Clone,Copy,Debug,Eq,PartialEq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum Side{BuyBase,SellBase}
 #[derive(Clone,Debug,Serialize,Deserialize)]
-pub struct Fill{pub price:Decimal,pub quantity:Decimal,pub gross_quote:Decimal,pub fee:Decimal}
+pub struct Fill{pub price:Decimal,pub quantity:Decimal,pub gross_quote:Decimal,pub fee:Decimal,pub fee_asset:String}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct Conversion{
  pub venue:String,pub symbol:String,pub side:Side,pub input_asset:String,pub output_asset:String,
@@ -22,29 +22,23 @@ pub struct MarketRules{
 fn floor_step(v:Decimal,step:Option<Decimal>)->Decimal{
  match step{Some(s)if s>Decimal::ZERO=>(v/s).floor()*s,_=>v}
 }
-/// Taker conversion over the complete available depth. This initial common model
-/// applies verified fees to received output; non-output fee currencies are rejected
-/// by FeeRegistry until their asset-balance conversion is configured.
-pub fn simulate(book:&Book,side:Side,input:Decimal,fee:&VenueFee,rules:&MarketRules,max_age_ms:i64,now_ms:i64)->Result<Conversion,String>{
+pub fn simulate(book:&Book,side:Side,input:Decimal,fee:&FeePolicy,rules:&MarketRules,max_age_ms:i64,now_ms:i64)->Result<Conversion,String>{
  book.validate(max_age_ms,now_ms)?;
- let rate=fee.verified_taker().ok_or("missing or unverified taker fee")?;
- if rate<Decimal::ZERO||rate>=Decimal::ONE{return Err("invalid taker fee".into());}
  if input<=Decimal::ZERO{return Err("input must be positive".into());}
- let(levels,input_asset,output_asset)=match side{
-  Side::BuyBase=>(&book.asks,book.market.quote.clone(),book.market.base.clone()),
-  Side::SellBase=>(&book.bids,book.market.base.clone(),book.market.quote.clone()),
+ let(levels,input_asset,output_asset,side_name)=match side{
+  Side::BuyBase=>(&book.asks,book.market.quote.clone(),book.market.base.clone(),"buy"),
+  Side::SellBase=>(&book.bids,book.market.base.clone(),book.market.quote.clone(),"sell"),
  };
  let best=levels.first().ok_or("empty book side")?.price;
  let mut remaining=input;let mut gross=Decimal::ZERO;let mut filled=Decimal::ZERO;
- let mut fills=Vec::new();let mut quote_total=Decimal::ZERO;
+ let mut fills=Vec::new();let mut quote_total=Decimal::ZERO;let mut input_fees=Decimal::ZERO;
+ let mut output_fees=Decimal::ZERO;let mut third_fees=Decimal::ZERO;let mut fee_asset=String::new();
  for level in levels{
   if remaining<=Decimal::ZERO{break;}
-  let already=filled;
-  let cap=rules.max_amount.map(|m|(m-already).max(Decimal::ZERO)).unwrap_or(Decimal::MAX);
+  let cap=rules.max_amount.map(|m|(m-filled).max(Decimal::ZERO)).unwrap_or(Decimal::MAX);
   let available=floor_step(level.amount.min(cap),rules.amount_step);
   if available<=Decimal::ZERO{break;}
-  let mut qty=match side{Side::BuyBase=>(remaining/level.price).min(available),Side::SellBase=>remaining.min(available)};
-  qty=floor_step(qty,rules.amount_step);
+  let mut qty=floor_step(match side{Side::BuyBase=>(remaining/level.price).min(available),Side::SellBase=>remaining.min(available)},rules.amount_step);
   if qty<=Decimal::ZERO{continue;}
   let mut quote=qty*level.price;
   if let Some(max_cost)=rules.max_cost{
@@ -52,26 +46,44 @@ pub fn simulate(book:&Book,side:Side,input:Decimal,fee:&VenueFee,rules:&MarketRu
    if quote>room{qty=floor_step((room/level.price).min(qty),rules.amount_step);quote=qty*level.price;}
   }
   if qty<=Decimal::ZERO{break;}
+  let mut charge=calculate_taker_fee(fee,&book.market.base,&book.market.quote,side_name,qty,level.price)?;
+  let consumed=match side{Side::BuyBase=>quote,Side::SellBase=>qty};
+  // Input-currency fees count against the same available balance. Reduce the
+  // fill conservatively if trade notional plus its fee would exceed that balance.
+  if charge.asset==input_asset&&consumed+charge.amount>remaining{
+   let factor=remaining/(consumed+charge.amount);
+   qty=floor_step(qty*factor,rules.amount_step);
+   if qty<=Decimal::ZERO{continue;}
+   quote=qty*level.price;
+   charge=calculate_taker_fee(fee,&book.market.base,&book.market.quote,side_name,qty,level.price)?;
+  }
   let consumed=match side{Side::BuyBase=>quote,Side::SellBase=>qty};
   let output=match side{Side::BuyBase=>qty,Side::SellBase=>quote};
-  let fee_amount=output*rate;
-  gross+=output;filled+=qty;quote_total+=quote;remaining-=consumed;
-  fills.push(Fill{price:level.price,quantity:qty,gross_quote:quote,fee:fee_amount});
+  if charge.asset!=input_asset&&charge.asset!=output_asset&&charge.asset!=fee.third_token.clone().unwrap_or_default()
+    && !fee.fee_currency.to_ascii_lowercase().starts_with("third:"){
+   return Err(format!("fee asset {} is neither input nor output and is not configured as third token",charge.asset));
+  }
+  if charge.asset==input_asset{input_fees+=charge.amount;}
+  else if charge.asset==output_asset{output_fees+=charge.amount;}
+  else{third_fees+=charge.amount;}
+  fee_asset=charge.asset.clone();
+  gross+=output;filled+=qty;quote_total+=quote;
+  remaining-=consumed+if charge.asset==input_asset{charge.amount}else{Decimal::ZERO};
+  fills.push(Fill{price:level.price,quantity:qty,gross_quote:quote,fee:charge.amount,fee_asset:charge.asset});
  }
  if fills.is_empty(){return Err("no executable depth after market constraints".into());}
- let fee_total:Decimal=fills.iter().map(|f|f.fee).sum();
- let net=gross-fee_total;
+ if third_fees>Decimal::ZERO&&fee.available_fee_token.is_none_or(|b|b<third_fees){
+  return Err("insufficient or unknown third-token fee balance".into());
+ }
+ let net=gross-output_fees;
  if net<=Decimal::ZERO{return Err("fees consume output".into());}
  if rules.min_amount.is_some_and(|m|filled<m){return Err("below market minimum amount".into());}
  if rules.min_cost.is_some_and(|m|quote_total<m){return Err("below market minimum cost".into());}
- let used=match side{Side::BuyBase=>quote_total,Side::SellBase=>filled};
+ let used=match side{Side::BuyBase=>quote_total+input_fees,Side::SellBase=>filled+input_fees};
  let vwap=quote_total/filled;
- let slippage=match side{
-  Side::BuyBase=>(vwap/best-Decimal::ONE)*Decimal::from(100),
-  Side::SellBase=>(Decimal::ONE-vwap/best)*Decimal::from(100),
- };
+ let slippage=match side{Side::BuyBase=>(vwap/best-Decimal::ONE)*Decimal::from(100),Side::SellBase=>(Decimal::ONE-vwap/best)*Decimal::from(100)};
  Ok(Conversion{venue:book.market.venue.clone(),symbol:book.market.native_symbol.clone(),side,
   input_asset,output_asset,requested_input:input,input_amount:used,output_amount:net,gross_output:gross,
-  fee_amount:fee_total,fee_asset:output_asset.clone(),vwap,best_price:best,slippage_pct:slippage,
-  filled_base:filled,unfilled_input:(input-used).max(Decimal::ZERO),fills})
+  fee_amount:input_fees+output_fees+third_fees,fee_asset,vwap,best_price:best,slippage_pct:slippage,
+  filled_base:filled,unfilled_input:remaining.max(Decimal::ZERO),fills})
 }
