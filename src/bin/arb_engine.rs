@@ -4,8 +4,8 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},str::FromStr};
 use arb14_exchange_sweep::engine::{
- Book,BookHealth,FeeRate,Level,MarketKey,VenueFee,assets::AssetRegistry,
- fees::FeeRegistry,market_registry::MarketRegistry,direct::scan_direct,route::find_cycles,
+ Book,BookHealth,Level,MarketKey,assets::AssetRegistry,
+ fees::{FeeRegistry,FeePolicy},market_registry::MarketRegistry,direct::scan_direct,route::find_cycles,
  ripple::{RippleEngine,RippleConfig},treasury::Treasury,journal::{EventJournal,JournalEvent},
 };
 fn dec(v:&Value)->Result<Decimal>{Ok(Decimal::from_str(v.as_str().unwrap_or(&v.to_string()))?)}
@@ -69,11 +69,15 @@ fn main()->Result<()>{
   market_registry.eligible(&b.market.venue,&b.market.native_symbol)&&
   assets.market_is_crypto_crypto(&b.market.venue,&b.market.base,&b.market.quote)).collect();
  let registry=FeeRegistry::load(fee_path)?;
- let mut fees=BTreeMap::new();
- for (venue,r) in &registry.venues{if let Some(rate)=registry.verified_taker(venue,now){
-  fees.insert(venue.clone(),VenueFee{maker:r.maker_rate.map(|x|FeeRate{rate:x,verified:r.verified}),taker:Some(FeeRate{rate,verified:true})});
- }}
  let treasury=load_treasury(treasury_path)?;
+ let mut fees:BTreeMap<(String,String),FeePolicy>=BTreeMap::new();
+ for b in &books{
+  let fee_token=registry.venues.get(&b.market.venue).and_then(|r|r.third_token.as_ref())
+   .map(|token|treasury.available(&b.market.venue,token));
+  if let Some(policy)=registry.resolve_taker(&b.market.venue,&b.market.native_symbol,now,fee_token){
+   fees.insert((b.market.venue.clone(),b.market.native_symbol.clone()),policy);
+  }
+ }
  let rules=market_registry.rules_map();
  let book_time=books.iter().map(|b|b.received_at_ms).max().unwrap_or(now);
  let direct=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,book_time,Decimal::ZERO);
