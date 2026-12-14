@@ -75,9 +75,10 @@ fn status_flag(raw: &Value, direct: Option<&Value>, positive: &[&str], negative:
 fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
     let venue = text(value.get("exchange"))?;
     let asset_code = text(value.get("asset_code"))?;
+    if asset_code.starts_with("$[") { return None; }
     let raw = value.get("raw_record").unwrap_or(&Value::Null);
     let network = text(value.get("network"))
-        .or_else(|| text(first(raw, &["network", "chain", "chainName", "id", "name"])));
+        .or_else(|| text(first(raw, &["network", "chain", "chainName", "id"])));
     let contract_address = text(value.get("contract_address"))
         .or_else(|| text(first(raw, &["contract_address", "contractAddress", "address", "addr"])));
     let chain_id = text(value.get("chain_id"))
