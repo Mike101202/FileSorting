@@ -14,7 +14,8 @@ async fn main()->Result<()>{
  let markets=MarketRegistry::load_jsonl(market_path)?;
  let assets=AssetRegistry::load_jsonl(asset_path)?;
  let (tx,mut rx)=mpsc::channel::<MarketEvent>(50_000);
- let mut tasks=launch_ccxt_feeds(&markets,&assets,tx.clone());\n tasks.extend(launch_native_feeds(&markets,&assets,tx));
+ let mut tasks=launch_ccxt_feeds(&markets,&assets,tx.clone());
+ tasks.extend(launch_native_feeds(&markets,&assets,tx));
  let mut store=BookStore::default();
  let mut journal=EventJournal::open("data/live_events.jsonl")?;
  std::fs::create_dir_all("data")?;
