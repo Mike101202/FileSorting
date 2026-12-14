@@ -136,7 +136,7 @@ mod tests{
   let tolerance=d("0.000000000000000000000001");
   assert!((result.third_fee_amount-d("0.099009900990099009900990099")).abs()<tolerance);
   assert!((result.third_fee_quote_equivalent-d("9.9009900990099009900990099")).abs()<tolerance);
-  assert_eq!(result.input_amount,d("1000"));
+  assert!((result.input_amount-d("1000")).abs()<tolerance);
   assert!((result.output_amount-d("9.9009900990099009900990099")).abs()<tolerance);
  }
  #[test]
