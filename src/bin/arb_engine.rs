@@ -244,6 +244,7 @@ fn launch_opportunity_monitor(
     let handle = tokio::spawn(async move {
         let mut books = BookStore::default();
         let mut tracker = OpportunityTracker::default();
+        let mut multi_tracker = OpportunityTracker::default();
         let mut ripple_detector = RippleEngine::default();
         let mut ripple_study = RippleStudy::default();
         let mut order_ledger = OrderLedger::default();
@@ -298,7 +299,7 @@ fn launch_opportunity_monitor(
                                 eprintln!("Ripple monitor error: {error}");
                             }
                             if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
-                                &rules, &treasury, &mut tracker, &control, &risk_config, &mut order_ledger,
+                                &rules, &treasury, &mut tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
                                 &opportunity_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
                                 eprintln!("Opportunity scan error: {error}");
                             }
