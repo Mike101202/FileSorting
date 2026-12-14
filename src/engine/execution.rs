@@ -48,18 +48,31 @@ pub fn simulate(book:&Book,side:Side,input:Decimal,fee:&FeePolicy,rules:&MarketR
   }
   if qty<=Decimal::ZERO{break;}
   let mut charge=calculate_taker_fee(fee,&book.market.base,&book.market.quote,side_name,qty,level.price)?;
+  let is_third=charge.asset==fee.third_token.clone().unwrap_or_default()
+   ||fee.fee_currency.to_ascii_lowercase().starts_with("third:");
+  // A third-token fee is a separate balance movement, but its quote value
+  // still consumes economic budget on buys. Keep that value inside the input
+  // budget; on sells it is deducted from quote proceeds below.
+  let input_fee=if charge.asset==input_asset{charge.amount}else{Decimal::ZERO};
+  let third_quote_cost=if is_third&&side==Side::BuyBase{
+   charge.amount/fee.third_token_per_quote.ok_or("third-token quote conversion is missing")?
+  }else{Decimal::ZERO};
   let consumed=match side{Side::BuyBase=>quote,Side::SellBase=>qty};
-  // Input-currency fees count against the same available balance. Reduce the
-  // fill conservatively if trade notional plus its fee would exceed that balance.
-  if charge.asset==input_asset&&consumed+charge.amount>remaining{
-   let factor=remaining/(consumed+charge.amount);
+  if consumed+input_fee+third_quote_cost>remaining{
+   let factor=remaining/(consumed+input_fee+third_quote_cost);
    qty=floor_step(qty*factor,rules.amount_step);
    if qty<=Decimal::ZERO{continue;}
    quote=qty*level.price;
    charge=calculate_taker_fee(fee,&book.market.base,&book.market.quote,side_name,qty,level.price)?;
   }
   let consumed=match side{Side::BuyBase=>quote,Side::SellBase=>qty};
-  if charge.asset==input_asset&&consumed+charge.amount>remaining{continue;}
+  let input_fee=if charge.asset==input_asset{charge.amount}else{Decimal::ZERO};
+  let is_third=charge.asset==fee.third_token.clone().unwrap_or_default()
+   ||fee.fee_currency.to_ascii_lowercase().starts_with("third:");
+  let third_quote_cost=if is_third&&side==Side::BuyBase{
+   charge.amount/fee.third_token_per_quote.ok_or("third-token quote conversion is missing")?
+  }else{Decimal::ZERO};
+  if consumed+input_fee+third_quote_cost>remaining{continue;}
   let output=match side{Side::BuyBase=>qty,Side::SellBase=>quote};
   if charge.asset!=input_asset&&charge.asset!=output_asset&&charge.asset!=fee.third_token.clone().unwrap_or_default()
     && !fee.fee_currency.to_ascii_lowercase().starts_with("third:"){
@@ -70,7 +83,7 @@ pub fn simulate(book:&Book,side:Side,input:Decimal,fee:&FeePolicy,rules:&MarketR
   else{third_fees+=charge.amount;}
   fee_asset=charge.asset.clone();
   gross+=output;filled+=qty;quote_total+=quote;
-  remaining-=consumed+if charge.asset==input_asset{charge.amount}else{Decimal::ZERO};
+  remaining-=consumed+input_fee+third_quote_cost;
   fills.push(Fill{price:level.price,quantity:qty,gross_quote:quote,fee:charge.amount,fee_asset:charge.asset});
  }
  if fills.is_empty(){return Err("no executable depth after market constraints".into());}
@@ -120,10 +133,10 @@ mod tests{
  fn third_token_fee_is_included_in_buy_input_cost(){
   let (book,rules,fee)=fixture();
   let result=simulate(&book,Side::BuyBase,d("1000"),&fee,&rules,2_000,1).unwrap();
-  assert_eq!(result.third_fee_amount,d("0.1"));
-  assert_eq!(result.third_fee_quote_equivalent,d("10"));
-  assert_eq!(result.input_amount,d("1010"));
-  assert_eq!(result.output_amount,d("10"));
+  assert_eq!(result.third_fee_amount,d("0.0990099009900990099009900990"));
+  assert_eq!(result.third_fee_quote_equivalent,d("9.90099009900990099009900990"));
+  assert_eq!(result.input_amount,d("1000"));
+  assert_eq!(result.output_amount,d("9.90099009900990099009900990"));
  }
  #[test]
  fn third_token_fee_is_deducted_from_sell_output(){
