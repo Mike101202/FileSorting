@@ -39,13 +39,17 @@ async fn main()->Result<()>{
  let rules=markets.rules_map();
  let mut tail=JsonlTail::open(book_path)?;
  let mut latest:BTreeMap<(String,String),Book>=BTreeMap::new();
- let mut tracker=OpportunityTracker::default();\n let mut ripple=RippleEngine::default();\n let ripple_cfg=RippleConfig::default();\n let mut ripple_study=RippleStudy::default();
+ let mut tracker=OpportunityTracker::default();
+ let mut ripple=RippleEngine::default();
+ let ripple_cfg=RippleConfig::default();
+ let mut ripple_study=RippleStudy::default();
  let mut journal=EventJournal::open("data/opportunities.jsonl")?;
  let mut ticker=tokio::time::interval(Duration::from_millis(250));
  println!("Independent arbitrage monitor started; reading completed JSONL records from {book_path}");
  loop{
   ticker.tick().await;
-  let new_books:Vec<Book>=tail.read_new()?;\n  let mut shocks=Vec::new();
+  let new_books:Vec<Book>=tail.read_new()?;
+  let mut shocks=Vec::new();
   if new_books.is_empty(){
    let now=chrono::Utc::now().timestamp_millis();
    for ev in tracker.expire(now,1_500){record(&mut journal,ev,now)?;}
@@ -54,7 +58,8 @@ async fn main()->Result<()>{
   for b in new_books{
    if markets.eligible(&b.market.venue,&b.market.native_symbol)&&
       assets.market_is_crypto_crypto(&b.market.venue,&b.market.base,&b.market.quote){
-    if let Some(s)=ripple.on_book(&b,b.received_at_ms,&ripple_cfg){shocks.push(s);}\n    latest.insert((b.market.venue.clone(),b.market.native_symbol.clone()),b);
+    if let Some(s)=ripple.on_book(&b,b.received_at_ms,&ripple_cfg){shocks.push(s);}
+    latest.insert((b.market.venue.clone(),b.market.native_symbol.clone()),b);
    }
   }
   let books:Vec<Book>=latest.values().cloned().collect();
