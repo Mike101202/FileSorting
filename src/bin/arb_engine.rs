@@ -1,13 +1,14 @@
 use anyhow::{Context, Result};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     env,
-    fs::{self, OpenOptions},
-    io::Write,
+    fs::{self, File, OpenOptions},
+    io::{BufRead, BufReader, Write},
+    str::FromStr,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -29,7 +30,7 @@ use arb14_exchange_sweep::engine::{
     ripple::{RippleEngine, RippleResponse, RippleStudy},
     route::find_cycles,
     treasury::Treasury,
-    Book, BookHealth,
+    Book, BookHealth, Level, MarketKey,
 };
 
 static EVENT_ID: AtomicU64 = AtomicU64::new(1);
@@ -72,6 +73,83 @@ fn journal_event(journal: &mut EventJournal, event: &MarketEvent) -> Result<()> 
         sequence,
         payload: serde_json::to_value(event)?,
     })
+}
+
+
+fn venue_id(value: &str) -> String {
+    match value.to_ascii_lowercase().as_str() {
+        "btc markets" | "btcmarkets" => "btcmarkets".into(),
+        "gate.io" | "gateio" => "gate".into(),
+        "crypto.com" | "cryptocom" => "cryptocom".into(),
+        "coinbase exchange" | "coinbase" => "coinbase".into(),
+        other => other.replace(' ', "").replace('.', ""),
+    }
+}
+
+fn decimal_value(value: &Value) -> Result<Decimal> {
+    let text = value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string());
+    Decimal::from_str(&text).with_context(|| format!("invalid decimal in order-book JSON: {text}"))
+}
+
+fn parse_levels(value: &Value) -> Result<Vec<Level>> {
+    let rows = value.as_array().context("order-book side is not an array")?;
+    rows.iter().map(|row| {
+        if let Some(pair) = row.as_array() {
+            Ok(Level {
+                price: decimal_value(pair.first().context("missing level price")?)?,
+                amount: decimal_value(pair.get(1).context("missing level amount")?)?,
+            })
+        } else {
+            Ok(Level {
+                price: decimal_value(row.get("price").context("missing object level price")?)?,
+                amount: decimal_value(row.get("amount").context("missing object level amount")?)?,
+            })
+        }
+    }).collect()
+}
+
+fn timestamp_value(value: &Value) -> Option<i64> {
+    if let Some(n) = value.as_i64() { return Some(n); }
+    let text = value.as_str()?;
+    if let Ok(n) = text.parse::<i64>() { return Some(n); }
+    DateTime::parse_from_rfc3339(text).ok().map(|dt| dt.timestamp_millis())
+}
+
+/// Parse the original exchange_book_probe / arb14 JSONL record without
+/// discarding the raw full-depth payload or relying on the old CSV summary.
+fn parse_snapshot_record(value: &Value) -> Result<Book> {
+    let exchange = value.get("exchange").and_then(Value::as_str).context("snapshot has no exchange")?;
+    let native_symbol = value.get("market").and_then(Value::as_str).context("snapshot has no native market")?;
+    let base = value.get("base").and_then(Value::as_str).context("snapshot has no base asset")?;
+    let quote = value.get("quote").and_then(Value::as_str).context("snapshot has no quote asset")?;
+    let raw = value.get("raw_payload").unwrap_or(&Value::Null);
+    let bids_value = raw.get("bids").filter(|v| v.is_array())
+        .or_else(|| value.get("bids_top_5")).context("snapshot has no bid depth")?;
+    let asks_value = raw.get("asks").filter(|v| v.is_array())
+        .or_else(|| value.get("asks_top_5")).context("snapshot has no ask depth")?;
+    let received = timestamp_value(value.get("response_body_received_at_utc").unwrap_or(&Value::Null))
+        .or_else(|| timestamp_value(value.get("captured_at_utc").unwrap_or(&Value::Null)))
+        .or_else(|| timestamp_value(value.get("response_headers_received_at_utc").unwrap_or(&Value::Null)))
+        .context("snapshot has no usable local receive timestamp")?;
+    let exchange_ts = timestamp_value(value.get("exchange_timestamp_raw").unwrap_or(&Value::Null))
+        .filter(|t| *t > 1_000_000_000_000);
+    let sequence = value.get("sequence_raw").and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_u64()));
+    let valid = value.get("valid_shape").and_then(Value::as_bool).unwrap_or(true)
+        && value.get("http_status").and_then(Value::as_i64).unwrap_or(200) == 200;
+    let book = Book {
+        market: MarketKey {
+            venue: venue_id(exchange),
+            native_symbol: native_symbol.into(),
+            base: base.into(),
+            quote: quote.into(),
+        },
+        bids: parse_levels(bids_value)?,
+        asks: parse_levels(asks_value)?,
+        received_at_ms: received,
+        sequence,
+        health: if valid { BookHealth::Online } else { BookHealth::Offline },
+    };
+    Ok(book)
 }
 
 fn load_treasury(path: &Path) -> Result<Treasury> {
@@ -249,6 +327,49 @@ async fn main() -> Result<()> {
     let response_path = root.join("data/ripple/responses.jsonl");
     let order_path = root.join("data/orders/paper_orders.jsonl");
     let mut journal = EventJournal::open(&journal_path)?;
+
+    // Replay the already-collected REST JSONL through the same BookStore,
+    // direct-arbitrage simulator and ripple detector used by live mode.
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--replay") {
+        let replay_name = args.get(1).context("usage: cargo run --release --bin arb_engine -- --replay /path/to/orderbooks.jsonl")?;
+        let replay_path = PathBuf::from(replay_name);
+        let replay_path = if replay_path.is_absolute() { replay_path } else { root.join(replay_path) };
+        let mut records = Vec::new();
+        let file = File::open(&replay_path).with_context(|| format!("open replay file {}", replay_path.display()))?;
+        for (line_no, line) in BufReader::new(file).lines().enumerate() {
+            let line = line?;
+            if line.trim().is_empty() { continue; }
+            let value: Value = serde_json::from_str(&line).with_context(|| format!("decode replay line {}", line_no + 1))?;
+            records.push(parse_snapshot_record(&value).with_context(|| format!("parse replay line {}", line_no + 1))?);
+        }
+        records.sort_by_key(|b| b.received_at_ms);
+        let mut replay_books = BookStore::default();
+        let mut replay_tracker = OpportunityTracker::default();
+        let mut replay_ripple = RippleEngine::default();
+        let mut replay_study = RippleStudy::default();
+        let mut replay_orders = OrderLedger::default();
+        let mut accepted = 0usize;
+        for book in records {
+            if !markets.eligible(&book.market.venue, &book.market.native_symbol) { continue; }
+            if !assets.market_is_crypto_crypto(&book.market.venue, &book.market.base, &book.market.quote) { continue; }
+            let event = MarketEvent::Snapshot {
+                book: book.clone(), exchange_ts_ms: None, complete: true, checksum_valid: true,
+            };
+            journal_event(&mut journal, &event)?;
+            if replay_books.snapshot(book.clone(), None, true, true).is_err() { continue; }
+            accepted += 1;
+            let now = book.received_at_ms;
+            process_ripple(&book, &assets, &fees, &mut replay_ripple, &mut replay_study,
+                &shock_path, &response_path, now)?;
+            append_direct_opportunities(&book, &replay_books, &assets, &fees, &rules, &treasury,
+                &mut replay_tracker, &control, &risk_config, &mut replay_orders,
+                &opportunity_path, &cycle_path, &order_path, now)?;
+        }
+        eprintln!("Replay complete: {} valid crypto/crypto books accepted from {}; same live calculation path used.", accepted, replay_path.display());
+        return Ok(());
+    }
+
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
 
     // Independent venue tasks: a failure or reconnect at one exchange does not
