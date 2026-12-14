@@ -174,6 +174,15 @@ fn load_trade_control(path: &Path) -> TradeControl {
     TradeControl::load(path)
 }
 
+fn fee_token_balance(fees: &FeeRegistry, treasury: &Treasury, venue: &str) -> Option<Decimal> {
+    let token = fees.venues.get(venue).and_then(|record| {
+        record.third_token.clone().or_else(|| {
+            record.fee_currency.strip_prefix("third:").map(str::to_owned)
+        })
+    })?;
+    Some(treasury.available(venue, &token))
+}
+
 fn append_direct_opportunities(
     changed: &Book,
     store: &BookStore,
