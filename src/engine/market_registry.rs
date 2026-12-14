@@ -21,9 +21,14 @@ fn find<'a>(v:&'a Value,keys:&[&str])->Option<&'a Value>{
 fn s(v:&Value,keys:&[&str])->String{find(v,keys).and_then(|x|x.as_str().map(str::to_owned).or_else(||x.as_bool().map(|b|b.to_string()))).unwrap_or_default()}
 fn d(v:&Value,keys:&[&str])->Option<Decimal>{find(v,keys).and_then(|x|x.as_str().map(str::to_owned).or_else(||x.as_number().map(|n|n.to_string()))).and_then(|x|x.parse().ok())}
 fn ccxt_asset(code:&str)->String{match code{
- "XBT"|"XXBT"=>"BTC".into(),"XETH"=>"ETH".into(),"ZEUR"=>"EUR".into(),
- "ZUSD"=>"USD".into(),"ZAUD"=>"AUD".into(),"ZGBP"=>"GBP".into(),
- "ZJPY"=>"JPY".into(),"ZCAD"=>"CAD".into(),_=>code.into()
+ "XBT"|"XXBT"=>"BTC".into(),"XETH"=>"ETH".into(),
+ "XXRP"=>"XRP".into(),"XDG"=>"DOGE".into(),"XLTC"=>"LTC".into(),
+ "XXLM"=>"XLM".into(),"XXMR"=>"XMR".into(),"XETC"=>"ETC".into(),
+ "XREP"=>"REP".into(),"XTZ"|"XXTZ"=>"XTZ".into(),"XEOS"=>"EOS".into(),
+ "XDOT"=>"DOT".into(),"XADA"=>"ADA".into(),"XSOL"=>"SOL".into(),
+ "XTRX"=>"TRX".into(),"XATOM"=>"ATOM".into(),"XAVAX"=>"AVAX".into(),
+ "ZEUR"=>"EUR".into(),"ZUSD"=>"USD".into(),"ZAUD"=>"AUD".into(),
+ "ZGBP"=>"GBP".into(),"ZJPY"=>"JPY".into(),"ZCAD"=>"CAD".into(),_=>code.into()
 }}
 fn venue(v:&str)->String{match v.to_ascii_lowercase().as_str(){
  "btc markets"|"btcmarkets"=>"btcmarkets".into(),"gate.io"|"gateio"=>"gate".into(),
@@ -86,4 +91,18 @@ impl MarketRegistry{
    }).collect()
  }
  pub fn len(&self)->usize{self.markets.len()}
+}
+
+
+#[cfg(test)]
+mod alias_tests {
+    use super::ccxt_asset;
+    #[test]
+    fn kraken_legacy_aliases_are_explicit_and_unknown_prefixes_are_not_stripped() {
+        assert_eq!(ccxt_asset("XXBT"),"BTC");
+        assert_eq!(ccxt_asset("XXRP"),"XRP");
+        assert_eq!(ccxt_asset("XDG"),"DOGE");
+        assert_eq!(ccxt_asset("ZUSD"),"USD");
+        assert_eq!(ccxt_asset("XUNKNOWN"),"XUNKNOWN");
+    }
 }
