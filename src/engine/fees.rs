@@ -7,8 +7,8 @@ fn unknown_confidence()->String{"unknown".into()}
 
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct FeeOverride{
- pub taker_rate:Option<Decimal>,pub fee_currency:Option<String>,
- pub verified:bool,#[serde(default)]pub confidence:Option<String>,
+ pub taker_rate:Option<Decimal>,pub maker_rate:Option<Decimal>,pub fee_currency:Option<String>,
+ pub verified:bool,#[serde(default)]pub confidence:Option<String>,#[serde(default)]pub maker_confidence:Option<String>,
  pub effective_from_ms:Option<i64>,pub effective_to_ms:Option<i64>,
 }
 #[derive(Clone,Debug,Serialize,Deserialize)]
@@ -82,6 +82,27 @@ impl FeeRegistry{
   Some(FeePolicy{rate,fee_currency:currency,rounding_increment:r.fee_rounding_increment,
    minimum_fee:r.minimum_fee,third_token,third_token_per_quote:r.third_token_per_quote,
    available_fee_token,confidence,verified})
+ }
+ /// Maker schedules are used for post-trade reconciliation only. The
+ /// opportunity engine remains taker-only until passive fill probability is modelled.
+ pub fn resolve_maker_research(&self,venue:&str,market:&str,now_ms:i64)->Option<FeePolicy>{
+  let r=self.venues.get(venue)?;
+  let o=r.market_overrides.get(market);
+  let rate=o.and_then(|x|x.maker_rate).or(r.maker_rate)?;
+  let confidence=if let Some(o)=o.filter(|x|x.maker_rate.is_some()){
+   if o.verified{"verified".to_string()}else{o.maker_confidence.clone().or_else(||o.confidence.clone()).unwrap_or_else(||"unknown".into())}
+  }else if r.verified{"verified".to_string()}else{r.confidence.clone()};
+  let verified=confidence=="verified";
+  if (!verified&&confidence!="estimated")||rate<=-Decimal::ONE||rate>=Decimal::ONE{return None;}
+  let from=o.and_then(|x|x.effective_from_ms).or(r.effective_from_ms);
+  let to=o.and_then(|x|x.effective_to_ms).or(r.effective_to_ms);
+  if from.is_some_and(|t|now_ms<t)||to.is_some_and(|t|now_ms>t){return None;}
+  let currency=o.and_then(|x|x.fee_currency.clone()).unwrap_or_else(||r.fee_currency.clone());
+  let third_token=r.third_token.clone().or_else(||if currency.to_ascii_lowercase().starts_with("third:"){currency.get(6..).map(str::to_owned)}else{None});
+  if currency.to_ascii_lowercase().starts_with("third")&&(third_token.is_none()||r.third_token_per_quote.is_none()){return None;}
+  Some(FeePolicy{rate,fee_currency:currency,rounding_increment:r.fee_rounding_increment,
+   minimum_fee:r.minimum_fee,third_token,third_token_per_quote:r.third_token_per_quote,
+   available_fee_token:None,confidence,verified})
  }
  /// Compatibility for the original top-of-book prototype. The first full simulator
  /// only accepts output-asset fees; other fee currencies must use resolve_taker.
