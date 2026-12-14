@@ -138,7 +138,6 @@ pub fn launch_ccxt_feeds(markets:&MarketRegistry,assets:&AssetRegistry,tx:mpsc::
  }
  handles
 }
-}
 
 #[cfg(test)]
 mod capability_tests {
