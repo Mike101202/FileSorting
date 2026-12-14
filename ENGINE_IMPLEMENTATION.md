@@ -15,9 +15,10 @@ This branch extends the existing project and preserves the successful REST colle
 
 ### market_collector
 
-Starts independent WebSocket feed tasks for the 13 planned venues:
-- CCXT Pro: Binance, Bybit, Bitstamp, Bitget, Coinbase, OKX, Kraken, MEXC, Gate.io, KuCoin and Crypto.com.
-- Native WebSocket: CoinJar and BTC Markets.
+The target remains 13 venues, but the current validated adapter coverage is 9:
+- CCXT Pro multi-symbol: Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com.
+- Native multiplexed WebSocket: Kraken v2, CoinJar and BTC Markets.
+- Not yet started: Bitstamp, Coinbase, MEXC and Gate.io. These emit explicit capability faults until their dedicated multiplexed adapters are implemented.
 
 The collector writes:
 - data/live_events.jsonl — append-only raw normalised event journal, including separate exchange and local receive timestamps.
@@ -44,7 +45,7 @@ Historical monitor/replay mode for the existing exchange_book_probe snapshots. I
 | Module | Responsibility |
 |---|---|
 | assets / market_registry | Asset identity, fiat exclusion, stablecoin inclusion, spot eligibility, native symbol preservation and market rules |
-| ccxt_feed / native_feed / feed | 13 venue feed adapters, bounded event flow, per-venue reconnect, book state, sequence and checksum invalidation |
+| ccxt_feed / native_feed / feed | Six CCXT multi-symbol adapters, three native multiplexed adapters, bounded event flow, reconnect, book state, sequence and checksum invalidation |
 | execution / fees | Decimal full-depth execution, per-fill fees in base, quote, input/output or configured third token, VWAP, slippage, market limits and fee-token balance checks |
 | direct | Direct cross-exchange arbitrage, canonical asset equivalence and pre-positioned inventory |
 | route | Same-venue cycles up to five legs with actual depth and fee output |
