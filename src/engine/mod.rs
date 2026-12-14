@@ -8,6 +8,7 @@ pub mod journal;
 pub mod monitor;
 pub mod native_feed;
 pub mod orders;
+pub mod opportunity;
 pub mod market_registry;
 pub mod reconcile;
 pub mod risk;
