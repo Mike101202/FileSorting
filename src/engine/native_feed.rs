@@ -312,8 +312,8 @@ async fn coinbase_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEven
       .ok_or_else(||fault(venue,"sequence","Coinbase update has no sequence"))?;
      let Some((bids,asks,previous))=local.get_mut(product)else{return Err(fault(venue,"update_before_snapshot",product));};
      if sequence<=*previous{continue;}
-     if sequence!=previous.saturating_add(1){
-      return Err(fault(venue,"sequence_gap",format!("{product}: expected {}, received {}",previous.saturating_add(1),sequence)));
+     if sequence!=(*previous).saturating_add(1){
+      return Err(fault(venue,"sequence_gap",format!("{product}: expected {}, received {}",(*previous).saturating_add(1),sequence)));
      }
      let mut bid_updates=Vec::new();let mut ask_updates=Vec::new();
      for change in v["changes"].as_array().into_iter().flatten(){
