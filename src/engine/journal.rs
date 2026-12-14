@@ -12,6 +12,8 @@ pub struct JournalEvent {
     pub market: Option<String>,
     pub exchange_ts_ms: Option<i64>,
     pub received_ts_ms: i64,
+    #[serde(default)]
+    pub local_receive_monotonic_ns: u64,
     pub sequence: Option<u64>,
     pub payload: Value,
 }
