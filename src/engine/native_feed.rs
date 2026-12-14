@@ -3,7 +3,7 @@ use chrono::{DateTime,Utc};
 use futures_util::{SinkExt,StreamExt};
 use rust_decimal::Decimal;
 use serde_json::{json,Value};
-use std::{collections::BTreeMap,str::FromStr,time::Duration};
+use std::{collections::BTreeMap,str::FromStr,time::Duration,future::Future};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::{connect_async,tungstenite::Message};
@@ -33,7 +33,7 @@ fn fault(venue:&str,category:&str,e:impl ToString)->AdapterFault{
 
 async fn coinjar_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>)->std::result::Result<(),AdapterFault>{
  let venue="coinjar";
- let lookup:BTreeMap<String,MarketKey>=subs.iter().map(|s|(format!("book:{}",s.market.native_symbol),s.market.clone())).collect();
+ let lookup:BTreeMap<String,MarketKey>=subs.iter().map(|s|(format!("book:{}",s.market.native_symbol.chars().filter(|c|c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase()),s.market.clone())).collect();
  if lookup.is_empty(){return Ok(());}
  let (socket,_)=connect_async("wss://feed.exchange.coinjar.com/socket/websocket").await.map_err(|e|fault(venue,"connect",e))?;
  let (mut write,mut read)=socket.split();
@@ -127,9 +127,9 @@ where F:Fn(Vec<MarketSubscription>,mpsc::Sender<MarketEvent>)->Fut+Copy+Send+'st
 }
 pub fn launch_native_feeds(markets:&MarketRegistry,assets:&AssetRegistry,tx:mpsc::Sender<MarketEvent>)->Vec<JoinHandle<()>>{
  let mut handles=Vec::new();
- for (venue,runner) in [("coinjar",coinjar_stream as fn(_,_) -> _),("btcmarkets",btcmarkets_stream as fn(_,_) -> _)]{
-  let subs=markets.subscriptions_for_venue(venue,assets);
-  if !subs.is_empty(){handles.push(tokio::spawn(supervise_native(venue.into(),subs,tx.clone(),runner)));}
- }
+ let coinjar=markets.subscriptions_for_venue("coinjar",assets);
+ if !coinjar.is_empty(){handles.push(tokio::spawn(supervise_native("coinjar".into(),coinjar,tx.clone(),coinjar_stream)));}
+ let btcmarkets=markets.subscriptions_for_venue("btcmarkets",assets);
+ if !btcmarkets.is_empty(){handles.push(tokio::spawn(supervise_native("btcmarkets".into(),btcmarkets,tx.clone(),btcmarkets_stream)));}
  handles
 }
