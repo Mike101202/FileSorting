@@ -10,8 +10,8 @@ use std::{
     io::{BufRead, BufReader, Write},
     str::FromStr,
     path::{Path, PathBuf},
-    time::Duration,
-    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+    sync::{OnceLock, atomic::{AtomicU64, Ordering}},
 };
 use tokio::sync::mpsc;
 
@@ -39,6 +39,11 @@ use arb14_exchange_sweep::engine::{
 };
 
 static EVENT_ID: AtomicU64 = AtomicU64::new(1);
+static PROCESS_START: OnceLock<Instant> = OnceLock::new();
+
+fn monotonic_ns() -> u64 {
+    PROCESS_START.get_or_init(Instant::now).elapsed().as_nanos().min(u64::MAX as u128) as u64
+}
 
 fn decimal_env(name: &str, default: &str) -> Decimal {
     env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or_else(|| default.parse().unwrap())
@@ -80,13 +85,14 @@ fn journal_event(journal: &mut EventJournal, event: &MarketEvent) -> Result<()> 
     };
     let n = EVENT_ID.fetch_add(1, Ordering::Relaxed);
     journal.append(&JournalEvent {
-        schema: 1,
+        schema: 2,
         event_id: format!("{received_ts_ms}-{n}"),
         event_type: event_type.into(),
         venue,
         market,
         exchange_ts_ms,
         received_ts_ms,
+        local_receive_monotonic_ns: monotonic_ns(),
         sequence,
         payload: serde_json::to_value(event)?,
     })
