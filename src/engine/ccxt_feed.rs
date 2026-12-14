@@ -70,28 +70,73 @@ where F:Fn(Vec<MarketSubscription>,mpsc::Sender<MarketEvent>)->Fut+Copy+Send+'st
  }
 }
 
-/// Launch independent reconnecting tasks for the eleven CCXT Pro spot connectors.
-/// Each task owns one subscription batch; a venue failure does not stop other venues.
+/// CCXT Pro's documented multi-symbol order-book method is not implemented
+/// by every exchange. Keep this capability list explicit: attempting the
+/// method on an unsupported connector creates a reconnect loop that never
+/// produces a usable book.
+pub fn supports_multi_symbol(venue: &str) -> bool {
+ matches!(venue, "binance" | "bitget" | "bybit" | "cryptocom" | "kucoin" | "okx")
+}
+
+fn configured_chunk_size(venue: &str) -> usize {
+ let key = format!("ARB_FEED_CHUNK_{}", venue.to_ascii_uppercase());
+ let default = 20usize;
+ std::env::var(key).ok().and_then(|v| v.parse::<usize>().ok())
+  .filter(|v| (1..=100).contains(v)).unwrap_or(default)
+}
+
+/// Launch only connectors whose CCXT Pro implementation supports multiplexed
+/// order books. Unsupported venues are reported explicitly instead of entering
+/// a permanent reconnect loop. They need dedicated native multiplexed adapters.
 pub fn launch_ccxt_feeds(markets:&MarketRegistry,assets:&AssetRegistry,tx:mpsc::Sender<MarketEvent>)->Vec<JoinHandle<()>>{
  let mut handles=Vec::new();
  macro_rules! launch{
-  ($venue:literal,$batch:expr,$runner:ident)=>{
-   for chunk in markets.subscriptions_for_venue($venue,assets).chunks($batch){
+  ($venue:literal,$runner:ident)=>{
+   let subscriptions=markets.subscriptions_for_venue($venue,assets);
+   let chunk_size=configured_chunk_size($venue);
+   let mut chunks=0usize;
+   for chunk in subscriptions.chunks(chunk_size){
     let subs=chunk.to_vec();let tx2=tx.clone();let venue=$venue.to_string();
     handles.push(tokio::spawn(supervise_chunk(venue,subs,tx2,$runner)));
+    chunks+=1;
    }
+   eprintln!("FEED_PLAN venue={} markets={} mode=ccxt_multi_symbol chunk_size={} connections={}",
+    $venue,subscriptions.len(),chunk_size,chunks);
   }
  }
- launch!("binance",150,stream_binance);
- launch!("bybit",50,stream_bybit);
- launch!("bitstamp",50,stream_bitstamp);
- launch!("bitget",50,stream_bitget);
- launch!("coinbase",50,stream_coinbase);
- launch!("okx",50,stream_okx);
- launch!("kraken",50,stream_kraken);
- launch!("mexc",50,stream_mexc);
- launch!("gate",50,stream_gate);
- launch!("kucoin",50,stream_kucoin);
- launch!("cryptocom",50,stream_cryptocom);
+ launch!("binance",stream_binance);
+ launch!("bybit",stream_bybit);
+ launch!("bitget",stream_bitget);
+ launch!("cryptocom",stream_cryptocom);
+ launch!("kucoin",stream_kucoin);
+ launch!("okx",stream_okx);
+ for venue in ["bitstamp","coinbase","kraken","mexc","gate"] {
+  let count=markets.subscriptions_for_venue(venue,assets).len();
+  if count>0 {
+   eprintln!("FEED_PLAN venue={} markets={} mode=UNSUPPORTED_CCXT_MULTI_SYMBOL action=native_adapter_required",
+    venue,count);
+   let tx=tx.clone();let venue=venue.to_string();
+   handles.push(tokio::spawn(async move {
+    let _=tx.send(MarketEvent::Fault{venue,category:"adapter_capability".into(),
+     detail:"This CCXT Pro connector does not document watch_order_book_for_symbols; no feed started. A venue-specific multiplexed adapter is required.".into(),
+     received_at_ms:Utc::now().timestamp_millis()}).await;
+   }));
+  }
+ }
  handles
+}
+}
+
+#[cfg(test)]
+mod capability_tests {
+ use super::supports_multi_symbol;
+ #[test]
+ fn multi_symbol_capabilities_are_not_assumed_for_every_ccxt_venue() {
+  for venue in ["binance","bitget","bybit","cryptocom","kucoin","okx"] {
+   assert!(supports_multi_symbol(venue),"{venue}");
+  }
+  for venue in ["bitstamp","coinbase","kraken","mexc","gate"] {
+   assert!(!supports_multi_symbol(venue),"{venue}");
+  }
+ }
 }
