@@ -199,10 +199,13 @@ fn append_direct_opportunities(
     order_path: &Path,
     now_ms: i64,
 ) -> Result<()> {
-    let Some(base_id) = assets.canonical_crypto(&changed.market.venue, &changed.market.base).map(str::to_owned) else { return Ok(()); };
-    let Some(quote_id) = assets.canonical_crypto(&changed.market.venue, &changed.market.quote).map(str::to_owned) else { return Ok(()); };
-
+    let base_id = assets.canonical_crypto(&changed.market.venue, &changed.market.base).map(str::to_owned);
+    let quote_id = assets.canonical_crypto(&changed.market.venue, &changed.market.quote).map(str::to_owned);
     let all = store.all();
+
+    // Cross-exchange comparisons require verified canonical identities. Same-venue
+    // cycles below may still be analysed using exchange-local asset codes.
+    if let (Some(base_id), Some(quote_id)) = (base_id, quote_id) {
     // Only compare books whose base and quote have verified canonical identities.
     // This prevents a coincidentally matching ticker from being treated as one asset.
     let relevant: Vec<Book> = all.iter().filter(|b| {
@@ -259,6 +262,7 @@ fn append_direct_opportunities(
             }
         }
     }
+    }
 
     // Same-venue, depth-aware multi-leg cycles are available as a separate,
     // opt-in workload. It is intentionally isolated from the direct scanner so
@@ -266,8 +270,8 @@ fn append_direct_opportunities(
     if env::var("ARB_ENABLE_CYCLE_SCAN").ok().as_deref() == Some("1") {
         let venue_books: Vec<Book> = all.into_iter().filter(|b| {
             b.market.venue == changed.market.venue
-                && assets.canonical_crypto(&b.market.venue, &b.market.base).is_some()
-                && assets.canonical_crypto(&b.market.venue, &b.market.quote).is_some()
+                && !assets.is_fiat(&b.market.venue, &b.market.base)
+                && !assets.is_fiat(&b.market.venue, &b.market.quote)
         }).collect();
         let mut venue_fees = BTreeMap::new();
         for b in &venue_books {
@@ -303,17 +307,23 @@ fn process_ripple(
     response_path: &Path,
     now_ms: i64,
 ) -> Result<()> {
-    let Some(base) = assets.canonical_crypto(&book.market.venue, &book.market.base) else { return Ok(()); };
-    let Some(quote) = assets.canonical_crypto(&book.market.venue, &book.market.quote) else { return Ok(()); };
+    let base = assets.canonical_crypto(&book.market.venue, &book.market.base).map(str::to_owned);
+    let quote = assets.canonical_crypto(&book.market.venue, &book.market.quote).map(str::to_owned);
     let cfg = arb14_exchange_sweep::engine::ripple::RippleConfig {
         shock_threshold_pct: decimal_env("ARB_SHOCK_THRESHOLD_PCT", "0.35"),
         max_book_age_ms: 2_000,
     };
     if let Some(shock) = detector.on_book(book, now_ms, &cfg) {
-        let fee_rate = fees.resolve_taker(&book.market.venue, &book.market.native_symbol, now_ms, None).map(|p| p.rate);
         append_jsonl(shock_path, &shock)?;
-        let responses: Vec<RippleResponse> = study.ingest(shock, base, quote, fee_rate, 60_000);
-        for response in responses { append_jsonl(response_path, &response)?; }
+        // Per-market shocks are useful even before cross-exchange identity work
+        // is complete. Cross-market propagation is stricter and requires both
+        // asset identities to be verified.
+        if let (Some(base), Some(quote)) = (base, quote) {
+            let fee_rate = fee_token_balance(fees, &Treasury::default(), &book.market.venue);
+            let fee_rate = fees.resolve_taker(&book.market.venue, &book.market.native_symbol, now_ms, fee_rate).map(|p| p.rate);
+            let responses: Vec<RippleResponse> = study.ingest(shock, &base, &quote, fee_rate, 60_000);
+            for response in responses { append_jsonl(response_path, &response)?; }
+        }
     }
     Ok(())
 }
