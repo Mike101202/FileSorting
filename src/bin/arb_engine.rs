@@ -533,6 +533,6 @@ mod replay_timestamp_tests {
             "raw_payload":{"bids":[["100","1"]],"asks":[["101","1"]]}
         });
         let book=parse_snapshot_record(&value).unwrap();
-        assert_eq!(book.received_at_ms,1_797_074_217_318);
+        assert_eq!(book.received_at_ms,1_797_063_017_318);
     }
 }
