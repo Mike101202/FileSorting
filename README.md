@@ -78,6 +78,8 @@ Output is appended beneath `data/`:
 - `ripple/shocks.jsonl`
 - `ripple/responses.jsonl`
 - `orders/paper_orders.jsonl`
+- `trade_history/fills.jsonl` — append-only normalized fills imported from exchange trade history (venue, account, trade/order IDs, market, side, liquidity, quantity, price, actual fee amount/currency, and optional expected fee).
+- `reconciliation/fee_variances.jsonl` — rebuilt from the fill history at startup and updated as new fills arrive; duplicate venue/trade IDs are ignored.
 
 The JSONL journals are append-only and suitable for independent monitoring, replay and later research. The event journal records exchange timestamps separately from local receive timestamps.
 
