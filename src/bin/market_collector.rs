@@ -106,6 +106,7 @@ async fn main()->Result<()>{
       "last_book_ms":s.last_book_ms,"seconds_since_last_book":s.last_book_ms.map(|t|now.saturating_sub(t)/1000),
       "last_heartbeat_ms":s.last_heartbeat_ms,"seconds_since_heartbeat":s.last_heartbeat_ms.map(|t|now.saturating_sub(t)/1000),
       "messages_per_second":messages_per_second,
+      "event_queue_remaining_capacity":rx.capacity(),"event_queue_capacity":channel_capacity,
       "last_fault":s.last_fault,"validated_books":book_count,"stale_books_over_2s":stale_books
      });
      serde_json::to_writer(&mut health,&row)?;
