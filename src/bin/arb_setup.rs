@@ -141,6 +141,17 @@ fn run(root: &Path) -> Result<()> {
     };
     let report_path = output_dir.join("setup_report.json");
     fs::write(&report_path, serde_json::to_vec_pretty(&report)?)?;
+    let mut html = String::from("<!doctype html><html><head><meta charset='utf-8'><title>Market availability</title><style>body{font:15px system-ui;max-width:1000px;margin:32px auto;padding:0 16px}table{border-collapse:collapse;width:100%}th,td{padding:9px;border-bottom:1px solid #ddd;text-align:left}th{background:#f4f4f4}</style></head><body>");
+    html.push_str(&format!("<h1>Market availability</h1><p>Generated {}. {} selected spot crypto/crypto markets.</p>", report.generated_at_utc, count));
+    html.push_str("<table><thead><tr><th>Exchange</th><th>Markets</th><th>Assets found</th></tr></thead><tbody>");
+    for (venue, summary) in &report.per_exchange {
+        html.push_str(&format!("<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
+            venue, summary.markets, summary.assets_found.join(", ")));
+    }
+    html.push_str("</tbody></table><h2>Selected assets without a matching market</h2><p>");
+    html.push_str(&if report.missing_assets.is_empty() { "None".to_string() } else { report.missing_assets.join(", ") });
+    html.push_str("</p></body></html>");
+    fs::write(output_dir.join("setup_report.html"), html)?;
     println!("Setup catalogue created: {count} selected spot crypto/crypto markets");
     for (venue, summary) in &report.per_exchange {
         println!("  {venue:14} {:5} markets; assets: {}", summary.markets, summary.assets_found.join(", "));
