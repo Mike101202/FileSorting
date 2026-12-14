@@ -50,8 +50,8 @@ impl MarketRegistry{
   for (i,line) in BufReader::new(f).lines().enumerate(){let line=line?;if line.trim().is_empty(){continue;}
    let v:Value=serde_json::from_str(&line).with_context(||format!("market registry line {}",i+1))?;
    let ex=s(&v,&["exchange","venue"]);let symbol=s(&v,&["native_symbol","exchange_symbol","symbol","market_id","marketId","id"]);
-   let base=s(&v,&["base","base_asset","baseAsset","base_coin","baseCoin","base_currency"]);
-   let quote=s(&v,&["quote","quote_asset","quoteAsset","quote_coin","quoteCoin","quote_currency"]);
+   let base=s(&v,&["base","base_asset","base_asset_code","baseAsset","baseCoin","base_coin","base_currency"]);
+   let quote=s(&v,&["quote","quote_asset","quote_asset_code","quoteAsset","quoteCoin","quote_coin","quote_currency"]);
    if ex.is_empty()||symbol.is_empty()||base.is_empty()||quote.is_empty(){continue;}
    let (tradable,status)=is_tradable(&v);
    let rules=MarketRules{
