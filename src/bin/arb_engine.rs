@@ -4,9 +4,9 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},str::FromStr};
 use arb14_exchange_sweep::engine::{
- Book,BookHealth,FeeRate,Level,MarketKey,VenueFee,assets::AssetRegistry,execution::MarketRules,fees::FeeRegistry,
- direct::scan_direct,route::find_cycles,ripple::{RippleEngine,RippleConfig},
- treasury::Treasury,journal::{EventJournal,JournalEvent},
+ Book,BookHealth,FeeRate,Level,MarketKey,VenueFee,assets::AssetRegistry,
+ execution::MarketRules,fees::FeeRegistry,direct::scan_direct,route::find_cycles,
+ ripple::{RippleEngine,RippleConfig},treasury::Treasury,journal::{EventJournal,JournalEvent},
 };
 fn dec(v:&Value)->Result<Decimal>{Ok(Decimal::from_str(v.as_str().unwrap_or(&v.to_string()))?)}
 fn venue_id(v:&str)->String{match v.to_ascii_lowercase().as_str(){
@@ -27,7 +27,6 @@ fn parse_book(v:&Value)->Result<Book>{
    received_at_ms:v["received_at_ms"].as_i64().unwrap_or(0),sequence:v["sequence"].as_u64(),
    health:serde_json::from_value(v.get("health").cloned().unwrap_or(Value::String("online".into())))?});
  }
- // Native exchange_book_probe JSONL schema: use full raw_payload depth, not the top-five display fields.
  let exchange=v["exchange"].as_str().context("exchange missing")?;
  let symbol=v["market"].as_str().context("native market symbol missing")?;
  let base=v["base"].as_str().context("base asset missing")?;
@@ -36,8 +35,7 @@ fn parse_book(v:&Value)->Result<Book>{
  let bids=if raw["bids"].is_array(){parse_levels(&raw["bids"])?}else{parse_levels(&v["bids_top_5"])?};
  let asks=if raw["asks"].is_array(){parse_levels(&raw["asks"])?}else{parse_levels(&v["asks_top_5"])?};
  let received=if let Some(ms)=v["received_at_ms"].as_i64(){ms}else{
-  let stamp=v["captured_at_utc"].as_str().context("captured_at_utc missing")?;
-  DateTime::parse_from_rfc3339(stamp)?.timestamp_millis()
+  DateTime::parse_from_rfc3339(v["captured_at_utc"].as_str().context("captured_at_utc missing")?)?.timestamp_millis()
  };
  let sequence=v["sequence_raw"].as_str().and_then(|s|s.parse::<u64>().ok()).or_else(||v["sequence"].as_u64());
  let valid=v["valid_shape"].as_bool().unwrap_or(true)&&v["http_status"].as_i64().unwrap_or(200)==200;
@@ -59,11 +57,13 @@ fn main()->Result<()>{
  let books_path=args.get(1).map(String::as_str).unwrap_or("orderbooks.jsonl");
  let fee_path=args.get(2).map(String::as_str).unwrap_or("fee_registry.json");
  let treasury_path=args.get(3).map(String::as_str).unwrap_or("treasury.json");
+ let asset_path=args.get(4).map(String::as_str).unwrap_or("asset_registry.jsonl");
  let now=chrono::Utc::now().timestamp_millis();
  let history=load_books(books_path)?;
  let mut latest:BTreeMap<(String,String),Book>=BTreeMap::new();
  for b in &history{latest.insert((b.market.venue.clone(),b.market.native_symbol.clone()),b.clone());}
- let books:Vec<Book>=latest.into_values().collect();
+ let assets=AssetRegistry::load_jsonl(asset_path)?;
+ let books:Vec<Book>=latest.into_values().filter(|b|assets.market_is_crypto_crypto(&b.market.venue,&b.market.base,&b.market.quote)).collect();
  let registry=FeeRegistry::load(fee_path)?;
  let mut fees=BTreeMap::new();
  for (venue,r) in &registry.venues{if let Some(rate)=registry.verified_taker(venue,now){
@@ -71,10 +71,11 @@ fn main()->Result<()>{
  }}
  let treasury=load_treasury(treasury_path)?;
  let rules:BTreeMap<(String,String),MarketRules>=BTreeMap::new();
- let direct=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,books.iter().map(|b|b.received_at_ms).max().unwrap_or(now),Decimal::ZERO);
- let cycles=find_cycles(&books,&fees,&rules,2_000,books.iter().map(|b|b.received_at_ms).max().unwrap_or(now),5,Decimal::ONE,Decimal::ZERO);
+ let book_time=books.iter().map(|b|b.received_at_ms).max().unwrap_or(now);
+ let direct=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,book_time,Decimal::ZERO);
+ let cycles=find_cycles(&books,&fees,&rules,2_000,book_time,5,Decimal::ONE,Decimal::ZERO);
  println!("ARBITRAGE ENGINE — MONITOR / REPLAY MODE");
- println!("Historical book events: {} | latest crypto/crypto books: {} | verified fee venues: {} | verified asset mappings: {} | treasury nodes: {}",history.len(),books.len(),fees.len(),assets.len(),treasury.balances.len());
+ println!("Historical book events: {} | latest eligible books: {} | verified fee venues: {} | asset mappings: {} | treasury nodes: {}",history.len(),books.len(),fees.len(),assets.len(),treasury.balances.len());
  println!("Executable direct cross-exchange candidates: {}",direct.len());
  for o in direct.iter().take(30){println!("{:>10}% {} {} -> {} qty={} profit={} {}",o.net_return_pct,o.base,o.buy_venue,o.sell_venue,o.base_quantity,o.profit,o.quote);}
  println!("Executable same-venue cycles (2–5 legs): {}",cycles.len());
