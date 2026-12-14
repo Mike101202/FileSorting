@@ -10,7 +10,7 @@ This repository contains the market-data collector and the event-driven arbitrag
 - Per-venue feeds are independent and reconnect independently. The market-data event loop journals snapshots, deltas and adapter faults.
 - Books are sequence/checksum gated where the venue adapter supplies those controls. Invalid or incomplete books are rejected; a sequence gap moves the book to recovery rather than silently accepting corrupted depth.
 - Direct cross-exchange opportunities use full available depth, market rules, fee currency and pre-positioned inventory. Unknown or unverified fees and unverified asset identities block profitability calculations.
-- Same-venue conversion cycles of two to five legs are implemented in the route engine and can be enabled separately with `ARB_ENABLE_CYCLE_SCAN=1`.
+- Same-venue conversion cycles of two to five trading legs are implemented and can be enabled with `ARB_ENABLE_CYCLE_SCAN=1`. A separate cross-venue route search now treats verified withdrawals/deposits as explicit graph edges, prices their fees and delays, and can be enabled with `ARB_ENABLE_TRANSFER_SCAN=1` (up to five trading legs and four transfer hops).
 - The ripple engine records price shocks and cross-market/cross-venue response observations independently of the direct arbitrage scanner. Its observations are empirical; no fixed causal relationship is assumed.
 - Append-only JSONL journals preserve market events (including adapter payloads), opportunity lifetimes, ripple observations and paper-order records for replay and later analysis.
 - Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged.
@@ -70,7 +70,9 @@ Optional settings:
 - `ARB_ASSET_METADATA=/path/to/asset_metadata_20261214_033555.jsonl`
 - `ARB_MIN_NET_RETURN_PCT=0.20`
 - `ARB_SHOCK_THRESHOLD_PCT=0.35`
-- `ARB_ENABLE_CYCLE_SCAN=1` (enables the more expensive same-venue two-to-five-leg route scan)
+- `ARB_ENABLE_CYCLE_SCAN=1` (same-venue two-to-five-leg scan)
+- `ARB_ENABLE_TRANSFER_SCAN=1` (cross-venue routes using only verified transfer edges)
+- `ARB_ROUTE_SEED=1` (starting amount in canonical units for transfer-aware route research)
 
 Output is appended beneath `data/`:
 
@@ -79,6 +81,7 @@ Output is appended beneath `data/`:
 - `opportunities/cycles.jsonl`
 - `ripple/shocks.jsonl`
 - `ripple/responses.jsonl`
+- `opportunities/multi_venue.jsonl` (when transfer-aware route search is enabled)
 - `orders/paper_orders.jsonl`
 - `trade_history/fills.jsonl` — append-only normalized fills imported from exchange trade history (venue, account, trade/order IDs, market, side, liquidity, quantity, price, actual fee amount/currency, and optional expected fee).
 - `reconciliation/fee_variances.jsonl` — rebuilt from the fill history at startup and updated as new fills arrive; duplicate venue/trade IDs are ignored.
