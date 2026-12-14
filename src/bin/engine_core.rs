@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, fs::File, io::{BufRead, BufReader}, str::FromSt
 use anyhow::{Context, Result};
 use rust_decimal::Decimal;
 use serde_json::Value;
-use arb14_exchange_sweep::engine::{cross_exchange_opportunities, planned_venues, Book, BookHealth, FeeRate, Level, VenueFee};
+use arb14_exchange_sweep::engine::{cross_exchange_opportunities, planned_venues, Book, FeeRate, Level, VenueFee};
 
 fn main() -> Result<()> {
     let path = std::env::args().nth(1).unwrap_or_else(|| "normalized_market_data/live_books.jsonl".into());
@@ -16,7 +16,7 @@ fn main() -> Result<()> {
         let dec = |x: &Value| -> Result<Decimal> { Ok(Decimal::from_str(x.as_str().unwrap_or(&x.to_string()))?) };
         let market = &v["market"];
         let levels = |side: &str| -> Result<Vec<Level>> {
-            v[side].as_array().unwrap_or(&Vec::new()).iter().map(|l| Ok(Level { price: dec(&l["price"] )?, amount: dec(&l["amount"])? })).collect()
+            v[side].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().map(|l| Ok(Level { price: dec(&l["price"] )?, amount: dec(&l["amount"])? })).collect()
         };
         books.push(Book {
             market: serde_json::from_value(market.clone())?,
