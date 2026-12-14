@@ -84,9 +84,8 @@ async fn main()->Result<()>{
    }
    _=ticker.tick()=>{
     let now=chrono::Utc::now().timestamp_millis();
-    let all=store.all();
     for (venue,s) in &status{
-     let book_count=all.iter().filter(|b|b.market.venue==*venue).count();
+     let book_count=store.count_venue(venue);
      let row=serde_json::json!({
       "captured_at_ms":now,"venue":venue,"snapshots":s.snapshots,"deltas":s.deltas,
       "faults":s.faults,"last_event_ms":s.last_event_ms,
