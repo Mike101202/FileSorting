@@ -203,7 +203,8 @@ fn append_direct_opportunities(
 
     let mut policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
     for b in &relevant {
-        if let Some(policy) = fees.resolve_taker(&b.market.venue, &b.market.native_symbol, now_ms, None) {
+        let token_balance = fee_token_balance(fees, treasury, &b.market.venue);
+        if let Some(policy) = fees.resolve_taker(&b.market.venue, &b.market.native_symbol, now_ms, token_balance) {
             policies.insert((b.market.venue.clone(), b.market.native_symbol.clone()), policy);
         }
     }
@@ -261,7 +262,8 @@ fn append_direct_opportunities(
         }).collect();
         let mut venue_fees = BTreeMap::new();
         for b in &venue_books {
-            if let Some(policy) = fees.resolve_taker(&b.market.venue, &b.market.native_symbol, now_ms, None) {
+            let token_balance = fee_token_balance(fees, treasury, &b.market.venue);
+            if let Some(policy) = fees.resolve_taker(&b.market.venue, &b.market.native_symbol, now_ms, token_balance) {
                 venue_fees.insert((b.market.venue.clone(), b.market.native_symbol.clone()), policy);
             }
         }
@@ -310,7 +312,11 @@ fn process_ripple(
 #[tokio::main]
 async fn main() -> Result<()> {
     let root = PathBuf::from(env::var("ARB_DATA_DIR").unwrap_or_else(|_| ".".into()));
-    let market_path = root.join("normalized_market_data/market_eligibility.jsonl");
+    // The catalogue normaliser writes markets.jsonl. Keep the earlier
+    // market_eligibility.jsonl name as a backwards-compatible fallback.
+    let canonical_market_path = root.join("normalized_market_data/markets.jsonl");
+    let legacy_market_path = root.join("normalized_market_data/market_eligibility.jsonl");
+    let market_path = if canonical_market_path.exists() { canonical_market_path } else { legacy_market_path };
     let asset_path = root.join("normalized_market_data/exchange_asset_registry.jsonl");
     let fee_path = root.join("config/fees.json");
     let treasury_path = root.join("config/treasury.json");
