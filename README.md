@@ -35,12 +35,12 @@ The curated `asset_registry.jsonl` is deliberately separate from the exchange-co
 `config/fees.json` uses a top-level `venues` map. Each venue record supports:
 
 - `taker_rate` and `maker_rate` as decimal fractions (0.001 = 0.10%)
-- `verified` and `fee_currency` (`input`, `output`, `base`, `quote`, or a configured third-token fee)
+- `confidence` (`verified`, `estimated`, `unknown`), the backward-compatible `verified` flag, and `fee_currency` (`input`, `output`, `base`, `quote`, or a configured third-token fee)
 - account tier, source, effective dates and version
 - fee rounding increment, minimum fee, third-token conversion rate
 - per-market taker-rate and fee-currency overrides
 
-Do not set `verified: true` until the rate and fee currency are confirmed for the actual account, market and fee tier. Actual fills must be reconciled against these expected fees; the reconciliation ledger is part of the engine model.
+Estimated schedules can rank research candidates and are labelled on each simulated conversion. Only verified rates can pass the paper-trading risk gate. Do not set `verified: true` until the rate and fee currency are confirmed for the actual account, market and fee tier. Actual fills must be reconciled against these expected fees; the reconciliation ledger is part of the engine model.
 
 ## Treasury
 
