@@ -296,7 +296,7 @@ fn launch_opportunity_monitor(
                         }
                         if let Some(book) = books.get(&market).cloned() {
                             if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
-                                &rules, &treasury, &mut tracker, &mut research_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
+                                &rules, &treasury, &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
                                 &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
                                 eprintln!("Opportunity scan error: {error}");
                             }
