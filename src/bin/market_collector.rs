@@ -10,7 +10,7 @@ use arb14_exchange_sweep::engine::{
 async fn main()->Result<()>{
  let args:Vec<String>=std::env::args().collect();
  let market_path=args.get(1).map(String::as_str).unwrap_or("normalized_market_data/markets.jsonl");
- let asset_path=args.get(2).map(String::as_str).unwrap_or("asset_registry.jsonl");
+ let asset_path=args.get(2).map(String::as_str).unwrap_or("normalized_market_data/exchange_asset_registry.jsonl");
  let markets=MarketRegistry::load_jsonl(market_path)?;
  let assets=AssetRegistry::load_jsonl(asset_path)?;
  let (tx,mut rx)=mpsc::channel::<MarketEvent>(50_000);
