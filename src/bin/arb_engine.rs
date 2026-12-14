@@ -347,8 +347,13 @@ async fn main() -> Result<()> {
         .with_context(|| format!("market catalogue unavailable at {}; retain the existing normalized JSONL data beside the project", market_path.display()))?;
     let feed_assets = AssetRegistry::load_jsonl(&feed_asset_path)
         .with_context(|| format!("exchange asset inventory unavailable at {}", feed_asset_path.display()))?;
-    let assets = AssetRegistry::load_jsonl(&asset_path)
-        .with_context(|| format!("curated identity registry unavailable at {}; ticker-only matches must remain unverified", asset_path.display()))?;
+    let assets = if asset_path.exists() {
+        AssetRegistry::load_jsonl(&asset_path)
+            .with_context(|| format!("curated identity registry invalid at {}", asset_path.display()))?
+    } else {
+        eprintln!("WARNING: no curated asset_registry.jsonl found. Per-market monitoring continues, but cross-exchange identity joins and transfer routes remain disabled until mappings are reviewed.");
+        AssetRegistry::default()
+    };
     let fees = if fee_path.exists() { FeeRegistry::load(&fee_path)? } else { FeeRegistry::default() };
 
     // Network metadata is deliberately separate from trading asset identity.
@@ -415,7 +420,8 @@ async fn main() -> Result<()> {
         let mut accepted = 0usize;
         for book in records {
             if !markets.eligible(&book.market.venue, &book.market.native_symbol) { continue; }
-            if !assets.market_is_crypto_crypto(&book.market.venue, &book.market.base, &book.market.quote) { continue; }
+            if feed_assets.is_fiat(&book.market.venue, &book.market.base)
+                || feed_assets.is_fiat(&book.market.venue, &book.market.quote) { continue; }
             let event = MarketEvent::Snapshot {
                 book: book.clone(), exchange_ts_ms: None, complete: true, checksum_valid: true,
             };
