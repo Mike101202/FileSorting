@@ -57,7 +57,7 @@ impl FeeRegistry{
   }else{(r.taker_rate?,r.fee_currency.clone(),r.verified,r.effective_from_ms,r.effective_to_ms)};
   if !verified||rate<Decimal::ZERO||rate>=Decimal::ONE{return None;}
   if from.is_some_and(|t|now_ms<t)||to.is_some_and(|t|now_ms>t){return None;}
-  let third_token=r.third_token.clone().or_else(||currency.to_ascii_lowercase().strip_prefix("third:").map(str::to_owned));
+  let third_token=r.third_token.clone().or_else(||if currency.to_ascii_lowercase().starts_with("third:"){currency.get(6..).map(str::to_owned)}else{None});
   if currency.to_ascii_lowercase().starts_with("third")&&(third_token.is_none()||r.third_token_per_quote.is_none()){return None;}
   Some(FeePolicy{rate,fee_currency:currency,rounding_increment:r.fee_rounding_increment,
    minimum_fee:r.minimum_fee,third_token,third_token_per_quote:r.third_token_per_quote,
@@ -90,7 +90,7 @@ pub fn calculate_taker_fee(policy:&FeePolicy,base:&str,quote:&str,side:&str,qty:
    return Ok(FeeCharge{asset:token,amount:fee});
   },
   other if other.starts_with("third:")=>{
-   let token=other.trim_start_matches("third:").to_string();
+   let token=policy.third_token.clone().or_else(||policy.fee_currency.get(6..).map(str::to_owned)).ok_or("third-token fee has no token identifier")?;
    let ratio=policy.third_token_per_quote.ok_or("third-token fee has no quote conversion rate")?;
    let fee=round_fee(notional*policy.rate*ratio,policy.rounding_increment).max(policy.minimum_fee.unwrap_or(Decimal::ZERO));
    return Ok(FeeCharge{asset:token,amount:fee});
