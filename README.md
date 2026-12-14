@@ -19,15 +19,16 @@ This repository contains the market-data collector and the event-driven arbitrag
 
 Keep the collected and normalized JSON files in place. The runtime expects:
 
-- `normalized_market_data/market_eligibility.jsonl`
-- `normalized_market_data/exchange_asset_registry.jsonl`
+- `normalized_market_data/markets.jsonl` — normalized native spot-market catalogue produced by `normalize_markets.py` (the older `market_eligibility.jsonl` name remains a fallback).
+- `normalized_market_data/exchange_asset_registry.jsonl` — exchange-code inventory used only for feed filtering and fiat exclusion.
+- `asset_registry.jsonl` — separate curated asset-identity register used for cross-venue comparisons. It must contain verified canonical mappings; the exchange inventory is not a substitute.
 - `config/fees.json`
 - `config/treasury.json`
 - `config/trade_control.json`
 
 Set `ARB_DATA_DIR` if these files are stored outside the repository (the earlier collector/normaliser data may remain in `~/Downloads/arbitrage/arb14_exchange_sweep`). The JSONL files are inputs, not disposable build artifacts. The engine does not regenerate or overwrite them. The separately collected `asset_metadata_20261214_033555.jsonl` can be supplied with `ARB_ASSET_METADATA`; it is indexed into `data/transfer/` without being treated as proof of asset identity.
 
-The asset registry must distinguish candidate ticker matches from verified identity mappings. Do not mark a match verified merely because two exchanges use the same ticker. Wrapped assets, bridged tokens and contract variants need their own identity/chain treatment.
+The curated `asset_registry.jsonl` is deliberately separate from the exchange-code inventory. Start from `asset_registry.example.jsonl` only as a schema example, then add reviewed mappings for each venue/asset. The engine will collect market data with the exchange inventory even when no identities are verified, but it will not report cross-venue opportunities until the curated register is populated. The asset registry must distinguish candidate ticker matches from verified identity mappings. Do not mark a match verified merely because two exchanges use the same ticker. Wrapped assets, bridged tokens and contract variants need their own identity/chain treatment.
 
 ## Fee registry
 
