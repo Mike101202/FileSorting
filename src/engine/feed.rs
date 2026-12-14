@@ -10,8 +10,8 @@ pub struct LevelUpdate{pub price:Decimal,pub amount:Decimal}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(tag="kind",rename_all="snake_case")]
 pub enum MarketEvent{
- Snapshot{book:Book,exchange_ts_ms:Option<i64>,complete:bool,checksum_valid:bool},
- Delta{market:MarketKey,exchange_ts_ms:Option<i64>,received_at_ms:i64,sequence:Option<u64>,previous_sequence:Option<u64>,bids:Vec<LevelUpdate>,asks:Vec<LevelUpdate>,checksum_valid:bool},
+ Snapshot{book:Book,exchange_ts_ms:Option<i64>,complete:bool,checksum_valid:bool,raw_payload:Option<serde_json::Value>},
+ Delta{market:MarketKey,exchange_ts_ms:Option<i64>,received_at_ms:i64,sequence:Option<u64>,previous_sequence:Option<u64>,bids:Vec<LevelUpdate>,asks:Vec<LevelUpdate>,checksum_valid:bool,raw_payload:Option<serde_json::Value>},
  Heartbeat{venue:String,received_at_ms:i64},
  Fault{venue:String,category:String,detail:String,received_at_ms:i64},
 }
