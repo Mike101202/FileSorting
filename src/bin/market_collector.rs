@@ -9,18 +9,24 @@ use arb14_exchange_sweep::engine::{
 #[tokio::main]
 async fn main()->Result<()>{
  let args:Vec<String>=std::env::args().collect();
+ // Create output directories before opening append-only journals.
+ std::fs::create_dir_all("data")?;
+ std::fs::create_dir_all("data/feed_health")?;
  let market_path=args.get(1).map(String::as_str).unwrap_or("normalized_market_data/markets.jsonl");
  let asset_path=args.get(2).map(String::as_str).unwrap_or("normalized_market_data/exchange_asset_registry.jsonl");
  let markets=MarketRegistry::load_jsonl(market_path)?;
  let assets=AssetRegistry::load_jsonl(asset_path)?;
- let (tx,mut rx)=mpsc::channel::<MarketEvent>(50_000);
+ let channel_capacity=std::env::var("ARB_EVENT_CHANNEL_CAPACITY").ok()
+  .and_then(|v|v.parse::<usize>().ok()).filter(|v|(1_000..=500_000).contains(v)).unwrap_or(50_000);
+ let (tx,mut rx)=mpsc::channel::<MarketEvent>(channel_capacity);
  let mut tasks=launch_ccxt_feeds(&markets,&assets,tx.clone());
  tasks.extend(launch_native_feeds(&markets,&assets,tx));
  let mut store=BookStore::default();
  let mut journal=EventJournal::open("data/live_events.jsonl")?;
- std::fs::create_dir_all("data")?;
  let mut books=OpenOptions::new().create(true).append(true).open("data/live_books.jsonl")?;
- println!("Live market collector started: {} CCXT feed tasks, {} catalogue records, {} asset mappings",tasks.len(),markets.len(),assets.len());
+ println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}",
+  tasks.len(),markets.len(),assets.len(),channel_capacity);
+ println!("Feed health: CCXT multiplexed support is enabled for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Bitstamp, Coinbase, Kraken, MEXC and Gate.io are explicitly withheld pending dedicated multiplexed adapters.");
  while let Some(event)=rx.recv().await{
   let (event_type,venue,market,received,sequence,exchange_ts)=match &event{
    MarketEvent::Snapshot{book,exchange_ts_ms,..}=>("book_snapshot",Some(book.market.venue.clone()),Some(book.market.native_symbol.clone()),book.received_at_ms,book.sequence,*exchange_ts_ms),
