@@ -175,7 +175,7 @@ def main():
         # exact contract match as the canonical token identity.
         contract_identity[key] = {
             "canonical_asset_id": f"contract:{chain}:{contract}",
-            "canonical_asset": f"contract:{chain}:{contract}",
+            "canonical_asset": key[1],
             "asset_class": "stablecoin" if key[1] in STABLECOINS else "tokenized",
             "unit_scale": "1",
             "contract_address": contract,
