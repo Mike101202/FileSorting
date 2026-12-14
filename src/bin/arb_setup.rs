@@ -49,6 +49,10 @@ fn canonical_code(code: &str) -> String {
         "XDOT" => "DOT".into(), "XADA" => "ADA".into(),
         "XSOL" => "SOL".into(), "XTRX" => "TRX".into(),
         "XATOM" => "ATOM".into(), "XAVAX" => "AVAX".into(),
+        "ZUSD" => "USD".into(), "ZEUR" => "EUR".into(),
+        "ZAUD" => "AUD".into(), "ZGBP" => "GBP".into(),
+        "ZJPY" => "JPY".into(), "ZCAD" => "CAD".into(),
+        "ZCHF" => "CHF".into(),
         other => other.into(),
     }
 }
