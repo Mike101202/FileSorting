@@ -177,6 +177,98 @@ async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEv
  }
 }
 
+
+fn object_level_map(v:&Value)->BTreeMap<Decimal,Decimal>{
+ let mut out=BTreeMap::new();
+ for row in v.as_array().into_iter().flatten(){
+  let (Some(price),Some(qty))=(dec(&row["price"]),dec(&row["qty"]))else{continue;};
+  if qty>Decimal::ZERO{out.insert(price,qty);}
+ }
+ out
+}
+fn object_updates(v:&Value)->Vec<LevelUpdate>{
+ v.as_array().into_iter().flatten().filter_map(|row|{
+  Some(LevelUpdate{price:dec(&row["price"])?,amount:dec(&row["qty"])?})
+ }).collect()
+}
+fn kraken_checksum(bids:&BTreeMap<Decimal,Decimal>,asks:&BTreeMap<Decimal,Decimal>)->u32{
+ let mut input=String::new();
+ // Kraken v2 checksum order: best 10 asks, then best 10 bids.
+ for (price,qty) in asks.iter().take(10){input.push_str(&checksum_level(*price));input.push_str(&checksum_level(*qty));}
+ for (price,qty) in bids.iter().rev().take(10){input.push_str(&checksum_level(*price));input.push_str(&checksum_level(*qty));}
+ crc32fast::hash(input.as_bytes())
+}
+fn checksum_value(v:&Value)->Option<u32>{
+ v.as_u64().map(|n|n as u32).or_else(||v.as_str().and_then(|s|s.parse().ok()))
+}
+fn trim_kraken_depth(
+ bids:&mut BTreeMap<Decimal,Decimal>,asks:&mut BTreeMap<Decimal,Decimal>,depth:usize,
+ bid_updates:&mut Vec<LevelUpdate>,ask_updates:&mut Vec<LevelUpdate>
+){
+ while bids.len()>depth{
+  if let Some((price,_))=bids.pop_first(){bid_updates.push(LevelUpdate{price,amount:Decimal::ZERO});}
+ }
+ while asks.len()>depth{
+  if let Some((price,_))=asks.pop_last(){ask_updates.push(LevelUpdate{price,amount:Decimal::ZERO});}
+ }
+}
+async fn kraken_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>)->std::result::Result<(),AdapterFault>{
+ let venue="kraken";
+ let lookup:BTreeMap<String,MarketKey>=subs.iter().map(|s|(s.ccxt_symbol.clone(),s.market.clone())).collect();
+ if lookup.is_empty(){return Ok(());}
+ let (socket,_)=connect_async("wss://ws.kraken.com/v2").await.map_err(|e|fault(venue,"connect",e))?;
+ let (mut write,mut read)=socket.split();
+ let symbols:Vec<String>=lookup.keys().cloned().collect();
+ let subscribe=json!({"method":"subscribe","params":{"channel":"book","symbol":symbols,"depth":100,"snapshot":true}});
+ write.send(Message::Text(subscribe.to_string().into())).await.map_err(|e|fault(venue,"subscribe",e))?;
+ let mut local:BTreeMap<String,(BTreeMap<Decimal,Decimal>,BTreeMap<Decimal,Decimal>)>=BTreeMap::new();
+ loop{
+  let Some(msg)=read.next().await else{return Err(fault(venue,"disconnect","socket closed"));};
+  match msg.map_err(|e|fault(venue,"read",e))?{
+   Message::Text(text)=>{
+    let v:Value=serde_json::from_str(&text).map_err(|e|fault(venue,"decode",e))?;
+    if v["success"].as_bool()==Some(false){return Err(fault(venue,"subscription_rejected",v.to_string()));}
+    if v["channel"].as_str()!=Some("book"){continue;}
+    let kind=v["type"].as_str().unwrap_or("");
+    if kind!="snapshot"&&kind!="update"{continue;}
+    let rows=v["data"].as_array().ok_or_else(||fault(venue,"decode","book data is not an array"))?;
+    for row in rows{
+     let symbol=row["symbol"].as_str().unwrap_or("");
+     let Some(market)=lookup.get(symbol)else{continue;};
+     let received=Utc::now().timestamp_millis();
+     let exchange_ts=timestamp(&row["timestamp"]);
+     let expected=checksum_value(&row["checksum"]).ok_or_else(||fault(venue,"checksum","missing or invalid checksum"))?;
+     if kind=="snapshot"{
+      let bids=object_level_map(&row["bids"]);let asks=object_level_map(&row["asks"]);
+      if kraken_checksum(&bids,&asks)!=expected{return Err(fault(venue,"checksum_mismatch",format!("{symbol}: snapshot checksum mismatch")));}
+      let book=Book{market:market.clone(),bids:ordered_levels(&bids,true),asks:ordered_levels(&asks,false),
+       received_at_ms:received,sequence:None,health:BookHealth::Online};
+      book.validate(2_000,received).map_err(|e|fault(venue,"invalid_snapshot",e))?;
+      local.insert(symbol.to_string(),(bids,asks));
+      tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:Some(exchange_ts),complete:true,checksum_valid:true,raw_payload:Some(row.clone())}).await
+       .map_err(|e|fault(venue,"event_channel",e))?;
+     }else{
+      let Some((bids,asks))=local.get_mut(symbol)else{return Err(fault(venue,"update_before_snapshot",symbol));};
+      let mut bid_updates=object_updates(&row["bids"]);let mut ask_updates=object_updates(&row["asks"]);
+      apply_map(bids,&bid_updates);apply_map(asks,&ask_updates);
+      trim_kraken_depth(bids,asks,100,&mut bid_updates,&mut ask_updates);
+      if kraken_checksum(bids,asks)!=expected{return Err(fault(venue,"checksum_mismatch",format!("{symbol}: update checksum mismatch")));}
+      let check=Book{market:market.clone(),bids:ordered_levels(bids,true),asks:ordered_levels(asks,false),
+       received_at_ms:received,sequence:None,health:BookHealth::Online};
+      check.validate(2_000,received).map_err(|e|fault(venue,"invalid_update",e))?;
+      tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:Some(exchange_ts),received_at_ms:received,
+       sequence:None,previous_sequence:None,bids:bid_updates,asks:ask_updates,checksum_valid:true,raw_payload:Some(row.clone())}).await
+       .map_err(|e|fault(venue,"event_channel",e))?;
+     }
+    }
+   }
+   Message::Ping(p)=>write.send(Message::Pong(p)).await.map_err(|e|fault(venue,"pong",e))?,
+   Message::Close(_)=>return Err(fault(venue,"disconnect","server closed socket")),
+   _=>{}
+  }
+ }
+}
+
 async fn supervise_native<F,Fut>(venue:String,subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>,runner:F)
 where F:Fn(Vec<MarketSubscription>,mpsc::Sender<MarketEvent>)->Fut+Copy+Send+'static,
  Fut:Future<Output=std::result::Result<(),AdapterFault>>+Send+'static{
@@ -204,6 +296,10 @@ pub fn launch_native_feeds(markets:&MarketRegistry,assets:&AssetRegistry,tx:mpsc
  let mut handles=Vec::new();
  let coinjar=markets.subscriptions_for_venue("coinjar",assets);
  if !coinjar.is_empty(){handles.push(tokio::spawn(supervise_native("coinjar".into(),coinjar,tx.clone(),coinjar_stream)));}
+ let kraken=markets.subscriptions_for_venue("kraken",assets);
+ for chunk in kraken.chunks(20){
+  handles.push(tokio::spawn(supervise_native("kraken".into(),chunk.to_vec(),tx.clone(),kraken_stream)));
+ }
  let btcmarkets=markets.subscriptions_for_venue("btcmarkets",assets);
  if !btcmarkets.is_empty(){handles.push(tokio::spawn(supervise_native("btcmarkets".into(),btcmarkets,tx.clone(),btcmarkets_stream)));}
  handles
