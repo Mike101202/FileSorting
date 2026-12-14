@@ -101,7 +101,7 @@ def extract(exchange, method, data):
             quote = x.get("counter_currency", {}).get("iso_code")
             add_market(
                 exchange, x.get("id"), base, quote,
-                None, None, x
+                "listed", True, x
             )
         return len(rows)
 
