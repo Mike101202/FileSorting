@@ -106,7 +106,7 @@ The previous collector launched `watch_order_book_for_symbols` against every CCX
 - Native multiplexed WebSocket: Coinbase Exchange level2, Kraken v2, Gate.io, Bitstamp, CoinJar and BTC Markets.
 - Not yet started: MEXC.
 
-The initial multiplexed batch size is 20 markets per connection. It can be changed independently per venue with `ARB_FEED_CHUNK_BINANCE`, `ARB_FEED_CHUNK_BYBIT`, `ARB_FEED_CHUNK_BITGET`, `ARB_FEED_CHUNK_CRYPTOCOM`, `ARB_FEED_CHUNK_KUCOIN` or `ARB_FEED_CHUNK_OKX` (valid range 1–100). These are conservative starting values, not claimed exchange limits. The event channel capacity is configurable with `ARB_EVENT_CHANNEL_CAPACITY` (1,000–500,000; default 50,000).
+The initial multiplexed batch size is 20 markets per connection. It can be changed independently per venue with `ARB_FEED_CHUNK_<VENUE>` for the CCXT venues and the native Kraken, Coinbase, Bitstamp and Gate.io adapters (valid range 1–100). These are conservative starting values, not claimed exchange limits. The event channel capacity is configurable with `ARB_EVENT_CHANNEL_CAPACITY` (1,000–500,000; default 50,000).
 
 The collector now:
 - Uses Coinbase Exchange's native multi-product level2 WebSocket channel with snapshot-plus-delta book maintenance and server heartbeats.
