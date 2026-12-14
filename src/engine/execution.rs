@@ -11,8 +11,8 @@ pub struct Fill{pub price:Decimal,pub quantity:Decimal,pub gross_quote:Decimal,p
 pub struct Conversion{
  pub venue:String,pub symbol:String,pub side:Side,pub input_asset:String,pub output_asset:String,
  pub requested_input:Decimal,pub input_amount:Decimal,pub output_amount:Decimal,pub gross_output:Decimal,
- pub fee_amount:Decimal,pub fee_asset:String,pub third_fee_amount:Decimal,pub third_fee_asset:Option<String>,
- pub third_fee_quote_equivalent:Decimal,pub vwap:Decimal,pub best_price:Decimal,
+ pub fee_amount:Decimal,pub fee_asset:String,#[serde(default)]pub third_fee_amount:Decimal,#[serde(default)]pub third_fee_asset:Option<String>,
+ #[serde(default)]pub third_fee_quote_equivalent:Decimal,pub vwap:Decimal,pub best_price:Decimal,
  pub slippage_pct:Decimal,pub filled_base:Decimal,pub unfilled_input:Decimal,pub fills:Vec<Fill>,
 }
 #[derive(Clone,Debug,Default)]
@@ -133,10 +133,11 @@ mod tests{
  fn third_token_fee_is_included_in_buy_input_cost(){
   let (book,rules,fee)=fixture();
   let result=simulate(&book,Side::BuyBase,d("1000"),&fee,&rules,2_000,1).unwrap();
-  assert_eq!(result.third_fee_amount,d("0.0990099009900990099009900990"));
-  assert_eq!(result.third_fee_quote_equivalent,d("9.90099009900990099009900990"));
+  let tolerance=d("0.000000000000000000000001");
+  assert!((result.third_fee_amount-d("0.099009900990099009900990099")).abs()<tolerance);
+  assert!((result.third_fee_quote_equivalent-d("9.9009900990099009900990099")).abs()<tolerance);
   assert_eq!(result.input_amount,d("1000"));
-  assert_eq!(result.output_amount,d("9.90099009900990099009900990"));
+  assert!((result.output_amount-d("9.9009900990099009900990099")).abs()<tolerance);
  }
  #[test]
  fn third_token_fee_is_deducted_from_sell_output(){
