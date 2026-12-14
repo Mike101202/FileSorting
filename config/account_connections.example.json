@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "accounts": [
+    {
+      "exchange": "bitstamp",
+      "api_key_env": "ARB_BITSTAMP_API_KEY",
+      "secret_env": "ARB_BITSTAMP_SECRET",
+      "account_scope": "spot",
+      "classification": "trading",
+      "excluded_assets": []
+    },
+    {
+      "exchange": "coinbase",
+      "api_key_env": "ARB_COINBASE_API_KEY",
+      "secret_env": "ARB_COINBASE_SECRET",
+      "password_env": "ARB_COINBASE_PASSWORD",
+      "account_scope": "spot",
+      "classification": "trading",
+      "excluded_assets": []
+    }
+  ]
+}
