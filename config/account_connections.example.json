@@ -10,10 +10,25 @@
       "excluded_assets": []
     },
     {
+      "exchange": "coinjar",
+      "api_key_env": "ARB_COINJAR_API_KEY",
+      "account_scope": "spot",
+      "classification": "trading",
+      "excluded_assets": []
+    },
+    {
       "exchange": "coinbase",
       "api_key_env": "ARB_COINBASE_API_KEY",
       "secret_env": "ARB_COINBASE_SECRET",
       "password_env": "ARB_COINBASE_PASSWORD",
+      "account_scope": "spot",
+      "classification": "trading",
+      "excluded_assets": []
+    },
+    {
+      "exchange": "btcmarkets",
+      "api_key_env": "ARB_BTCMARKETS_API_KEY",
+      "secret_env": "ARB_BTCMARKETS_SECRET",
       "account_scope": "spot",
       "classification": "trading",
       "excluded_assets": []
