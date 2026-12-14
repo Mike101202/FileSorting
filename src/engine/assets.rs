@@ -1,6 +1,8 @@
 use anyhow::{Context,Result};
 use serde::{Deserialize,Serialize};
 use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},path::Path};
+use rust_decimal::Decimal;
+fn one()->Decimal{Decimal::ONE}
 
 #[derive(Clone,Debug,Eq,PartialEq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
