@@ -1,7 +1,7 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize,Serialize};
 use std::collections::{BTreeMap,BTreeSet};
-use crate::engine::{execution::{simulate,Conversion,MarketRules,Side},fees::FeePolicy,Book};
+use crate::engine::{execution::{simulate,Conversion,MarketRules,Side},fees::FeePolicy,Book,treasury::Treasury};
 
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct RouteResult{
@@ -14,7 +14,7 @@ struct Edge<'a>{book:&'a Book,from:String,to:String,side:Side}
 /// Same-venue executable cycles. Each conversion consumes the actual net output
 /// of the previous leg; all paths are bounded to five trades.
 pub fn find_cycles(books:&[Book],fees:&BTreeMap<(String,String),FeePolicy>,
- rules:&BTreeMap<(String,String),MarketRules>,max_age_ms:i64,now_ms:i64,
+ rules:&BTreeMap<(String,String),MarketRules>,treasury:&Treasury,max_age_ms:i64,now_ms:i64,
  max_legs:usize,seed:Decimal,min_return_pct:Decimal)->Vec<RouteResult>{
  let mut venues:BTreeMap<String,Vec<Edge>>=BTreeMap::new();
  for b in books{
@@ -30,7 +30,7 @@ pub fn find_cycles(books:&[Book],fees:&BTreeMap<(String,String),FeePolicy>,
   let assets:BTreeSet<String>=edges.iter().map(|e|e.from.clone()).collect();
   for start in assets{
    let mut path=Vec::new();let mut used=BTreeSet::new();used.insert(start.clone());
-   walk(&venue,&start,&start,seed,&edges,fees,rules,max_age_ms,now_ms,max_legs.clamp(2,5),
+   walk(&venue,&start,&start,route_seed,&edges,fees,rules,max_age_ms,now_ms,max_legs.clamp(2,5),
     min_return_pct,&mut path,&mut used,&mut out);
   }
  }
@@ -53,7 +53,7 @@ fn walk(venue:&str,start:&str,current:&str,amount:Decimal,edges:&[Edge<'_>],
   if closes{
    let initial=path.first().map(|p|p.input_amount).unwrap_or(Decimal::ONE);
    let pct=(next/initial-Decimal::ONE)*Decimal::from(100);
-   if pct>=min{out.push(RouteResult{start_asset:start.into(),input_amount:initial,
+   if pct>=min{out.push(RouteResult{venue:venue.into(),start_asset:start.into(),input_amount:initial,
     output_amount:next,net_return_pct:pct,conversions:path.clone()});}
   }else{
    used.insert(e.to.clone());walk(venue,start,&e.to,next,edges,fees,rules,age,now,max,min,path,used,out);
