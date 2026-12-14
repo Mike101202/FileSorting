@@ -269,6 +269,47 @@ async fn kraken_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>
  }
 }
 
+
+async fn gate_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>)->std::result::Result<(),AdapterFault>{
+ let venue="gate";
+ let lookup:BTreeMap<String,MarketKey>=subs.iter().map(|s|(s.market.native_symbol.clone(),s.market.clone())).collect();
+ if lookup.is_empty(){return Ok(());}
+ let (socket,_)=connect_async("wss://api.gateio.ws/ws/v4/").await.map_err(|e|fault(venue,"connect",e))?;
+ let (mut write,mut read)=socket.split();
+ let now=Utc::now().timestamp() as u64;
+ for (i,symbol) in lookup.keys().enumerate(){
+  let request=json!({"time":now,"id":i+1,"channel":"spot.order_book","event":"subscribe",
+   "payload":[symbol,"100","100ms"]});
+  write.send(Message::Text(request.to_string().into())).await.map_err(|e|fault(venue,"subscribe",e))?;
+ }
+ loop{
+  let Some(msg)=read.next().await else{return Err(fault(venue,"disconnect","socket closed"));};
+  match msg.map_err(|e|fault(venue,"read",e))?{
+   Message::Text(text)=>{
+    let v:Value=serde_json::from_str(&text).map_err(|e|fault(venue,"decode",e))?;
+    if v["error"].is_object(){return Err(fault(venue,"subscription_or_exchange_error",v.to_string()));}
+    if v["channel"].as_str()!=Some("spot.order_book")||v["event"].as_str()!=Some("update"){continue;}
+    let row=&v["result"];
+    let symbol=row["s"].as_str().unwrap_or("");
+    let Some(market)=lookup.get(symbol)else{continue;};
+    let bids=levels(&row["bids"]);let asks=levels(&row["asks"]);
+    let mut book=Book{market:market.clone(),bids,asks,received_at_ms:Utc::now().timestamp_millis(),
+     sequence:row["lastUpdateId"].as_u64().or_else(||row["lastUpdateId"].as_str().and_then(|s|s.parse().ok())),
+     health:BookHealth::Online};
+    book.bids.sort_by(|a,b|b.price.cmp(&a.price));
+    book.asks.sort_by(|a,b|a.price.cmp(&b.price));
+    if let Err(error)=book.validate(2_000,book.received_at_ms){return Err(fault(venue,"invalid_snapshot",format!("{symbol}: {error}")));}
+    let exchange_ts=row["t"].as_i64().or_else(||row["t"].as_u64().map(|n|n as i64));
+    tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:exchange_ts,complete:true,checksum_valid:true,raw_payload:Some(v.clone())}).await
+     .map_err(|e|fault(venue,"event_channel",e))?;
+   }
+   Message::Ping(p)=>write.send(Message::Pong(p)).await.map_err(|e|fault(venue,"pong",e))?,
+   Message::Close(_)=>return Err(fault(venue,"disconnect","server closed socket")),
+   _=>{}
+  }
+ }
+}
+
 async fn supervise_native<F,Fut>(venue:String,subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>,runner:F)
 where F:Fn(Vec<MarketSubscription>,mpsc::Sender<MarketEvent>)->Fut+Copy+Send+'static,
  Fut:Future<Output=std::result::Result<(),AdapterFault>>+Send+'static{
@@ -299,6 +340,10 @@ pub fn launch_native_feeds(markets:&MarketRegistry,assets:&AssetRegistry,tx:mpsc
  let kraken=markets.subscriptions_for_venue("kraken",assets);
  for chunk in kraken.chunks(20){
   handles.push(tokio::spawn(supervise_native("kraken".into(),chunk.to_vec(),tx.clone(),kraken_stream)));
+ }
+ let gate=markets.subscriptions_for_venue("gate",assets);
+ for chunk in gate.chunks(20){
+  handles.push(tokio::spawn(supervise_native("gate".into(),chunk.to_vec(),tx.clone(),gate_stream)));
  }
  let btcmarkets=markets.subscriptions_for_venue("btcmarkets",assets);
  if !btcmarkets.is_empty(){handles.push(tokio::spawn(supervise_native("btcmarkets".into(),btcmarkets,tx.clone(),btcmarkets_stream)));}
