@@ -9,7 +9,7 @@ fn one()->Decimal{Decimal::ONE}
 pub enum AssetClass{Crypto,Stablecoin,Fiat,Tokenized,Unknown}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct AssetMapping{
- pub venue:String,pub exchange_asset_code:String,pub canonical_asset:String,
+ pub venue:String,pub exchange_asset_code:String,pub canonical_asset:String,pub canonical_asset_id:String,
  pub asset_class:AssetClass,pub identity_verified:bool,
  #[serde(default="one")] pub unit_scale:Decimal,
  pub contract_address:Option<String>,pub chain:Option<String>,
@@ -35,10 +35,11 @@ impl AssetRegistry{
    let code=v.get("exchange_asset_code").or_else(||v.get("asset_code")).or_else(||v.get("code")).or_else(||v.get("symbol")).and_then(Value::as_str).unwrap_or("");
    if venue.is_empty()||code.is_empty(){continue;}
    let canonical=v.get("canonical_asset").or_else(||v.get("canonical_code")).and_then(Value::as_str).unwrap_or(code);
+   let canonical_id=v.get("canonical_asset_id").and_then(Value::as_str).unwrap_or(canonical);
    let class=parse_class(v.get("asset_class").or_else(||v.get("class")).and_then(Value::as_str).unwrap_or("unknown"));
    let verified=v.get("identity_verified").or_else(||v.get("verified")).and_then(Value::as_bool).unwrap_or(false);
    let scale=v.get("unit_scale").and_then(|x|x.as_str().map(str::to_owned).or_else(||x.as_number().map(|n|n.to_string()))).and_then(|s|s.parse().ok()).unwrap_or(Decimal::ONE);
-   let m=AssetMapping{venue:venue_id(venue),exchange_asset_code:code.into(),canonical_asset:canonical.into(),
+   let m=AssetMapping{venue:venue_id(venue),exchange_asset_code:code.into(),canonical_asset:canonical.into(),canonical_asset_id:canonical_id.into(),
     asset_class:class,identity_verified:verified,unit_scale:scale,
     contract_address:v.get("contract_address").and_then(Value::as_str).map(str::to_owned),
     chain:v.get("chain").and_then(Value::as_str).map(str::to_owned)};
@@ -52,7 +53,15 @@ impl AssetRegistry{
   // Tokenized assets are tradable crypto assets when their own identity is verified.
   // They remain distinct from the underlying asset unless the curated registry explicitly maps them together.
   if !m.identity_verified||!matches!(m.asset_class,AssetClass::Crypto|AssetClass::Stablecoin|AssetClass::Tokenized){return None;}
+  Some(&m.canonical_asset_id)
+ }
+ pub fn canonical_label(&self,venue:&str,code:&str)->Option<&str>{
+  let m=self.get(venue,code)?;
+  if !m.identity_verified{return None;}
   Some(&m.canonical_asset)
+ }
+ pub fn identity_verified(&self,venue:&str,code:&str)->bool{
+  self.get(venue,code).is_some_and(|m|m.identity_verified)
  }
  pub fn is_fiat(&self,venue:&str,code:&str)->bool{
   if self.get(venue,code).is_some_and(|m|m.asset_class==AssetClass::Fiat){return true;}
@@ -73,7 +82,7 @@ impl AssetRegistry{
 mod tests {
     use super::*;
     fn mapping(code:&str,class:AssetClass,verified:bool)->AssetMapping {
-        AssetMapping{venue:"kraken".into(),exchange_asset_code:code.into(),canonical_asset:code.into(),
+        AssetMapping{venue:"kraken".into(),exchange_asset_code:code.into(),canonical_asset:code.into(),canonical_asset_id:code.into(),
             asset_class:class,identity_verified:verified,unit_scale:Decimal::ONE,
             contract_address:None,chain:None}
     }
