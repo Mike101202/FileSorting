@@ -4,7 +4,7 @@ use rust_decimal::Decimal;
 use serde_json::Value;
 use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},str::FromStr};
 use arb14_exchange_sweep::engine::{
- Book,BookHealth,FeeRate,Level,MarketKey,VenueFee,execution::MarketRules,fees::FeeRegistry,
+ Book,BookHealth,FeeRate,Level,MarketKey,VenueFee,assets::AssetRegistry,execution::MarketRules,fees::FeeRegistry,
  direct::scan_direct,route::find_cycles,ripple::{RippleEngine,RippleConfig},
  treasury::Treasury,journal::{EventJournal,JournalEvent},
 };
@@ -71,10 +71,10 @@ fn main()->Result<()>{
  }}
  let treasury=load_treasury(treasury_path)?;
  let rules:BTreeMap<(String,String),MarketRules>=BTreeMap::new();
- let direct=scan_direct(&books,&fees,&rules,&treasury,2_000,now,Decimal::ZERO);
- let cycles=find_cycles(&books,&fees,&rules,2_000,now,5,Decimal::ONE,Decimal::ZERO);
+ let direct=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,books.iter().map(|b|b.received_at_ms).max().unwrap_or(now),Decimal::ZERO);
+ let cycles=find_cycles(&books,&fees,&rules,2_000,books.iter().map(|b|b.received_at_ms).max().unwrap_or(now),5,Decimal::ONE,Decimal::ZERO);
  println!("ARBITRAGE ENGINE — MONITOR / REPLAY MODE");
- println!("Historical book events: {} | latest books: {} | verified fee venues: {} | treasury nodes: {}",history.len(),books.len(),fees.len(),treasury.balances.len());
+ println!("Historical book events: {} | latest crypto/crypto books: {} | verified fee venues: {} | verified asset mappings: {} | treasury nodes: {}",history.len(),books.len(),fees.len(),assets.len(),treasury.balances.len());
  println!("Executable direct cross-exchange candidates: {}",direct.len());
  for o in direct.iter().take(30){println!("{:>10}% {} {} -> {} qty={} profit={} {}",o.net_return_pct,o.base,o.buy_venue,o.sell_venue,o.base_quantity,o.profit,o.quote);}
  println!("Executable same-venue cycles (2–5 legs): {}",cycles.len());
