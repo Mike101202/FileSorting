@@ -32,7 +32,7 @@ fn fault(venue:&str,category:&str,e:impl ToString)->AdapterFault{
 
 async fn coinjar_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>)->std::result::Result<(),AdapterFault>{
  let venue="coinjar";
- let lookup:BTreeMap<String,MarketKey>=subs.iter().map(|s|(format!("book:{}",s.market.native_symbol.chars().filter(|c|c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase()),s.market.clone())).collect();
+ let lookup:BTreeMap<String,MarketKey>=subs.iter().map(|s|(format!("native_book:{}",s.market.native_symbol.chars().filter(|c|c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase()),s.market.clone())).collect();
  if lookup.is_empty(){return Ok(());}
  let (socket,_)=connect_async("wss://feed.exchange.coinjar.com/socket/websocket").await.map_err(|e|fault(venue,"connect",e))?;
  let (mut write,mut read)=socket.split();
@@ -82,6 +82,16 @@ async fn coinjar_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent
  }
 }
 
+fn checksum_level(v:Decimal)->String{v.to_string().replace('.',"").trim_start_matches('0').to_string()}
+fn btc_checksum(bids:&BTreeMap<Decimal,Decimal>,asks:&BTreeMap<Decimal,Decimal>)->u32{
+ let mut s=String::new();
+ for (p,q) in bids.iter().rev().take(10){s.push_str(&checksum_level(*p));s.push_str(&checksum_level(*q));}
+ for (p,q) in asks.iter().take(10){s.push_str(&checksum_level(*p));s.push_str(&checksum_level(*q));}
+ crc32fast::hash(s.as_bytes())
+}
+fn apply_map(book:&mut BTreeMap<Decimal,Decimal>,changes:&[LevelUpdate]){
+ for u in changes{if u.amount<=Decimal::ZERO{book.remove(&u.price);}else{book.insert(u.price,u.amount);}}
+}
 async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>)->std::result::Result<(),AdapterFault>{
  let venue="btcmarkets";
  let lookup:BTreeMap<String,MarketKey>=subs.iter().map(|s|(s.market.native_symbol.clone(),s.market.clone())).collect();
@@ -89,8 +99,9 @@ async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEv
  let (socket,_)=connect_async("wss://socket.btcmarkets.net/v2").await.map_err(|e|fault(venue,"connect",e))?;
  let (mut write,mut read)=socket.split();
  let ids:Vec<String>=lookup.keys().cloned().collect();
- let sub=json!({"messageType":"subscribe","channels":["orderbook"],"marketIds":ids});
+ let sub=json!({"messageType":"subscribe","channels":["orderbookUpdate"],"marketIds":ids});
  write.send(Message::Text(sub.to_string().into())).await.map_err(|e|fault(venue,"subscribe",e))?;
+ let mut local:BTreeMap<String,(BTreeMap<Decimal,Decimal>,BTreeMap<Decimal,Decimal>,u64)>=BTreeMap::new();
  loop{
   let Some(msg)=read.next().await else{return Err(fault(venue,"disconnect","socket closed"));};
   match msg.map_err(|e|fault(venue,"read",e))?{
@@ -98,14 +109,35 @@ async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEv
     let v:Value=serde_json::from_str(&text).map_err(|e|fault(venue,"decode",e))?;
     let kind=v["messageType"].as_str().unwrap_or("");
     if kind=="error"{return Err(fault(venue,"exchange_error",v.to_string()));}
-    if kind!="orderbook"{continue;}
+    if kind!="orderbookUpdate"{continue;}
     let id=v["marketId"].as_str().unwrap_or("");
     let Some(market)=lookup.get(id)else{continue;};
-    let book=Book{market:market.clone(),bids:levels(&v["bids"]),asks:levels(&v["asks"]),
-     received_at_ms:timestamp(&v["timestamp"]),sequence:v["snapshotId"].as_u64(),health:BookHealth::Online};
-    let complete=!book.bids.is_empty()&&!book.asks.is_empty();
-    tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:Some(timestamp(&v["timestamp"])),complete,checksum_valid:true}).await
-     .map_err(|e|fault(venue,"event_channel",e))?;
+    let seq=v["snapshotId"].as_u64().or_else(||v["snapshotId"].as_str().and_then(|s|s.parse().ok()))
+      .ok_or_else(||fault(venue,"sequence","missing snapshotId"))?;
+    let received=timestamp(&v["timestamp"]);
+    if v["snapshot"].as_bool()==Some(true)||!local.contains_key(id){
+     let bids_vec=levels(&v["bids"]);let asks_vec=levels(&v["asks"]);
+     let bids:BTreeMap<Decimal,Decimal>=bids_vec.iter().map(|l|(l.price,l.amount)).collect();
+     let asks:BTreeMap<Decimal,Decimal>=asks_vec.iter().map(|l|(l.price,l.amount)).collect();
+     local.insert(id.into(),(bids,asks,seq));
+     let book=Book{market:market.clone(),bids:bids_vec,asks:asks_vec,received_at_ms:received,sequence:Some(seq),health:BookHealth::Online};
+     let complete=!book.bids.is_empty()&&!book.asks.is_empty();
+     tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:Some(received),complete,checksum_valid:true}).await
+      .map_err(|e|fault(venue,"event_channel",e))?;
+    }else{
+     let Some((bids,asks,previous))=local.get_mut(id)else{continue;};
+     if seq<=*previous{continue;}
+     let bid_updates=updates(&v["bids"]);let ask_updates=updates(&v["asks"]);
+     apply_map(bids,&bid_updates);apply_map(asks,&ask_updates);
+     let expected=v["checksum"].as_str().and_then(|s|s.parse::<u32>().ok()).or_else(||v["checksum"].as_u64().map(|n|n as u32))
+      .ok_or_else(||fault(venue,"checksum","missing checksum"))?;
+     let actual=btc_checksum(bids,asks);
+     if actual!=expected{return Err(fault(venue,"checksum_mismatch",format!("{id}: expected {expected}, computed {actual}")));}
+     let prev=*previous;*previous=seq;
+     tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:Some(received),received_at_ms:received,
+      sequence:Some(seq),previous_sequence:Some(prev),bids:bid_updates,asks:ask_updates,checksum_valid:true}).await
+      .map_err(|e|fault(venue,"event_channel",e))?;
+    }
    }
    Message::Ping(p)=>write.send(Message::Pong(p)).await.map_err(|e|fault(venue,"pong",e))?,
    Message::Close(_)=>return Err(fault(venue,"disconnect","server closed socket")),
