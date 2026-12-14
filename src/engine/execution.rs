@@ -12,7 +12,7 @@ pub struct Conversion{
  pub venue:String,pub symbol:String,pub side:Side,pub input_asset:String,pub output_asset:String,
  pub requested_input:Decimal,pub input_amount:Decimal,pub output_amount:Decimal,pub gross_output:Decimal,
  pub fee_amount:Decimal,pub fee_asset:String,#[serde(default)]pub third_fee_amount:Decimal,#[serde(default)]pub third_fee_asset:Option<String>,
- #[serde(default)]pub third_fee_quote_equivalent:Decimal,pub vwap:Decimal,pub best_price:Decimal,
+ #[serde(default)]pub third_fee_quote_equivalent:Decimal,pub fee_confidence:String,pub fee_verified:bool,pub vwap:Decimal,pub best_price:Decimal,
  pub slippage_pct:Decimal,pub filled_base:Decimal,pub unfilled_input:Decimal,pub fills:Vec<Fill>,
 }
 #[derive(Clone,Debug,Default)]
@@ -109,7 +109,7 @@ pub fn simulate(book:&Book,side:Side,input:Decimal,fee:&FeePolicy,rules:&MarketR
   input_asset,output_asset,requested_input:input,input_amount:used,output_amount:net,gross_output:gross,
   fee_amount:input_fees+output_fees+third_fees,fee_asset,
   third_fee_amount:third_fees,third_fee_asset:if third_fees>Decimal::ZERO{fee.third_token.clone()}else{None},
-  third_fee_quote_equivalent,vwap,best_price:best,slippage_pct:slippage,
+  third_fee_quote_equivalent,fee_confidence:fee.confidence.clone(),fee_verified:fee.verified,vwap,best_price:best,slippage_pct:slippage,
   filled_base:filled,unfilled_input:remaining.max(Decimal::ZERO),fills})
 }
 
@@ -126,7 +126,7 @@ mod tests{
   let rules=MarketRules::default();
   let fee=FeePolicy{rate:d("0.01"),fee_currency:"third:BNB".into(),rounding_increment:None,
    minimum_fee:None,third_token:Some("BNB".into()),third_token_per_quote:Some(d("0.01")),
-   available_fee_token:Some(d("10"))};
+   available_fee_token:Some(d("10")),confidence:"verified".into(),verified:true};
   (book,rules,fee)
  }
  #[test]
