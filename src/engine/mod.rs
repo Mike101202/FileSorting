@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod asset_networks;
 pub mod direct;
 pub mod ccxt_feed;
 pub mod execution;
