@@ -10,6 +10,11 @@ impl JsonlTail{
   let file=File::open(path.as_ref()).with_context(||format!("open {}",path.as_ref().display()))?;
   Ok(Self{file,offset:0})
  }
+ pub fn open_from_end(path:impl AsRef<Path>)->Result<Self>{
+  let file=File::open(path.as_ref()).with_context(||format!("open {}",path.as_ref().display()))?;
+  let offset=file.metadata()?.len();
+  Ok(Self{file,offset})
+ }
  pub fn read_new<T:DeserializeOwned>(&mut self)->Result<Vec<T>>{
   self.file.seek(SeekFrom::Start(self.offset))?;
   let mut bytes=Vec::new();self.file.read_to_end(&mut bytes)?;
