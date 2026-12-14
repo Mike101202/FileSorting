@@ -4,7 +4,7 @@ use std::{collections::BTreeMap,time::Duration};
 use arb14_exchange_sweep::engine::{
  Book,assets::AssetRegistry,fees::{FeeRegistry,FeePolicy},market_registry::MarketRegistry,
  direct::scan_direct,route::find_cycles,journal::{EventJournal,JournalEvent},
- monitor::JsonlTail,opportunity::OpportunityTracker,treasury::Treasury,
+ monitor::JsonlTail,opportunity::OpportunityTracker,treasury::Treasury,ripple::{RippleEngine,RippleConfig,RippleStudy},
 };
 
 fn load_treasury(path:&str)->Result<Treasury>{Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)}
@@ -39,13 +39,13 @@ async fn main()->Result<()>{
  let rules=markets.rules_map();
  let mut tail=JsonlTail::open(book_path)?;
  let mut latest:BTreeMap<(String,String),Book>=BTreeMap::new();
- let mut tracker=OpportunityTracker::default();
+ let mut tracker=OpportunityTracker::default();\n let mut ripple=RippleEngine::default();\n let ripple_cfg=RippleConfig::default();\n let mut ripple_study=RippleStudy::default();
  let mut journal=EventJournal::open("data/opportunities.jsonl")?;
  let mut ticker=tokio::time::interval(Duration::from_millis(250));
  println!("Independent arbitrage monitor started; reading completed JSONL records from {book_path}");
  loop{
   ticker.tick().await;
-  let new_books:Vec<Book>=tail.read_new()?;
+  let new_books:Vec<Book>=tail.read_new()?;\n  let mut shocks=Vec::new();
   if new_books.is_empty(){
    let now=chrono::Utc::now().timestamp_millis();
    for ev in tracker.expire(now,1_500){record(&mut journal,ev,now)?;}
@@ -54,12 +54,25 @@ async fn main()->Result<()>{
   for b in new_books{
    if markets.eligible(&b.market.venue,&b.market.native_symbol)&&
       assets.market_is_crypto_crypto(&b.market.venue,&b.market.base,&b.market.quote){
-    latest.insert((b.market.venue.clone(),b.market.native_symbol.clone()),b);
+    if let Some(s)=ripple.on_book(&b,b.received_at_ms,&ripple_cfg){shocks.push(s);}\n    latest.insert((b.market.venue.clone(),b.market.native_symbol.clone()),b);
    }
   }
   let books:Vec<Book>=latest.values().cloned().collect();
   let now=chrono::Utc::now().timestamp_millis();
   let fees=fee_policies(&books,&fee_registry,&treasury,now);
+  for shock in shocks{
+   let base=assets.canonical_crypto(&shock.venue,&shock.base).unwrap_or(shock.base.as_str());
+   let quote=assets.canonical_crypto(&shock.venue,&shock.quote).unwrap_or(shock.quote.as_str());
+   let fee_rate=fees.get(&(shock.venue.clone(),shock.market.clone())).map(|p|p.rate);
+   journal.append(&JournalEvent{schema:1,event_id:format!("shock:{}:{}:{}",shock.venue,shock.market,shock.received_ts_ms),
+    event_type:"market_shock".into(),venue:Some(shock.venue.clone()),market:Some(shock.market.clone()),
+    exchange_ts_ms:shock.exchange_ts_ms,received_ts_ms:shock.received_ts_ms,sequence:None,payload:serde_json::to_value(&shock)?})?;
+   for response in ripple_study.ingest(shock.clone(),base,quote,fee_rate,5_000){
+    journal.append(&JournalEvent{schema:1,event_id:format!("ripple:{}:{}:{}",response.response_type,response.target_venue,response.target_market),
+     event_type:"ripple_response".into(),venue:Some(response.target_venue.clone()),market:Some(response.target_market.clone()),
+     exchange_ts_ms:None,received_ts_ms:now,sequence:None,payload:serde_json::to_value(response)?})?;
+   }
+  }
   let direct=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,now,Decimal::ZERO);
   let cycles=find_cycles(&books,&fees,&rules,&treasury,2_000,now,5,Decimal::ONE,Decimal::ZERO);
   for o in direct.iter().take(20){
