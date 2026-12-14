@@ -775,11 +775,18 @@ fn process_ripple(
 #[tokio::main]
 async fn main() -> Result<()> {
     let root = PathBuf::from(env::var("ARB_DATA_DIR").unwrap_or_else(|_| ".".into()));
-    // The catalogue normaliser writes markets.jsonl. Keep the earlier
-    // market_eligibility.jsonl name as a backwards-compatible fallback.
+    // Initial setup can produce a selected market universe. Prefer it when
+    // present; otherwise retain the full-catalogue compatibility path.
+    let selected_market_path = root.join("data/setup/selected_markets.jsonl");
     let canonical_market_path = root.join("normalized_market_data/markets.jsonl");
     let legacy_market_path = root.join("normalized_market_data/market_eligibility.jsonl");
-    let market_path = if canonical_market_path.exists() { canonical_market_path } else { legacy_market_path };
+    let market_path = if selected_market_path.exists() {
+        selected_market_path
+    } else if canonical_market_path.exists() {
+        canonical_market_path
+    } else {
+        legacy_market_path
+    };
     // Keep the exchange-code inventory used for feed filtering separate from
     // the curated, identity-verified registry used for cross-venue comparisons.
     let feed_asset_path = root.join("normalized_market_data/exchange_asset_registry.jsonl");
