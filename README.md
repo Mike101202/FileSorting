@@ -107,3 +107,12 @@ Optional expected-fee fields are `expected_fee` and `expected_fee_currency`. Use
 This is a market-data, monitoring, replay and paper-accounting engine. It does not place live orders, withdraw funds, transfer assets or read exchange API secrets. Live trading requires a separate execution adapter, account-specific balance and fee reconciliation, venue-specific order-state recovery, and explicit risk approval. Do not enable a live mode by changing a config string; no live order path exists.
 
 The original REST collector's JSONL snapshots remain useful for offline replay and baseline comparison. A WebSocket HTTP 101 handshake alone is not considered a market-data feed: a venue is operational only after successful subscription and valid book updates.
+
+
+### Live feed capability and health
+
+The CCXT Pro multi-symbol order-book path is enabled only for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Bitstamp, Coinbase, Kraken, MEXC and Gate.io are deliberately withheld until dedicated multiplexed adapters are implemented; the collector emits an explicit capability fault for these venues rather than silently retrying an unsupported CCXT method. CoinJar and BTC Markets use native WebSocket adapters.
+
+The initial CCXT batch size is 20 markets per connection. Override per venue with `ARB_FEED_CHUNK_BINANCE`, `ARB_FEED_CHUNK_BYBIT`, `ARB_FEED_CHUNK_BITGET`, `ARB_FEED_CHUNK_CRYPTOCOM`, `ARB_FEED_CHUNK_KUCOIN` or `ARB_FEED_CHUNK_OKX` (1–100). Set `ARB_EVENT_CHANNEL_CAPACITY` to tune the bounded event queue (1,000–500,000; default 50,000).
+
+The collector writes periodic feed counters and health data to `data/feed_health/status.jsonl`. These settings are starting points, not claims about exchange-published subscription limits. Run a sustained soak and inspect event rates, queue pressure, reconnects and stale-book counts before increasing them.
