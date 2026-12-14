@@ -49,15 +49,42 @@ impl AssetRegistry{
  pub fn get(&self,venue:&str,code:&str)->Option<&AssetMapping>{self.mappings.get(&(venue_id(venue),code.into()))}
  pub fn canonical_crypto(&self,venue:&str,code:&str)->Option<&str>{
   let m=self.get(venue,code)?;
-  if !m.identity_verified||!matches!(m.asset_class,AssetClass::Crypto|AssetClass::Stablecoin){return None;}
+  // Tokenized assets are tradable crypto assets when their own identity is verified.\n  // They remain distinct from the underlying asset unless the curated registry explicitly maps them together.\n  if !m.identity_verified||!matches!(m.asset_class,AssetClass::Crypto|AssetClass::Stablecoin|AssetClass::Tokenized){return None;}
   Some(&m.canonical_asset)
  }
  pub fn is_fiat(&self,venue:&str,code:&str)->bool{
   if self.get(venue,code).is_some_and(|m|m.asset_class==AssetClass::Fiat){return true;}
-  matches!(code.to_ascii_uppercase().as_str(),"USD"|"AUD"|"NZD"|"EUR"|"GBP"|"JPY"|"CAD"|"CHF"|"SGD"|"HKD"|"CNY"|"CNH"|"KRW"|"INR"|"BRL"|"TRY"|"PLN"|"CZK"|"HUF"|"RON"|"BGN"|"ZAR"|"MXN"|"ARS"|"CLP"|"COP"|"PEN"|"AED"|"SAR"|"THB"|"IDR"|"MYR"|"PHP"|"VND"|"NGN"|"ILS"|"SEK"|"NOK"|"DKK"|"TWD"|"RUB"|"UAH"|"GEL"|"KZT"|"UZS"|"BHD"|"QAR"|"OMR"|"JOD"|"EGP"|"MAD"|"KES"|"GHS"|"PKR")
+  let code=match code.to_ascii_uppercase().as_str(){\n   "ZUSD"=>"USD","ZEUR"=>"EUR","ZAUD"=>"AUD","ZGBP"=>"GBP","ZJPY"=>"JPY","ZCAD"=>"CAD","ZCHF"=>"CHF",other=>other\n  };\n  matches!(code,"USD"|"AUD"|"NZD"|"EUR"|"GBP"|"JPY"|"CAD"|"CHF"|"SGD"|"HKD"|"CNY"|"CNH"|"KRW"|"INR"|"BRL"|"TRY"|"PLN"|"CZK"|"HUF"|"RON"|"BGN"|"ZAR"|"MXN"|"ARS"|"CLP"|"COP"|"PEN"|"AED"|"SAR"|"THB"|"IDR"|"MYR"|"PHP"|"VND"|"NGN"|"ILS"|"SEK"|"NOK"|"DKK"|"TWD"|"RUB"|"UAH"|"GEL"|"KZT"|"UZS"|"BHD"|"QAR"|"OMR"|"JOD"|"EGP"|"MAD"|"KES"|"GHS"|"PKR")
  }
  pub fn market_is_crypto_crypto(&self,venue:&str,base:&str,quote:&str)->bool{
   self.canonical_crypto(venue,base).is_some()&&self.canonical_crypto(venue,quote).is_some()
  }
  pub fn len(&self)->usize{self.mappings.len()}
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn mapping(code:&str,class:AssetClass,verified:bool)->AssetMapping {
+        AssetMapping{venue:"kraken".into(),exchange_asset_code:code.into(),canonical_asset:code.into(),
+            asset_class:class,identity_verified:verified,unit_scale:Decimal::ONE,
+            contract_address:None,chain:None}
+    }
+    #[test]
+    fn kraken_fiat_aliases_are_excluded_before_subscription() {
+        let assets=AssetRegistry::default();
+        assert!(assets.is_fiat("kraken","ZUSD"));
+        assert!(assets.is_fiat("kraken","ZEUR"));
+        assert!(assets.is_fiat("kraken","ZAUD"));
+        assert!(!assets.is_fiat("kraken","XXBT"));
+    }
+    #[test]
+    fn verified_tokenized_assets_are_eligible_but_unverified_tickers_are_not() {
+        let mut assets=AssetRegistry::default();
+        assets.insert(mapping("WBTC",AssetClass::Tokenized,true));
+        assets.insert(mapping("ABC",AssetClass::Unknown,false));
+        assert_eq!(assets.canonical_crypto("kraken","WBTC"),Some("WBTC"));
+        assert_eq!(assets.canonical_crypto("kraken","ABC"),None);
+    }
 }
