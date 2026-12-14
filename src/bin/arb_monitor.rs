@@ -22,7 +22,7 @@ fn fee_policies(books:&[Book],registry:&FeeRegistry,treasury:&Treasury,now:i64)-
 fn record(journal:&mut EventJournal,ev:arb14_exchange_sweep::engine::opportunity::OpportunityEvent,now:i64)->Result<()>{
  journal.append(&JournalEvent{schema:1,event_id:format!("{}:{}:{}",ev.opportunity_id,ev.state,now),
   event_type:format!("opportunity_{}",ev.state),venue:None,market:None,exchange_ts_ms:None,
-  received_ts_ms:now,sequence:None,payload:serde_json::to_value(ev)?})?;Ok(())
+  received_ts_ms:now,ingest_monotonic_ns:0,sequence:None,payload:serde_json::to_value(ev)?})?;Ok(())
 }
 #[tokio::main]
 async fn main()->Result<()>{
@@ -71,11 +71,11 @@ async fn main()->Result<()>{
    let fee_rate=fees.get(&(shock.venue.clone(),shock.market.clone())).map(|p|p.rate);
    journal.append(&JournalEvent{schema:1,event_id:format!("shock:{}:{}:{}",shock.venue,shock.market,shock.received_ts_ms),
     event_type:"market_shock".into(),venue:Some(shock.venue.clone()),market:Some(shock.market.clone()),
-    exchange_ts_ms:shock.exchange_ts_ms,received_ts_ms:shock.received_ts_ms,sequence:None,payload:serde_json::to_value(&shock)?})?;
+    exchange_ts_ms:shock.exchange_ts_ms,received_ts_ms:shock.received_ts_ms,ingest_monotonic_ns:0,sequence:None,payload:serde_json::to_value(&shock)?})?;
    for response in ripple_study.ingest(shock.clone(),base,quote,fee_rate,5_000){
     journal.append(&JournalEvent{schema:1,event_id:format!("ripple:{}:{}:{}",response.response_type,response.target_venue,response.target_market),
      event_type:"ripple_response".into(),venue:Some(response.target_venue.clone()),market:Some(response.target_market.clone()),
-     exchange_ts_ms:None,received_ts_ms:now,sequence:None,payload:serde_json::to_value(response)?})?;
+     exchange_ts_ms:None,received_ts_ms:now,ingest_monotonic_ns:0,sequence:None,payload:serde_json::to_value(response)?})?;
    }
   }
   let direct=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,now,Decimal::ZERO);
