@@ -9,7 +9,7 @@ This repository contains the market-data collector and the event-driven arbitrag
 - All eligible spot crypto/crypto markets are loaded from the existing normalized catalogue. Stablecoins remain eligible; fiat quote and base currencies are excluded. No fixed coin or quote whitelist is applied by the engine.
 - Per-venue feeds are independent and reconnect independently. The market-data event loop journals snapshots, deltas and adapter faults.
 - Books are sequence/checksum gated where the venue adapter supplies those controls. Invalid or incomplete books are rejected; a sequence gap moves the book to recovery rather than silently accepting corrupted depth.
-- Direct cross-exchange opportunities use full available depth, market rules, fee currency and pre-positioned inventory. Unknown or unverified fees and unverified asset identities block profitability calculations.
+- Direct cross-exchange opportunities are split into two views: inventory-funded candidates use the real treasury; a separate research scan tests 1%, 5%, 10%, 25%, 50% and 100% of visible depth under an explicit pre-positioned-inventory assumption. Both use market rules, VWAP/depth and fee currency. Unknown fees and unverified asset identities block cross-exchange calculations; estimated fees can rank research candidates but cannot pass the paper risk gate.
 - Same-venue conversion cycles of two to five trading legs are implemented and can be enabled with `ARB_ENABLE_CYCLE_SCAN=1`. A separate cross-venue route search now treats verified withdrawals/deposits as explicit graph edges, prices their fees and delays, and can be enabled with `ARB_ENABLE_TRANSFER_SCAN=1` (up to five trading legs and four transfer hops).
 - The ripple engine is a separate journal consumer from the direct and transfer-aware opportunity monitor. It records per-market shocks even before identity mapping is complete, and only joins cross-market/cross-venue responses when both asset identities are verified. Its observations are empirical; no fixed causal relationship is assumed.
 - Append-only JSONL journals preserve market events (including adapter payloads), exchange and local receive timestamps, sequence context and a monotonic ingest clock. A byte-offset monitor reads complete new events independently; the journal repairs only an incomplete trailing line after a crash.
@@ -69,6 +69,7 @@ Optional settings:
 - `ARB_DATA_DIR=/path/to/data`
 - `ARB_ASSET_METADATA=/path/to/asset_metadata_20261214_033555.jsonl`
 - `ARB_MIN_NET_RETURN_PCT=0.20`
+- `ARB_DEPTH_FRACTIONS=0.01,0.05,0.10,0.25,0.50,1.00`
 - `ARB_SHOCK_THRESHOLD_PCT=0.35`
 - `ARB_ENABLE_CYCLE_SCAN=1` (same-venue two-to-five-leg scan)
 - `ARB_ENABLE_TRANSFER_SCAN=1` (cross-venue routes using only verified transfer edges)
