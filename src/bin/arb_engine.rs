@@ -250,6 +250,7 @@ fn launch_opportunity_monitor(
         let mut books = BookStore::default();
         let mut tracker = OpportunityTracker::default();
         let mut research_tracker = OpportunityTracker::default();
+        let mut cycle_tracker = OpportunityTracker::default();
         let mut multi_tracker = OpportunityTracker::default();
         let mut order_ledger = OrderLedger::default();
         let mut interval = tokio::time::interval(Duration::from_millis(100));
@@ -280,7 +281,7 @@ fn launch_opportunity_monitor(
                             continue;
                         }
                         if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
-                            &rules, &treasury, &mut tracker, &mut research_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
+                            &rules, &treasury, &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
                             &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
                             eprintln!("Opportunity scan error: {error}");
                         }
@@ -309,7 +310,10 @@ fn launch_opportunity_monitor(
                 }
             }
             let now_ms = Utc::now().timestamp_millis();
-            for closed in tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
+            for closed in cycle_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
+        append_jsonl::<OpportunityEvent>(cycle_path, &closed)?;
+    }
+    for closed in tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
                 if let Err(error) = append_jsonl::<OpportunityEvent>(&opportunity_path, &closed) {
                     eprintln!("Opportunity expiry write failed: {error}");
                 }
@@ -456,6 +460,7 @@ fn append_direct_opportunities(
     treasury: &Treasury,
     tracker: &mut OpportunityTracker,
     research_tracker: &mut OpportunityTracker,
+    cycle_tracker: &mut OpportunityTracker,
     multi_tracker: &mut OpportunityTracker,
     control: &TradeControl,
     risk_config: &RiskConfig,
@@ -589,7 +594,14 @@ fn append_direct_opportunities(
                 risk_config.max_book_age_ms, now_ms, 5, Decimal::ONE,
                 risk_config.min_net_return_pct,
             ) {
-                append_jsonl(cycle_path, &cycle)?;
+                let signature = cycle.conversions.iter().map(|conversion|
+                    format!("{}:{}:{:?}:{}>{}", conversion.venue, conversion.symbol,
+                        conversion.side, conversion.input_asset, conversion.output_asset)
+                ).collect::<Vec<_>>().join("|");
+                let id = format!("{}|{}|{}", cycle.venue, cycle.start_asset, signature);
+                if let Some(event) = cycle_tracker.observe(id, cycle.net_return_pct, now_ms) {
+                    append_jsonl(cycle_path, &json!({"event": event, "route": cycle}))?;
+                }
             }
         }
     }
@@ -759,6 +771,7 @@ async fn main() -> Result<()> {
         let mut replay_books = BookStore::default();
         let mut replay_tracker = OpportunityTracker::default();
         let mut replay_research_tracker = OpportunityTracker::default();
+        let mut replay_cycle_tracker = OpportunityTracker::default();
         let mut replay_multi_tracker = OpportunityTracker::default();
         let mut replay_ripple = RippleEngine::default();
         let mut replay_study = RippleStudy::default();
@@ -783,7 +796,7 @@ async fn main() -> Result<()> {
             process_ripple(&book, &assets, &fees, &mut replay_ripple, &mut replay_study,
                 &shock_path, &response_path, now)?;
             append_direct_opportunities(&book, &replay_books, &assets, &fees, &rules, &treasury,
-                &mut replay_tracker, &mut replay_research_tracker, &mut replay_multi_tracker, &control, &risk_config, &mut replay_orders,
+                &mut replay_tracker, &mut replay_research_tracker, &mut replay_cycle_tracker, &mut replay_multi_tracker, &control, &risk_config, &mut replay_orders,
                 &opportunity_path, &direct_research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, now)?;
         }
         eprintln!("Replay complete: {} valid crypto/crypto books accepted from {}; same live calculation path used.", accepted, replay_path.display());
