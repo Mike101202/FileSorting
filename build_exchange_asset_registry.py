@@ -252,6 +252,12 @@ def main():
         for row in records:
             handle.write(json.dumps(row, separators=(",", ":")) + "\n")
 
+    verified_registry = OUT / "verified_asset_registry.jsonl"
+    with verified_registry.open("w") as handle:
+        for row in records:
+            if row["identity_verified"]:
+                handle.write(json.dumps(row, separators=(",", ":")) + "\n")
+
     review = OUT / "asset_identity_review_required.jsonl"
     with review.open("w") as handle:
         for row in unresolved:
@@ -263,7 +269,7 @@ def main():
         "verified_records": sum(1 for row in records if row["identity_verified"]),
         "unresolved_records": len(unresolved),
         "contract_verified_records": sum(1 for row in records if str(row["canonical_asset_id"] or "").startswith("contract:")),
-        "manual_override_records": len(overrides),
+        "curated_override_records_including_kraken_aliases": len(overrides),
         "asset_metadata_source": str(asset_file) if asset_file else None,
         "network_metadata_source": str(network_file) if network_file else None,
         "override_source": str(OVERRIDES),
@@ -273,6 +279,7 @@ def main():
     print("VERIFIED EXCHANGE ASSET REGISTRY CREATED")
     print(json.dumps(audit, indent=2))
     print(f"Registry: {registry}")
+    print(f"Verified-only engine registry: {verified_registry}")
     print(f"Manual review queue: {review}")
 
 if __name__ == "__main__":
