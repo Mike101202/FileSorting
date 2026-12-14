@@ -182,7 +182,20 @@ where F:Fn(Vec<MarketSubscription>,mpsc::Sender<MarketEvent>)->Fut+Copy+Send+'st
  Fut:Future<Output=std::result::Result<(),AdapterFault>>+Send+'static{
  let mut delay=Duration::from_millis(500);
  loop{
-  let e=runner(subs.clone(),tx.clone()).await.err().unwrap_or_else(||fault(&venue,"stream_ended","native feed ended"));
+  let run=runner(subs.clone(),tx.clone());
+  tokio::pin!(run);
+  let mut heartbeat=tokio::time::interval(Duration::from_secs(10));
+  heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+  let e=loop{
+   tokio::select!{
+    result=&mut run=>{
+     break result.err().unwrap_or_else(||fault(&venue,"stream_ended","native feed ended"));
+    }
+    _=heartbeat.tick()=>{
+     let _=tx.send(MarketEvent::Heartbeat{venue:venue.clone(),received_at_ms:Utc::now().timestamp_millis()}).await;
+    }
+   }
+  };
   let _=tx.send(MarketEvent::Fault{venue:venue.clone(),category:e.category,detail:e.detail,received_at_ms:Utc::now().timestamp_millis()}).await;
   tokio::time::sleep(delay).await;delay=(delay*2).min(Duration::from_secs(30));
  }
