@@ -442,11 +442,11 @@ fn append_direct_opportunities(
     // opt-in workload. It is intentionally isolated from the direct scanner so
     // graph expansion cannot delay market-data ingestion.
     if env::var("ARB_ENABLE_CYCLE_SCAN").ok().as_deref() == Some("1") {
-        let venue_books: Vec<Book> = all.into_iter().filter(|b| {
+        let venue_books: Vec<Book> = all.iter().filter(|b| {
             b.market.venue == changed.market.venue
                 && !assets.is_fiat(&b.market.venue, &b.market.base)
                 && !assets.is_fiat(&b.market.venue, &b.market.quote)
-        }).collect();
+        }).cloned().collect();
         let mut venue_fees = BTreeMap::new();
         for b in &venue_books {
             let token_balance = fee_token_balance(fees, treasury, &b.market.venue);
