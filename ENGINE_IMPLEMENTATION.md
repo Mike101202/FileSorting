@@ -105,6 +105,7 @@ The previous collector launched `watch_order_book_for_symbols` against every CCX
 The initial multiplexed batch size is 20 markets per connection. It can be changed independently per venue with `ARB_FEED_CHUNK_BINANCE`, `ARB_FEED_CHUNK_BYBIT`, `ARB_FEED_CHUNK_BITGET`, `ARB_FEED_CHUNK_CRYPTOCOM`, `ARB_FEED_CHUNK_KUCOIN` or `ARB_FEED_CHUNK_OKX` (valid range 1–100). These are conservative starting values, not claimed exchange limits. The event channel capacity is configurable with `ARB_EVENT_CHANNEL_CAPACITY` (1,000–500,000; default 50,000).
 
 The collector now:
+- Uses a native Kraken v2 multiplexed L2 book adapter (depth 100) with per-symbol snapshots, incremental updates, top-10 CRC32 validation and explicit depth trimming.
 - Creates output directories before opening append-only journals.
 - Writes periodic per-venue counters, last-event age, fault count, last fault and validated-book count to `data/feed_health/status.jsonl`.
 - Uses local receive time separately from the exchange timestamp for BTC Markets events.
