@@ -14,9 +14,10 @@ pub struct OpportunityTracker{active:BTreeMap<String,ActiveOpportunity>}
 impl OpportunityTracker{
  pub fn observe(&mut self,id:String,return_pct:Decimal,now_ms:i64)->Option<OpportunityEvent>{
   if let Some(a)=self.active.get_mut(&id){
-   a.last_seen_ms=now_ms;a.current_return_pct=return_pct;
+   a.last_seen_ms=now_ms;
+   let changed=return_pct!=a.current_return_pct;a.current_return_pct=return_pct;
    if return_pct>a.best_return_pct{a.best_return_pct=return_pct;}
-   return Some(event(&id,"observed",a));
+   return if changed{Some(event(&id,"observed",a))}else{None};
   }
   let a=ActiveOpportunity{first_seen_ms:now_ms,last_seen_ms:now_ms,best_return_pct:return_pct,current_return_pct:return_pct};
   let e=event(&id,"opened",&a);self.active.insert(id,a);Some(e)
