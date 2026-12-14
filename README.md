@@ -111,7 +111,7 @@ The original REST collector's JSONL snapshots remain useful for offline replay a
 
 ### Live feed capability and health
 
-The CCXT Pro multi-symbol order-book path is enabled only for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Kraken uses a native WebSocket v2 multi-symbol L2 adapter with CRC32 validation; Gate.io uses native 100-level spot.order_book snapshots; Bitstamp uses its native full-book WebSocket channel. Coinbase and MEXC are deliberately withheld until dedicated multiplexed adapters are implemented; the collector emits an explicit capability fault for these venues rather than silently retrying an unsupported CCXT method. CoinJar and BTC Markets use native WebSocket adapters.
+The target is 13 venues; 12 currently have feed adapters. CCXT Pro multi-symbol order books are enabled for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native multiplexed adapters cover Coinbase Exchange (public level2_batch), Kraken v2 (CRC32-validated L2), Gate.io (100-level snapshots), Bitstamp (full-book snapshots), CoinJar and BTC Markets. MEXC is withheld until a dedicated multiplexed adapter is implemented; the collector emits an explicit capability fault rather than retrying an unsupported CCXT method.
 
 The initial CCXT batch size is 20 markets per connection. Override per venue with `ARB_FEED_CHUNK_BINANCE`, `ARB_FEED_CHUNK_BYBIT`, `ARB_FEED_CHUNK_BITGET`, `ARB_FEED_CHUNK_CRYPTOCOM`, `ARB_FEED_CHUNK_KUCOIN`, `ARB_FEED_CHUNK_OKX`, `ARB_FEED_CHUNK_KRAKEN`, `ARB_FEED_CHUNK_COINBASE`, `ARB_FEED_CHUNK_BITSTAMP` or `ARB_FEED_CHUNK_GATE` (1–100). Set `ARB_EVENT_CHANNEL_CAPACITY` to tune the bounded event queue (1,000–500,000; default 50,000).
 
