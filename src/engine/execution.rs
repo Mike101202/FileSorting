@@ -99,3 +99,39 @@ pub fn simulate(book:&Book,side:Side,input:Decimal,fee:&FeePolicy,rules:&MarketR
   third_fee_quote_equivalent,vwap,best_price:best,slippage_pct:slippage,
   filled_base:filled,unfilled_input:remaining.max(Decimal::ZERO),fills})
 }
+
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ use crate::engine::{BookHealth,Level,MarketKey};
+ fn d(s:&str)->Decimal{s.parse().unwrap()}
+ fn fixture()->(Book,MarketRules,FeePolicy){
+  let book=Book{market:MarketKey{venue:"venue".into(),native_symbol:"BTC/USDT".into(),base:"BTC".into(),quote:"USDT".into()},
+   bids:vec![Level{price:d("100"),amount:d("10")}],asks:vec![Level{price:d("100"),amount:d("10")}],
+   received_at_ms:1,sequence:Some(1),health:BookHealth::Online};
+  let rules=MarketRules::default();
+  let fee=FeePolicy{rate:d("0.01"),fee_currency:"third:BNB".into(),rounding_increment:None,
+   minimum_fee:None,third_token:Some("BNB".into()),third_token_per_quote:Some(d("0.01")),
+   available_fee_token:Some(d("10"))};
+  (book,rules,fee)
+ }
+ #[test]
+ fn third_token_fee_is_included_in_buy_input_cost(){
+  let (book,rules,fee)=fixture();
+  let result=simulate(&book,Side::BuyBase,d("1000"),&fee,&rules,2_000,1).unwrap();
+  assert_eq!(result.third_fee_amount,d("0.1"));
+  assert_eq!(result.third_fee_quote_equivalent,d("10"));
+  assert_eq!(result.input_amount,d("1010"));
+  assert_eq!(result.output_amount,d("10"));
+ }
+ #[test]
+ fn third_token_fee_is_deducted_from_sell_output(){
+  let (book,rules,fee)=fixture();
+  let result=simulate(&book,Side::SellBase,d("1"),&fee,&rules,2_000,1).unwrap();
+  assert_eq!(result.third_fee_amount,d("0.01"));
+  assert_eq!(result.third_fee_quote_equivalent,d("1"));
+  assert_eq!(result.input_amount,d("1"));
+  assert_eq!(result.output_amount,d("99"));
+ }
+}
