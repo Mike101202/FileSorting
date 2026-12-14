@@ -81,6 +81,19 @@ Output is appended beneath `data/`:
 
 The JSONL journals are append-only and suitable for independent monitoring, replay and later research. The event journal records exchange timestamps separately from local receive timestamps.
 
+
+## Actual fills and fee reconciliation
+
+Append normalized exchange fills to `data/trade_history/fills.jsonl` (one JSON object per fill). The independent tailer reads only complete new lines and deduplicates on venue + account + trade ID. It rebuilds `data/reconciliation/fee_variances.jsonl` from the durable input history on startup, then appends new expected-versus-actual fee results while the market feeds continue.
+
+Required fields:
+
+- `venue`, `account`, `trade_id`, `order_id`, `market`
+- `side`, `liquidity`, `quantity`, `price`
+- `actual_fee`, `actual_fee_currency`, `received_at_ms`
+
+Optional expected-fee fields are `expected_fee` and `expected_fee_currency`. Use decimal strings for monetary values. A missing expected fee or currency mismatch is recorded as a reconciliation exception, not silently treated as a match. The fill file is an append-only input; do not edit or truncate it while the engine is running.
+
 ## Safety and implementation boundary
 
 This is a market-data, monitoring, replay and paper-accounting engine. It does not place live orders, withdraw funds, transfer assets or read exchange API secrets. Live trading requires a separate execution adapter, account-specific balance and fee reconciliation, venue-specific order-state recovery, and explicit risk approval. Do not enable a live mode by changing a config string; no live order path exists.
