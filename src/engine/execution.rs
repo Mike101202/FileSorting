@@ -121,7 +121,7 @@ mod tests{
  fn d(s:&str)->Decimal{s.parse().unwrap()}
  fn fixture()->(Book,MarketRules,FeePolicy){
   let book=Book{market:MarketKey{venue:"venue".into(),native_symbol:"BTC/USDT".into(),base:"BTC".into(),quote:"USDT".into()},
-   bids:vec![Level{price:d("100"),amount:d("10")}],asks:vec![Level{price:d("100"),amount:d("10")}],
+   bids:vec![Level{price:d("99"),amount:d("10")}],asks:vec![Level{price:d("100"),amount:d("10")}],
    received_at_ms:1,sequence:Some(1),health:BookHealth::Online};
   let rules=MarketRules::default();
   let fee=FeePolicy{rate:d("0.01"),fee_currency:"third:BNB".into(),rounding_increment:None,
