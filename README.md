@@ -86,7 +86,7 @@ Output is appended beneath `data/`:
 - `trade_history/fills.jsonl` — append-only normalized fills imported from exchange trade history (venue, account, trade/order IDs, market, side, liquidity, quantity, price, actual fee amount/currency, and optional expected fee).
 - `reconciliation/fee_variances.jsonl` — rebuilt from the fill history at startup and updated as new fills arrive; duplicate venue/trade IDs are ignored.
 
-The JSONL journals are append-only and suitable for independent monitoring, replay and later research. The event journal records exchange timestamps separately from local receive timestamps.
+The market event journal is append-only and suitable for independent monitoring, replay and later research. The opportunity/ripple monitor tails only new complete records from the current session; replay is explicit and uses the same calculation functions. Exchange timestamps are stored separately from local receive timestamps.
 
 
 ## Actual fills and fee reconciliation
