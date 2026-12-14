@@ -1,6 +1,18 @@
 {
   "balances": {
-    "Bitstamp:BTC": {"total":"0","available":"0","reserved":"0","in_flight":"0","updated_at_ms":0},
-    "Binance:USDT": {"total":"0","available":"0","reserved":"0","in_flight":"0","updated_at_ms":0}
+    "Bitstamp|BTC": {
+      "total": "0",
+      "available": "0",
+      "reserved": "0",
+      "in_flight": "0",
+      "updated_at_ms": 0
+    },
+    "Binance|USDT": {
+      "total": "0",
+      "available": "0",
+      "reserved": "0",
+      "in_flight": "0",
+      "updated_at_ms": 0
+    }
   }
 }
