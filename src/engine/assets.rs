@@ -49,12 +49,18 @@ impl AssetRegistry{
  pub fn get(&self,venue:&str,code:&str)->Option<&AssetMapping>{self.mappings.get(&(venue_id(venue),code.into()))}
  pub fn canonical_crypto(&self,venue:&str,code:&str)->Option<&str>{
   let m=self.get(venue,code)?;
-  // Tokenized assets are tradable crypto assets when their own identity is verified.\n  // They remain distinct from the underlying asset unless the curated registry explicitly maps them together.\n  if !m.identity_verified||!matches!(m.asset_class,AssetClass::Crypto|AssetClass::Stablecoin|AssetClass::Tokenized){return None;}
+  // Tokenized assets are tradable crypto assets when their own identity is verified.
+  // They remain distinct from the underlying asset unless the curated registry explicitly maps them together.
+  if !m.identity_verified||!matches!(m.asset_class,AssetClass::Crypto|AssetClass::Stablecoin|AssetClass::Tokenized){return None;}
   Some(&m.canonical_asset)
  }
  pub fn is_fiat(&self,venue:&str,code:&str)->bool{
   if self.get(venue,code).is_some_and(|m|m.asset_class==AssetClass::Fiat){return true;}
-  let upper=code.to_ascii_uppercase();\n  let code=match upper.as_str(){\n   "ZUSD"=>"USD","ZEUR"=>"EUR","ZAUD"=>"AUD","ZGBP"=>"GBP","ZJPY"=>"JPY","ZCAD"=>"CAD","ZCHF"=>"CHF",other=>other\n  };\n  matches!(code,"USD"|"AUD"|"NZD"|"EUR"|"GBP"|"JPY"|"CAD"|"CHF"|"SGD"|"HKD"|"CNY"|"CNH"|"KRW"|"INR"|"BRL"|"TRY"|"PLN"|"CZK"|"HUF"|"RON"|"BGN"|"ZAR"|"MXN"|"ARS"|"CLP"|"COP"|"PEN"|"AED"|"SAR"|"THB"|"IDR"|"MYR"|"PHP"|"VND"|"NGN"|"ILS"|"SEK"|"NOK"|"DKK"|"TWD"|"RUB"|"UAH"|"GEL"|"KZT"|"UZS"|"BHD"|"QAR"|"OMR"|"JOD"|"EGP"|"MAD"|"KES"|"GHS"|"PKR")
+  let upper=code.to_ascii_uppercase();
+  let code=match upper.as_str(){
+   "ZUSD"=>"USD","ZEUR"=>"EUR","ZAUD"=>"AUD","ZGBP"=>"GBP","ZJPY"=>"JPY","ZCAD"=>"CAD","ZCHF"=>"CHF",other=>other
+  };
+  matches!(code,"USD"|"AUD"|"NZD"|"EUR"|"GBP"|"JPY"|"CAD"|"CHF"|"SGD"|"HKD"|"CNY"|"CNH"|"KRW"|"INR"|"BRL"|"TRY"|"PLN"|"CZK"|"HUF"|"RON"|"BGN"|"ZAR"|"MXN"|"ARS"|"CLP"|"COP"|"PEN"|"AED"|"SAR"|"THB"|"IDR"|"MYR"|"PHP"|"VND"|"NGN"|"ILS"|"SEK"|"NOK"|"DKK"|"TWD"|"RUB"|"UAH"|"GEL"|"KZT"|"UZS"|"BHD"|"QAR"|"OMR"|"JOD"|"EGP"|"MAD"|"KES"|"GHS"|"PKR")
  }
  pub fn market_is_crypto_crypto(&self,venue:&str,base:&str,quote:&str)->bool{
   self.canonical_crypto(venue,base).is_some()&&self.canonical_crypto(venue,quote).is_some()
