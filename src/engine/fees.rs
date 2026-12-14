@@ -3,14 +3,18 @@ use rust_decimal::Decimal;
 use serde::{Deserialize,Serialize};
 use std::{collections::BTreeMap,fs,path::Path};
 
+fn unknown_confidence()->String{"unknown".into()}
+
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct FeeOverride{
  pub taker_rate:Option<Decimal>,pub fee_currency:Option<String>,
- pub verified:bool,pub effective_from_ms:Option<i64>,pub effective_to_ms:Option<i64>,
+ pub verified:bool,#[serde(default)]pub confidence:Option<String>,
+ pub effective_from_ms:Option<i64>,pub effective_to_ms:Option<i64>,
 }
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct FeeRecord{
  pub taker_rate:Option<Decimal>,pub maker_rate:Option<Decimal>,pub verified:bool,
+ #[serde(default="unknown_confidence")]pub confidence:String,
  pub fee_currency:String,pub account_tier:Option<String>,pub source:Option<String>,
  pub effective_from_ms:Option<i64>,pub effective_to_ms:Option<i64>,pub version:Option<String>,
  #[serde(default)]pub fee_rounding_increment:Option<Decimal>,
@@ -26,6 +30,7 @@ pub struct FeePolicy{
  pub rate:Decimal,pub fee_currency:String,pub rounding_increment:Option<Decimal>,
  pub minimum_fee:Option<Decimal>,pub third_token:Option<String>,
  pub third_token_per_quote:Option<Decimal>,pub available_fee_token:Option<Decimal>,
+ pub confidence:String,pub verified:bool,
 }
 #[derive(Clone,Debug)]
 pub struct FeeCharge{pub asset:String,pub amount:Decimal}
@@ -42,6 +47,7 @@ impl FeeRegistry{
    venues.insert(venue.clone(),FeeRecord{
     taker_rate:rate,maker_rate:v.get("maker_rate").and_then(|x|x.as_str()).and_then(|s|s.parse().ok()),
     verified:v.get("verified").and_then(|x|x.as_bool()).unwrap_or(false),
+    confidence:v.get("confidence").and_then(|x|x.as_str()).unwrap_or("unknown").into(),
     fee_currency:v.get("fee_currency").and_then(|x|x.as_str()).unwrap_or("output").into(),
     account_tier:v.get("account_tier").and_then(|x|x.as_str()).map(str::to_owned),
     source:v.get("source").and_then(|x|x.as_str()).map(str::to_owned),
@@ -51,17 +57,31 @@ impl FeeRegistry{
   }Ok(Self{venues})
  }
  pub fn resolve_taker(&self,venue:&str,market:&str,now_ms:i64,available_fee_token:Option<Decimal>)->Option<FeePolicy>{
+  self.resolve_taker_internal(venue,market,now_ms,available_fee_token,false)
+ }
+ /// Research mode accepts explicitly estimated schedules so candidate
+ /// opportunities remain visible. The returned policy carries confidence and
+ /// can never pass the paper/live risk gate unless it is verified.
+ pub fn resolve_taker_research(&self,venue:&str,market:&str,now_ms:i64,available_fee_token:Option<Decimal>)->Option<FeePolicy>{
+  self.resolve_taker_internal(venue,market,now_ms,available_fee_token,true)
+ }
+ fn resolve_taker_internal(&self,venue:&str,market:&str,now_ms:i64,available_fee_token:Option<Decimal>,allow_estimated:bool)->Option<FeePolicy>{
   let r=self.venues.get(venue)?;
-  let (rate,currency,verified,from,to)=if let Some(o)=r.market_overrides.get(market){
-   (o.taker_rate.or(r.taker_rate)?,o.fee_currency.clone().unwrap_or_else(||r.fee_currency.clone()),o.verified,o.effective_from_ms.or(r.effective_from_ms),o.effective_to_ms.or(r.effective_to_ms))
-  }else{(r.taker_rate?,r.fee_currency.clone(),r.verified,r.effective_from_ms,r.effective_to_ms)};
-  if !verified||rate<Decimal::ZERO||rate>=Decimal::ONE{return None;}
+  let (rate,currency,confidence,from,to)=if let Some(o)=r.market_overrides.get(market){
+   let confidence=if o.verified{"verified".to_string()}else{o.confidence.clone().unwrap_or_else(||"unknown".into())};
+   (o.taker_rate.or(r.taker_rate)?,o.fee_currency.clone().unwrap_or_else(||r.fee_currency.clone()),confidence,o.effective_from_ms.or(r.effective_from_ms),o.effective_to_ms.or(r.effective_to_ms))
+  }else{
+   let confidence=if r.verified{"verified".to_string()}else{r.confidence.clone()};
+   (r.taker_rate?,r.fee_currency.clone(),confidence,r.effective_from_ms,r.effective_to_ms)
+  };
+  let verified=confidence=="verified";
+  if (!verified&&!(allow_estimated&&confidence=="estimated"))||rate<Decimal::ZERO||rate>=Decimal::ONE{return None;}
   if from.is_some_and(|t|now_ms<t)||to.is_some_and(|t|now_ms>t){return None;}
   let third_token=r.third_token.clone().or_else(||if currency.to_ascii_lowercase().starts_with("third:"){currency.get(6..).map(str::to_owned)}else{None});
   if currency.to_ascii_lowercase().starts_with("third")&&(third_token.is_none()||r.third_token_per_quote.is_none()){return None;}
   Some(FeePolicy{rate,fee_currency:currency,rounding_increment:r.fee_rounding_increment,
    minimum_fee:r.minimum_fee,third_token,third_token_per_quote:r.third_token_per_quote,
-   available_fee_token})
+   available_fee_token,confidence,verified})
  }
  /// Compatibility for the original top-of-book prototype. The first full simulator
  /// only accepts output-asset fees; other fee currencies must use resolve_taker.
