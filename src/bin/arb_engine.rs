@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},str::FromStr};
 use arb14_exchange_sweep::engine::{
  Book,BookHealth,FeeRate,Level,MarketKey,VenueFee,assets::AssetRegistry,
- execution::MarketRules,fees::FeeRegistry,market_registry::MarketRegistry,direct::scan_direct,route::find_cycles,
+ fees::FeeRegistry,market_registry::MarketRegistry,direct::scan_direct,route::find_cycles,
  ripple::{RippleEngine,RippleConfig},treasury::Treasury,journal::{EventJournal,JournalEvent},
 };
 fn dec(v:&Value)->Result<Decimal>{Ok(Decimal::from_str(v.as_str().unwrap_or(&v.to_string()))?)}
@@ -57,13 +57,17 @@ fn main()->Result<()>{
  let books_path=args.get(1).map(String::as_str).unwrap_or("orderbooks.jsonl");
  let fee_path=args.get(2).map(String::as_str).unwrap_or("fee_registry.json");
  let treasury_path=args.get(3).map(String::as_str).unwrap_or("treasury.json");
- let asset_path=args.get(4).map(String::as_str).unwrap_or("asset_registry.jsonl");\n let market_path=args.get(5).map(String::as_str).unwrap_or("normalized_market_data/markets.jsonl");
+ let asset_path=args.get(4).map(String::as_str).unwrap_or("asset_registry.jsonl");
+ let market_path=args.get(5).map(String::as_str).unwrap_or("normalized_market_data/markets.jsonl");
  let now=chrono::Utc::now().timestamp_millis();
  let history=load_books(books_path)?;
  let mut latest:BTreeMap<(String,String),Book>=BTreeMap::new();
  for b in &history{latest.insert((b.market.venue.clone(),b.market.native_symbol.clone()),b.clone());}
  let assets=AssetRegistry::load_jsonl(asset_path)?;
- let books:Vec<Book>=latest.into_values().filter(|b|assets.market_is_crypto_crypto(&b.market.venue,&b.market.base,&b.market.quote)).collect();
+ let market_registry=MarketRegistry::load_jsonl(market_path)?;
+ let books:Vec<Book>=latest.into_values().filter(|b|
+  market_registry.eligible(&b.market.venue,&b.market.native_symbol)&&
+  assets.market_is_crypto_crypto(&b.market.venue,&b.market.base,&b.market.quote)).collect();
  let registry=FeeRegistry::load(fee_path)?;
  let mut fees=BTreeMap::new();
  for (venue,r) in &registry.venues{if let Some(rate)=registry.verified_taker(venue,now){
