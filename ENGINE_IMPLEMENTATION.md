@@ -15,10 +15,10 @@ This branch extends the existing project and preserves the successful REST colle
 
 ### market_collector
 
-The target remains 13 venues, but the current adapter coverage is 10:
+The target remains 13 venues, but the current adapter coverage is 11:
 - CCXT Pro multi-symbol: Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com.
-- Native multiplexed WebSocket: Kraken v2, Gate.io, CoinJar and BTC Markets.
-- Not yet started: Bitstamp, Coinbase and MEXC. These emit explicit capability faults until their dedicated multiplexed adapters are implemented.
+- Native multiplexed WebSocket: Kraken v2, Gate.io, Bitstamp, CoinJar and BTC Markets.
+- Not yet started: Coinbase and MEXC. These emit explicit capability faults until their dedicated multiplexed adapters are implemented.
 
 The collector writes:
 - data/live_events.jsonl — append-only raw normalised event journal, including separate exchange and local receive timestamps.
