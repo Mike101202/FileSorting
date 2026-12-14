@@ -1,0 +1,66 @@
+use anyhow::{Context,Result};
+use rust_decimal::Decimal;
+use serde_json::Value;
+use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},path::Path};
+use super::execution::MarketRules;
+
+#[derive(Clone,Debug)]
+pub struct MarketRecord{
+ pub venue:String,pub native_symbol:String,pub base:String,pub quote:String,
+ pub spot:bool,pub tradable:bool,pub status:String,pub rules:MarketRules,
+}
+#[derive(Clone,Debug,Default)]
+pub struct MarketRegistry{markets:BTreeMap<(String,String),MarketRecord>}
+fn find<'a>(v:&'a Value,keys:&[&str])->Option<&'a Value>{
+ if let Some(o)=v.as_object(){for k in keys{if let Some(x)=o.get(*k){if !x.is_null(){return Some(x);}}}
+  for x in o.values(){if let Some(y)=find(x,keys){return Some(y);}}}
+ if let Some(a)=v.as_array(){for x in a{if let Some(y)=find(x,keys){return Some(y);}}}None
+}
+fn s(v:&Value,keys:&[&str])->String{find(v,keys).and_then(|x|x.as_str().map(str::to_owned).or_else(||x.as_bool().map(|b|b.to_string()))).unwrap_or_default()}
+fn d(v:&Value,keys:&[&str])->Option<Decimal>{find(v,keys).and_then(|x|x.as_str().map(str::to_owned).or_else(||x.as_number().map(|n|n.to_string()))).and_then(|x|x.parse().ok())}
+fn venue(v:&str)->String{match v.to_ascii_lowercase().as_str(){"btc markets"|"btcmarkets"=>"btcmarkets".into(),"gate.io"|"gateio"=>"gate".into(),"crypto.com"|"cryptocom"=>"cryptocom".into(),x=>x.replace(' ',"").replace('.',"")}}
+fn is_spot(v:&Value)->bool{
+ let t=s(v,&["market_type","type","inst_type","instType","product_type","category"]).to_ascii_lowercase();
+ if t.is_empty(){return find(v,&["spot"]).and_then(Value::as_bool).unwrap_or(false);}
+ t=="spot"||t=="ccy_pair"||t=="spot trading"||t=="spot_market"
+}
+fn is_tradable(v:&Value)->(bool,String){
+ if let Some(x)=find(v,&["tradable","is_tradable","isTradingAllowed","isSpotTradingAllowed"]).and_then(Value::as_bool){
+  if !x{return(false,"explicit_false".into());}
+ }
+ let status=s(v,&["status","state","trading_status","trade_status","trading"]);
+ let st=status.to_ascii_lowercase();
+ let ok=if st.is_empty(){find(v,&["enabled","enableTrading"]).and_then(Value::as_bool).unwrap_or(false)}
+ else{matches!(st.as_str(),"trading"|"enabled"|"online"|"live"|"tradable"|"active")};
+ (ok,status)
+}
+impl MarketRegistry{
+ pub fn load_jsonl(path:impl AsRef<Path>)->Result<Self>{
+  let f=File::open(path.as_ref()).with_context(||format!("open market registry {}",path.as_ref().display()))?;
+  let mut out=Self::default();
+  for (i,line) in BufReader::new(f).lines().enumerate(){let line=line?;if line.trim().is_empty(){continue;}
+   let v:Value=serde_json::from_str(&line).with_context(||format!("market registry line {}",i+1))?;
+   let ex=s(&v,&["exchange","venue"]);let symbol=s(&v,&["native_symbol","exchange_symbol","symbol","market_id","marketId","id"]);
+   let base=s(&v,&["base","base_asset","baseAsset","base_coin","baseCoin","base_currency"]);
+   let quote=s(&v,&["quote","quote_asset","quoteAsset","quote_coin","quoteCoin","quote_currency"]);
+   if ex.is_empty()||symbol.is_empty()||base.is_empty()||quote.is_empty(){continue;}
+   let (tradable,status)=is_tradable(&v);
+   let rules=MarketRules{
+    amount_step:d(&v,&["amount_step","stepSize","base_increment","baseIncrement","baseSizePrecision","qty_tick_size","qtyStep"]),
+    price_tick:d(&v,&["price_tick","tickSize","price_increment","priceIncrement","tick_size","price_tick_size"]),
+    min_amount:d(&v,&["min_amount","minQty","base_min_size","baseMinSize","minOrderQty","ordermin","minSz","minOrderAmount"]),
+    min_cost:d(&v,&["min_cost","minNotional","minFunds","quote_min_size","minOrderAmt","costmin","min_quote_amount","min_order_value"]),
+    max_amount:d(&v,&["max_amount","maxQty","base_max_size","baseMaxSize","maxOrderQty","maxSz"]),
+    max_cost:d(&v,&["max_cost","maxNotional","maxFunds","quote_max_size","maxOrderAmt","max_quote_amount"]),
+   };
+   let rec=MarketRecord{venue:venue(&ex),native_symbol:symbol.clone(),base,quote,spot:is_spot(&v),tradable,status,rules};
+   out.markets.insert((rec.venue.clone(),symbol),rec);
+  }Ok(out)
+ }
+ pub fn get(&self,venue:&str,symbol:&str)->Option<&MarketRecord>{self.markets.get(&(venue.into(),symbol.into()))}
+ pub fn eligible(&self,venue:&str,symbol:&str)->bool{self.get(venue,symbol).map(|m|m.spot&&m.tradable).unwrap_or(false)}
+ pub fn rules_map(&self)->BTreeMap<(String,String),MarketRules>{
+  self.markets.iter().filter(|(_,m)|m.spot&&m.tradable).map(|(k,m)|(k.clone(),m.rules.clone())).collect()
+ }
+ pub fn len(&self)->usize{self.markets.len()}
+}
