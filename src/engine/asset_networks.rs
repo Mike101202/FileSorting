@@ -147,9 +147,14 @@ impl AssetNetworkRegistry {
         for source in &self.records {
             if source.withdraw_enabled != Some(true) { continue; }
             let Some(network) = source.network.as_deref().filter(|s| !s.is_empty()) else { continue; };
-            let Some(fee) = source.withdrawal_fee else { continue; };
-            let Some(minimum) = source.minimum_withdrawal else { continue; };
             let Some(canonical) = assets.canonical_crypto(&source.venue, &source.asset_code) else { continue; };
+            let source_scale = assets.get(&source.venue, &source.asset_code)
+                .map(|mapping| mapping.unit_scale).unwrap_or(Decimal::ONE);
+            // Network fees and limits arrive in exchange-native asset units;
+            // transfer edges in the route graph use canonical asset units.
+            let Some(fee) = source.withdrawal_fee.map(|value| value * source_scale) else { continue; };
+            let Some(minimum) = source.minimum_withdrawal.map(|value| value * source_scale) else { continue; };
+            let maximum = source.maximum_withdrawal.map(|value| value * source_scale);
             for destination in self.records.iter().filter(|candidate| {
                 candidate.venue != source.venue
                     && candidate.deposit_enabled == Some(true)
@@ -169,7 +174,7 @@ impl AssetNetworkRegistry {
                     network: network.into(),
                     withdrawal_fee: fee,
                     minimum,
-                    maximum: source.maximum_withdrawal,
+                    maximum,
                     estimated_seconds: source.processing_time_seconds.unwrap_or(0),
                     enabled: true,
                     verified: true,
