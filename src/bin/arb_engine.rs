@@ -15,6 +15,7 @@ use std::{
 use tokio::sync::mpsc;
 
 use arb14_exchange_sweep::engine::{
+    asset_networks::AssetNetworkRegistry,
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
     direct::scan_direct,
@@ -45,6 +46,18 @@ fn append_jsonl<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     serde_json::to_writer(&mut file, value)?;
     file.write_all(b"\n")?;
     file.flush()?;
+    Ok(())
+}
+
+
+fn replace_jsonl<T: Serialize>(path: &Path, values: &[T]) -> Result<()> {
+    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+    let mut bytes = Vec::new();
+    for value in values {
+        serde_json::to_writer(&mut bytes, value)?;
+        bytes.push(b'\n');
+    }
+    fs::write(path, bytes)?;
     Ok(())
 }
 
@@ -308,6 +321,27 @@ async fn main() -> Result<()> {
     let assets = AssetRegistry::load_jsonl(&asset_path)
         .with_context(|| format!("asset registry unavailable at {}; ticker-only matches must remain unverified", asset_path.display()))?;
     let fees = if fee_path.exists() { FeeRegistry::load(&fee_path)? } else { FeeRegistry::default() };
+
+    // Network metadata is deliberately separate from trading asset identity.
+    // It can describe withdrawal/deposit paths, but only a separately verified
+    // canonical identity plus matching chain/contract enables a transfer edge.
+    let default_metadata = root.join("asset_metadata_20261214_033555.jsonl");
+    let nested_metadata = root.join("asset_metadata/asset_metadata_20261214_033555.jsonl");
+    let metadata_path = env::var_os("ARB_ASSET_METADATA").map(PathBuf::from)
+        .unwrap_or_else(|| if default_metadata.exists() { default_metadata } else { nested_metadata });
+    if metadata_path.exists() {
+        let network_registry = AssetNetworkRegistry::load_jsonl(&metadata_path)?;
+        let transfer_routes = network_registry.verified_transfer_routes(&assets);
+        replace_jsonl(&root.join("data/transfer/asset_network_inventory.jsonl"), &network_registry.records)?;
+        replace_jsonl(&root.join("data/transfer/verified_transfer_routes.jsonl"), &transfer_routes)?;
+        eprintln!(
+            "Asset network metadata loaded: {} records; {} verified transfer routes. Source: {}",
+            network_registry.records.len(), transfer_routes.len(), metadata_path.display()
+        );
+    } else {
+        eprintln!("Asset network metadata not found at {}; set ARB_ASSET_METADATA to enable transfer-network analysis.", metadata_path.display());
+    }
+
     let treasury = load_treasury(&treasury_path)?;
     let control = load_trade_control(&control_path);
     let rules = markets.rules_map();
