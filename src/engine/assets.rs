@@ -1,9 +1,8 @@
 use anyhow::{Context,Result};
+use rust_decimal::Decimal;
 use serde::{Deserialize,Serialize};
 use std::{collections::BTreeMap,fs::File,io::{BufRead,BufReader},path::Path};
-use rust_decimal::Decimal;
 fn one()->Decimal{Decimal::ONE}
-
 #[derive(Clone,Debug,Eq,PartialEq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum AssetClass{Crypto,Stablecoin,Fiat,Tokenized,Unknown}
@@ -11,6 +10,7 @@ pub enum AssetClass{Crypto,Stablecoin,Fiat,Tokenized,Unknown}
 pub struct AssetMapping{
  pub venue:String,pub exchange_asset_code:String,pub canonical_asset:String,
  pub asset_class:AssetClass,pub identity_verified:bool,
+ #[serde(default="one")] pub unit_scale:Decimal,
  pub contract_address:Option<String>,pub chain:Option<String>,
 }
 #[derive(Clone,Debug,Default)]
