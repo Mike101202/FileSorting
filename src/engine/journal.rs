@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs::{File, OpenOptions}, io::{BufRead, BufReader, Write}, path::Path};
+use std::{fs::{File, OpenOptions}, io::{BufRead, BufReader, Read, Seek, SeekFrom, Write}, path::Path};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JournalEvent {
@@ -20,7 +20,31 @@ pub struct EventJournal { file: File }
 impl EventJournal {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         if let Some(parent) = path.as_ref().parent() { std::fs::create_dir_all(parent)?; }
-        let file = OpenOptions::new().create(true).append(true).open(path)?;
+        let mut file = OpenOptions::new().create(true).append(true).read(true).open(path)?;
+        // A process crash can leave one incomplete trailing JSONL record. Drop
+        // only that partial tail before appending; all newline-terminated events
+        // remain immutable and replayable.
+        let mut position = file.metadata()?.len();
+        if position > 0 {
+            file.seek(SeekFrom::End(-1))?;
+            let mut last = [0u8; 1];
+            file.read_exact(&mut last)?;
+            if last[0] != b'\\n' {
+                let mut truncate_to = 0u64;
+                while position > 0 {
+                    let start = position.saturating_sub(8192);
+                    file.seek(SeekFrom::Start(start))?;
+                    let mut chunk = vec![0u8; (position - start) as usize];
+                    file.read_exact(&mut chunk)?;
+                    if let Some(index) = chunk.iter().rposition(|byte| *byte == b'\\n') {
+                        truncate_to = start + index as u64 + 1;
+                        break;
+                    }
+                    position = start;
+                }
+                file.set_len(truncate_to)?;
+            }
+        }
         Ok(Self { file })
     }
     pub fn append(&mut self, event: &JournalEvent) -> Result<()> {
