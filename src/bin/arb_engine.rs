@@ -336,15 +336,20 @@ async fn main() -> Result<()> {
     let canonical_market_path = root.join("normalized_market_data/markets.jsonl");
     let legacy_market_path = root.join("normalized_market_data/market_eligibility.jsonl");
     let market_path = if canonical_market_path.exists() { canonical_market_path } else { legacy_market_path };
-    let asset_path = root.join("normalized_market_data/exchange_asset_registry.jsonl");
+    // Keep the exchange-code inventory used for feed filtering separate from
+    // the curated, identity-verified registry used for cross-venue comparisons.
+    let feed_asset_path = root.join("normalized_market_data/exchange_asset_registry.jsonl");
+    let asset_path = root.join("asset_registry.jsonl");
     let fee_path = root.join("config/fees.json");
     let treasury_path = root.join("config/treasury.json");
     let control_path = root.join("config/trade_control.json");
 
     let markets = MarketRegistry::load_jsonl(&market_path)
         .with_context(|| format!("market catalogue unavailable at {}; retain the existing normalized JSONL data beside the project", market_path.display()))?;
+    let feed_assets = AssetRegistry::load_jsonl(&feed_asset_path)
+        .with_context(|| format!("exchange asset inventory unavailable at {}", feed_asset_path.display()))?;
     let assets = AssetRegistry::load_jsonl(&asset_path)
-        .with_context(|| format!("asset registry unavailable at {}; ticker-only matches must remain unverified", asset_path.display()))?;
+        .with_context(|| format!("curated identity registry unavailable at {}; ticker-only matches must remain unverified", asset_path.display()))?;
     let fees = if fee_path.exists() { FeeRegistry::load(&fee_path)? } else { FeeRegistry::default() };
 
     // Network metadata is deliberately separate from trading asset identity.
@@ -433,12 +438,12 @@ async fn main() -> Result<()> {
 
     // Independent venue tasks: a failure or reconnect at one exchange does not
     // stop the other feeds. Each adapter owns its own connection lifecycle.
-    let ccxt_tasks = launch_ccxt_feeds(&markets, &assets, tx.clone());
-    let native_tasks = launch_native_feeds(&markets, &assets, tx.clone());
+    let ccxt_tasks = launch_ccxt_feeds(&markets, &feed_assets, tx.clone());
+    let native_tasks = launch_native_feeds(&markets, &feed_assets, tx.clone());
     drop(tx);
 
     let subscriptions: usize = arb14_exchange_sweep::engine::planned_venues().iter()
-        .map(|v| markets.subscriptions_for_venue(v.id, &assets).len()).sum();
+        .map(|v| markets.subscriptions_for_venue(v.id, &feed_assets).len()).sum();
     eprintln!(
         "ARB engine started: {} market records, {} non-fiat crypto/crypto subscriptions, {} venue feed tasks ({} CCXT, {} native). Mode={:?}; live order placement is disabled.",
         markets.len(), subscriptions, ccxt_tasks.len() + native_tasks.len(),
