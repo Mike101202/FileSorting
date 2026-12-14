@@ -115,7 +115,7 @@ async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEv
     let seq=v["snapshotId"].as_u64().or_else(||v["snapshotId"].as_str().and_then(|s|s.parse().ok()))
       .ok_or_else(||fault(venue,"sequence","missing snapshotId"))?;
     let received=timestamp(&v["timestamp"]);
-    if v["snapshot"].as_bool()==Some(true)||!local.contains_key(id){
+    if v["snapshot"].as_bool()==Some(true){
      let bids_vec=levels(&v["bids"]);let asks_vec=levels(&v["asks"]);
      let bids:BTreeMap<Decimal,Decimal>=bids_vec.iter().map(|l|(l.price,l.amount)).collect();
      let asks:BTreeMap<Decimal,Decimal>=asks_vec.iter().map(|l|(l.price,l.amount)).collect();
@@ -125,6 +125,7 @@ async fn btcmarkets_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEv
      tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:Some(received),complete,checksum_valid:true}).await
       .map_err(|e|fault(venue,"event_channel",e))?;
     }else{
+     if !local.contains_key(id){return Err(fault(venue,"snapshot_missing",format!("incremental update before snapshot for {id}")));}
      let Some((bids,asks,previous))=local.get_mut(id)else{continue;};
      if seq<=*previous{continue;}
      let bid_updates=updates(&v["bids"]);let ask_updates=updates(&v["asks"]);
