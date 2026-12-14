@@ -15,10 +15,10 @@ pub struct FeeVariance{
  pub difference:Option<Decimal>,pub currency_match:bool,pub status:String,
 }
 #[derive(Default)]
-pub struct FillLedger{seen:BTreeSet<(String,String)>}
+pub struct FillLedger{seen:BTreeSet<(String,String,String)>}
 impl FillLedger{
  pub fn ingest(&mut self,fill:&ObservedFill)->Option<FeeVariance>{
-  if !self.seen.insert((fill.venue.clone(),fill.trade_id.clone())){return None;}
+  if !self.seen.insert((fill.venue.clone(),fill.account.clone(),fill.trade_id.clone())){return None;}
   let currency_match=fill.expected_fee_currency.as_deref().map(|x|x==fill.actual_fee_currency).unwrap_or(false);
   let difference=fill.expected_fee.map(|e|fill.actual_fee-e);
   let status=if fill.expected_fee.is_none(){"no_expected_fee"}
