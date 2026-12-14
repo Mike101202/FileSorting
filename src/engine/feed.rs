@@ -26,13 +26,25 @@ impl BookStore{
   let key=book.market.clone();self.meta.insert(key.clone(),BookMeta{exchange_ts_ms,complete,checksum_valid,last_sync_ms:book.received_at_ms});
   self.books.insert(key,book);Ok(())
  }
+ /// Apply a delta transactionally. A malformed update must never leave partially
+ /// mutated depth available to downstream consumers. On failure the previous
+ /// levels are retained but the book is marked Recovering and excluded from scans.
  pub fn delta(&mut self,market:&MarketKey,received_at_ms:i64,exchange_ts_ms:Option<i64>,sequence:Option<u64>,previous_sequence:Option<u64>,bids:&[LevelUpdate],asks:&[LevelUpdate],checksum_valid:bool)->Result<(),String>{
-  let book=self.books.get_mut(market).ok_or("delta received before snapshot")?;
-  let gap=match (book.sequence,previous_sequence,sequence){(Some(current),Some(prev),Some(next))=>prev!=current||next<=current,_=>false};
-  if gap||!checksum_valid{book.health=BookHealth::Recovering;return Err(if gap{"sequence gap; REST resynchronisation required"}else{"checksum failure; REST resynchronisation required"}.into());}
-  apply(&mut book.bids,bids,true);apply(&mut book.asks,asks,false);
-  book.sequence=sequence.or(book.sequence);book.received_at_ms=received_at_ms;
-  if let Err(e)=book.validate(i64::MAX,received_at_ms){book.health=BookHealth::Recovering;return Err(e);}
+  let current=self.books.get(market).ok_or("delta received before snapshot")?;
+  if current.health!=BookHealth::Online{return Err("book is not online; fresh snapshot required".into());}
+  let gap=match (current.sequence,previous_sequence,sequence){(Some(current),Some(prev),Some(next))=>prev!=current||next<=current,_=>false};
+  if gap||!checksum_valid{
+   if let Some(book)=self.books.get_mut(market){book.health=BookHealth::Recovering;}
+   return Err(if gap{"sequence gap; REST resynchronisation required"}else{"checksum failure; REST resynchronisation required"}.into());
+  }
+  let mut next=current.clone();
+  apply(&mut next.bids,bids,true);apply(&mut next.asks,asks,false);
+  next.sequence=sequence.or(next.sequence);next.received_at_ms=received_at_ms;
+  if let Err(e)=next.validate(i64::MAX,received_at_ms){
+   if let Some(book)=self.books.get_mut(market){book.health=BookHealth::Recovering;}
+   return Err(format!("delta rejected; fresh snapshot required: {e}"));
+  }
+  self.books.insert(market.clone(),next);
   if let Some(m)=self.meta.get_mut(market){m.exchange_ts_ms=exchange_ts_ms;m.checksum_valid=checksum_valid;m.last_sync_ms=received_at_ms;}
   Ok(())
  }
@@ -64,5 +76,35 @@ pub async fn supervise<A:ExchangeAdapter+'static>(mut adapter:A,tx:mpsc::Sender<
    Err(e)=>{let _=tx.send(MarketEvent::Fault{venue:venue.clone(),category:e.category,detail:e.detail,received_at_ms:chrono::Utc::now().timestamp_millis()}).await;}
   }
   tokio::time::sleep(delay).await;delay=(delay*2).min(Duration::from_secs(30));
+ }
+}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ use crate::engine::{Book,BookHealth,Level,MarketKey};
+ fn sample()->Book{Book{market:MarketKey{venue:"test".into(),native_symbol:"BTC/USD".into(),base:"BTC".into(),quote:"USD".into()},
+  bids:vec![Level{price:Decimal::new(99,0),amount:Decimal::ONE}],
+  asks:vec![Level{price:Decimal::new(101,0),amount:Decimal::ONE}],received_at_ms:1,sequence:Some(10),health:BookHealth::Online}}
+ #[test]
+ fn invalid_delta_keeps_last_valid_depth_and_quarantines_book(){
+  let mut store=BookStore::default();let book=sample();let key=book.market.clone();
+  store.snapshot(book,None,true,true).unwrap();
+  let result=store.delta(&key,2,None,Some(11),Some(10),
+   &[LevelUpdate{price:Decimal::new(102,0),amount:Decimal::ONE}],
+   &[LevelUpdate{price:Decimal::new(98,0),amount:Decimal::ONE}],true);
+  assert!(result.is_err());
+  let stored=store.get(&key).unwrap();
+  assert_eq!(stored.bids[0].price,Decimal::new(99,0));
+  assert_eq!(stored.asks[0].price,Decimal::new(101,0));
+  assert_eq!(stored.health,BookHealth::Recovering);
+ }
+ #[test]
+ fn sequence_gap_requires_new_snapshot(){
+  let mut store=BookStore::default();let book=sample();let key=book.market.clone();
+  store.snapshot(book,None,true,true).unwrap();
+  assert!(store.delta(&key,2,None,Some(12),Some(9),&[],&[],true).is_err());
+  assert_eq!(store.get(&key).unwrap().health,BookHealth::Recovering);
+  assert!(store.delta(&key,3,None,Some(13),Some(12),&[],&[],true).is_err());
  }
 }
