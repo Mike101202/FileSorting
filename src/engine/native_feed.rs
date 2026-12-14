@@ -281,7 +281,7 @@ async fn coinbase_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEven
  let products:Vec<String>=lookup.keys().cloned().collect();
  let subscribe=json!({"type":"subscribe","product_ids":products,"channels":["level2","heartbeats"]});
  write.send(Message::Text(subscribe.to_string().into())).await.map_err(|e|fault(venue,"subscribe",e))?;
- let mut local:BTreeMap<String,(BTreeMap<Decimal,Decimal>,BTreeMap<Decimal,Decimal>)>=BTreeMap::new();
+ let mut local:BTreeMap<String,(BTreeMap<Decimal,Decimal>,BTreeMap<Decimal,Decimal>,u64)>=BTreeMap::new();
  loop{
   let Some(msg)=read.next().await else{return Err(fault(venue,"disconnect","socket closed"));};
   match msg.map_err(|e|fault(venue,"read",e))?{
@@ -299,14 +299,22 @@ async fn coinbase_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEven
     let received=Utc::now().timestamp_millis();
     let exchange_ts=v["time"].as_str().map(|s|timestamp(&Value::String(s.to_string())));
     if kind=="snapshot"{
+     let sequence=v["sequence"].as_u64().or_else(||v["sequence"].as_str().and_then(|s|s.parse().ok()))
+      .ok_or_else(||fault(venue,"sequence","Coinbase snapshot has no sequence"))?;
      let bids=level_map(&v["bids"]);let asks=level_map(&v["asks"]);
      let book=coinjar_book(market,&bids,&asks,received);
      book.validate(2_000,received).map_err(|e|fault(venue,"invalid_snapshot",format!("{product}: {e}")))?;
-     local.insert(product.to_string(),(bids,asks));
+     local.insert(product.to_string(),(bids,asks,sequence));
      tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:exchange_ts,complete:true,checksum_valid:true,raw_payload:Some(v.clone())}).await
       .map_err(|e|fault(venue,"event_channel",e))?;
     }else if kind=="l2update"{
-     let Some((bids,asks))=local.get_mut(product)else{return Err(fault(venue,"update_before_snapshot",product));};
+     let sequence=v["sequence"].as_u64().or_else(||v["sequence"].as_str().and_then(|s|s.parse().ok()))
+      .ok_or_else(||fault(venue,"sequence","Coinbase update has no sequence"))?;
+     let Some((bids,asks,previous))=local.get_mut(product)else{return Err(fault(venue,"update_before_snapshot",product));};
+     if sequence<=*previous{continue;}
+     if sequence!=previous.saturating_add(1){
+      return Err(fault(venue,"sequence_gap",format!("{product}: expected {}, received {}",previous.saturating_add(1),sequence)));
+     }
      let mut bid_updates=Vec::new();let mut ask_updates=Vec::new();
      for change in v["changes"].as_array().into_iter().flatten(){
       let Some(parts)=change.as_array()else{continue;};
@@ -317,8 +325,9 @@ async fn coinbase_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEven
      apply_map(bids,&bid_updates);apply_map(asks,&ask_updates);
      let book=coinjar_book(market,bids,asks,received);
      book.validate(2_000,received).map_err(|e|fault(venue,"invalid_delta",format!("{product}: {e}")))?;
+     let prev=*previous;*previous=sequence;
      tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:exchange_ts,received_at_ms:received,
-      sequence:None,previous_sequence:None,bids:bid_updates,asks:ask_updates,checksum_valid:true,raw_payload:Some(v.clone())}).await
+      sequence:Some(sequence),previous_sequence:Some(prev),bids:bid_updates,asks:ask_updates,checksum_valid:true,raw_payload:Some(v.clone())}).await
       .map_err(|e|fault(venue,"event_channel",e))?;
     }
    }
