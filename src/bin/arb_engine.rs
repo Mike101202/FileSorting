@@ -34,7 +34,7 @@ use arb14_exchange_sweep::engine::{
     route::{find_cycles, find_multi_venue_routes},
     transfer::TransferRoute,
     reconcile::{FillLedger, ObservedFill},
-    treasury::Treasury,
+    treasury::{Balance, Treasury},
     Book, BookHealth, Level, MarketKey,
 };
 
@@ -416,6 +416,33 @@ fn fee_token_balance(fees: &FeeRegistry, treasury: &Treasury, venue: &str) -> Op
         })
     })?;
     Some(treasury.available(venue, &token))
+}
+
+
+fn depth_research_treasury(books: &[Book], fraction: Decimal, now_ms: i64) -> Treasury {
+    let mut treasury = Treasury::default();
+    for book in books {
+        let quote_capacity = book.asks.iter().map(|level| level.price * level.amount)
+            .sum::<Decimal>() * fraction;
+        let base_capacity = book.bids.iter().map(|level| level.amount)
+            .sum::<Decimal>() * fraction;
+        for (asset, amount) in [(&book.market.quote, quote_capacity), (&book.market.base, base_capacity)] {
+            if amount <= Decimal::ZERO { continue; }
+            let key = format!("{}|{}", book.market.venue, asset);
+            let balance = treasury.balances.entry(key).or_insert(Balance {
+                total: Decimal::ZERO, available: Decimal::ZERO, reserved: Decimal::ZERO,
+                in_flight: Decimal::ZERO, updated_at_ms: now_ms,
+            });
+            // Multiple native symbols can alias the same pair. Use the largest
+            // visible capacity rather than double-counting duplicate books.
+            if amount > balance.available {
+                balance.total = amount;
+                balance.available = amount;
+                balance.updated_at_ms = now_ms;
+            }
+        }
+    }
+    treasury
 }
 
 fn append_direct_opportunities(
