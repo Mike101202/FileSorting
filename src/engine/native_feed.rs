@@ -30,6 +30,24 @@ fn fault(venue:&str,category:&str,e:impl ToString)->AdapterFault{
  AdapterFault{venue:venue.into(),category:category.into(),detail:e.to_string()}
 }
 
+fn level_map(v:&Value)->BTreeMap<Decimal,Decimal>{
+ let mut out=BTreeMap::new();
+ for row in v.as_array().into_iter().flatten(){
+  let Some(pair)=row.as_array()else{continue;};
+  let (Some(price),Some(amount))=(pair.first().and_then(dec),pair.get(1).and_then(dec))else{continue;};
+  if amount>Decimal::ZERO{out.insert(price,amount);}
+ }
+ out
+}
+fn ordered_levels(map:&BTreeMap<Decimal,Decimal>,descending:bool)->Vec<Level>{
+ if descending{map.iter().rev().map(|(price,amount)|Level{price:*price,amount:*amount}).collect()}
+ else{map.iter().map(|(price,amount)|Level{price:*price,amount:*amount}).collect()}
+}
+fn coinjar_book(market:&MarketKey,bids:&BTreeMap<Decimal,Decimal>,asks:&BTreeMap<Decimal,Decimal>,received:i64)->Book{
+ Book{market:market.clone(),bids:ordered_levels(bids,true),asks:ordered_levels(asks,false),
+  received_at_ms:received,sequence:None,health:BookHealth::Online}
+}
+
 async fn coinjar_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>)->std::result::Result<(),AdapterFault>{
  let venue="coinjar";
  let lookup:BTreeMap<String,MarketKey>=subs.iter().map(|s|(format!("native_book:{}",s.market.native_symbol.chars().filter(|c|c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase()),s.market.clone())).collect();
@@ -37,6 +55,7 @@ async fn coinjar_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent
  let (socket,_)=connect_async("wss://feed.exchange.coinjar.com/socket/websocket").await.map_err(|e|fault(venue,"connect",e))?;
  let (mut write,mut read)=socket.split();
  let mut ref_id=1u64;
+ let mut local:BTreeMap<String,(BTreeMap<Decimal,Decimal>,BTreeMap<Decimal,Decimal>)>=BTreeMap::new();
  for topic in lookup.keys(){
   let msg=json!({"topic":topic,"event":"phx_join","payload":{},"ref":ref_id});
   write.send(Message::Text(msg.to_string().into())).await.map_err(|e|fault(venue,"subscribe",e))?;
@@ -62,14 +81,24 @@ async fn coinjar_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent
       let payload=&v["payload"];
       let received=Utc::now().timestamp_millis();
       if event=="init"||event=="snapshot"{
-       let book=Book{market:market.clone(),bids:levels(&payload["bids"]),asks:levels(&payload["asks"]),
-        received_at_ms:received,sequence:None,health:BookHealth::Online};
+       let bids=level_map(&payload["bids"]);let asks=level_map(&payload["asks"]);
+       let book=coinjar_book(market,&bids,&asks,received);
+       if let Err(error)=book.validate(2_000,received){return Err(fault(venue,"invalid_snapshot",error));}
        let complete=!book.bids.is_empty()&&!book.asks.is_empty();
+       if !complete{return Err(fault(venue,"incomplete_snapshot",topic));}
+       local.insert(topic.to_string(),(bids,asks));
        tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:None,complete,checksum_valid:true,raw_payload:Some(v.clone())}).await
         .map_err(|e|fault(venue,"event_channel",e))?;
       }else if event=="update"{
-       let _=tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:None,received_at_ms:received,
-        sequence:None,previous_sequence:None,bids:updates(&payload["bids"]),asks:updates(&payload["asks"]),checksum_valid:true,raw_payload:Some(v.clone())}).await
+       let bid_updates=updates(&payload["bids"]);let ask_updates=updates(&payload["asks"]);
+       let Some((local_bids,local_asks))=local.get_mut(topic)else{
+        return Err(fault(venue,"update_before_snapshot",topic));
+       };
+       apply_map(local_bids,&bid_updates);apply_map(local_asks,&ask_updates);
+       let book=coinjar_book(market,local_bids,local_asks,received);
+       if let Err(error)=book.validate(2_000,received){return Err(fault(venue,"invalid_delta",error));}
+       tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:None,received_at_ms:received,
+        sequence:None,previous_sequence:None,bids:bid_updates,asks:ask_updates,checksum_valid:true,raw_payload:Some(v.clone())}).await
         .map_err(|e|fault(venue,"event_channel",e))?;
       }
      }
