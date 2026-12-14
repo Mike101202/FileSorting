@@ -195,3 +195,24 @@ pub fn launch_native_feeds(markets:&MarketRegistry,assets:&AssetRegistry,tx:mpsc
  if !btcmarkets.is_empty(){handles.push(tokio::spawn(supervise_native("btcmarkets".into(),btcmarkets,tx.clone(),btcmarkets_stream)));}
  handles
 }
+
+
+#[cfg(test)]
+mod btcmarkets_checksum_tests {
+ use super::btc_checksum;
+ use rust_decimal::Decimal;
+ use std::collections::BTreeMap;
+ fn d(s:&str)->Decimal{s.parse().unwrap()}
+ #[test]
+ fn matches_published_btc_markets_checksum_vector(){
+  let bids=BTreeMap::from([(d("0.99"),d("1"))]);
+  let asks=BTreeMap::from([(d("1.01"),d("2"))]);
+  assert_eq!(btc_checksum(&bids,&asks),2_111_165_642);
+ }
+ #[test]
+ fn preserves_exchange_decimal_scale_in_checksum_input(){
+  let bids=BTreeMap::from([(d("0.396"),d("51.0")),(d("0.3958"),d("18570.0"))]);
+  let asks=BTreeMap::from([(d("0.3965"),d("44149.815")),(d("0.3967"),d("16000.0"))]);
+  assert_eq!(btc_checksum(&bids,&asks),2_254_383_345);
+ }
+}
