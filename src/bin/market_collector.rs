@@ -44,7 +44,7 @@ async fn main()->Result<()>{
  ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
  println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}",
   tasks.len(),markets.len(),assets.len(),channel_capacity);
- println!("Feed health: CCXT multiplexed feeds cover Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX; MEXC uses one CCXT Pro stream per market. Native feeds cover Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar and BTC Markets. MEXC per-market connection scaling remains provisional.");
+ println!("Feed health: CCXT multiplexed feeds cover Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native feeds cover Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC (Protobuf depth, up to 30 markets per connection).");
  loop {
   tokio::select! {
    event=rx.recv()=>{
