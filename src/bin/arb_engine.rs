@@ -34,7 +34,7 @@ use arb14_exchange_sweep::engine::{
     route::{find_cycles, find_multi_venue_routes},
     transfer::TransferRoute,
     reconcile::{CircuitResetEvent, FillLedger, ObservedFill},
-    treasury::{Balance, Treasury},
+    treasury::{Balance, InventoryDeltaLedger, Treasury},
     Book, BookHealth, Level, MarketKey,
 };
 
@@ -469,6 +469,9 @@ fn process_observed_fills(
     output_path: &Path,
     feedback_path: &Path,
     blocked_markets: &Arc<RwLock<BTreeSet<(String, String)>>>,
+    inventory: &mut InventoryDeltaLedger,
+    inventory_movements_path: &Path,
+    inventory_snapshot_path: &Path,
 ) -> Result<()> {
     for mut fill in fills {
         populate_expected_fill_fee(&mut fill, fees, markets);
@@ -486,6 +489,18 @@ fn process_observed_fills(
                 );
             }
             append_jsonl(feedback_path, &event)?;
+            if let Some(market) = markets.get(&venue_id(&fill.venue), &fill.market) {
+                let movement = inventory.apply_fill(
+                    &fill.venue, &fill.account, &fill.trade_id, &fill.market, &fill.side,
+                    &market.base, &market.quote, fill.quantity, fill.price,
+                    fill.actual_fee, &fill.actual_fee_currency, fill.received_at_ms,
+                )?;
+                append_jsonl(inventory_movements_path, &movement)?;
+                fs::write(inventory_snapshot_path, serde_json::to_vec_pretty(inventory)?)?;
+            } else {
+                eprintln!("INVENTORY WARNING: no market metadata for {} {}; fill {} not applied to inventory deltas",
+                    fill.venue, fill.market, fill.trade_id);
+            }
         }
     }
     Ok(())
@@ -507,6 +522,9 @@ fn launch_fill_reconciler(
     if let Some(parent) = feedback_path.parent() { fs::create_dir_all(parent)?; }
     File::create(&feedback_path)?;
 
+    let inventory_movements_path = feedback_path.with_file_name("inventory_movements.jsonl");
+    let inventory_snapshot_path = feedback_path.with_file_name("inventory_deltas.json");
+    OpenOptions::new().create(true).append(true).open(&inventory_movements_path)?;
     let reset_path = feedback_path.with_file_name("circuit_breaker_resets.jsonl");
     let reset_audit_path = feedback_path.with_file_name("circuit_breaker_reset_audit.jsonl");
     OpenOptions::new().create(true).append(true).open(&reset_path)?;
@@ -514,6 +532,7 @@ fn launch_fill_reconciler(
     let mut tail = JsonlTail::open(&input_path)?;
     let mut ledger = FillLedger::default();
     let mut feedback = arb14_exchange_sweep::engine::reconcile::CostFeedbackEngine::default();
+    let mut inventory = InventoryDeltaLedger::default();
 
     // Complete historical replay synchronously before the opportunity scanner
     // starts. This prevents a brief startup window in which known-bad markets
@@ -522,6 +541,7 @@ fn launch_fill_reconciler(
     process_observed_fills(
         historical_fills, &mut ledger, &mut feedback, &fees, &markets,
         &output_path, &feedback_path, &blocked_markets,
+        &mut inventory, &inventory_movements_path, &inventory_snapshot_path,
     )?;
     let historical_resets = reset_tail.read_new::<CircuitResetEvent>()?;
     apply_circuit_resets(historical_resets, &mut feedback, &blocked_markets, &reset_audit_path)?;
@@ -543,6 +563,7 @@ fn launch_fill_reconciler(
                     if let Err(error) = process_observed_fills(
                         fills, &mut ledger, &mut feedback, &fees, &markets,
                         &output_path, &feedback_path, &blocked_markets,
+                        &mut inventory, &inventory_movements_path, &inventory_snapshot_path,
                     ) {
                         eprintln!("Trade-history reconciliation failed: {error}");
                     }
