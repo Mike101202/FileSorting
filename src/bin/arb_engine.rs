@@ -485,7 +485,7 @@ fn process_observed_fills(
                 &fill.venue, &fill.account, &fill.trade_id, &fill.market, &fill.side,
                 &market.base, &market.quote, fill.quantity, fill.price,
                 fill.actual_fee, &fill.actual_fee_currency, fill.received_at_ms,
-            )?;
+            ).map_err(anyhow::Error::msg)?;
             append_jsonl(inventory_movements_path, &movement)?;
             fs::write(inventory_snapshot_path, serde_json::to_vec_pretty(inventory)?)?;
         } else {
