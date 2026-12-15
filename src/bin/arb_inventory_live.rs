@@ -21,6 +21,7 @@ struct AccountConfig {
     #[serde(default)] uid_env: Option<String>,
     #[serde(default = "default_classification")] classification: String,
     #[serde(default = "default_scope")] account_scope: String,
+    #[serde(default)] reserved_assets: Vec<String>,
     #[serde(default)] excluded_assets: Vec<String>,
 }
 fn default_classification() -> String { "trading".into() }
@@ -103,7 +104,7 @@ fn decimal_f64(value: f64) -> Result<Decimal> {
     if !value.is_finite() || value < 0.0 { bail!("exchange returned an invalid balance amount"); }
     Decimal::from_str(&value.to_string()).context("convert CCXT balance number to decimal")
 }
-fn balance_rows(exchange: &str, balance: ccxt::types::Balances, classification: &str, excluded: &BTreeSet<String>) -> Result<Vec<BalanceRow>> {
+fn balance_rows(exchange: &str, balance: ccxt::types::Balances, classification: &str, reserved_assets: &BTreeSet<String>, excluded: &BTreeSet<String>) -> Result<Vec<BalanceRow>> {
     let mut codes = BTreeSet::new();
     codes.extend(balance.total.keys().cloned());
     codes.extend(balance.free.keys().cloned());
@@ -121,7 +122,8 @@ fn balance_rows(exchange: &str, balance: ccxt::types::Balances, classification: 
         // available on the CCXT response for later exact-decimal adapters.
         if total < available + reserved { total = available + reserved; }
         if total <= Decimal::ZERO && available <= Decimal::ZERO && reserved <= Decimal::ZERO { continue; }
-        let class = if excluded.contains(&asset.to_ascii_uppercase()) { "excluded" } else { classification };
+        let code = asset.to_ascii_uppercase();
+        let class = if excluded.contains(&code) { "excluded" } else if reserved_assets.contains(&code) { "reserved" } else { classification };
         out.push(BalanceRow {
             exchange: venue_id(exchange), asset: asset.to_ascii_uppercase(), total,
             available: if class == "trading" { available } else { Decimal::ZERO },
@@ -135,6 +137,7 @@ fn balance_rows(exchange: &str, balance: ccxt::types::Balances, classification: 
 struct ReadOnlyBalanceVisitor {
     venue: String,
     classification: String,
+    reserved_assets: BTreeSet<String>,
     excluded: BTreeSet<String>,
 }
 impl ExchangeVisitor for ReadOnlyBalanceVisitor {
@@ -143,7 +146,7 @@ impl ExchangeVisitor for ReadOnlyBalanceVisitor {
         // This process only calls fetch_balance. It has no order, transfer or withdrawal path.
         let result = exchange.fetch_balance(Params::new().with_str("type", "spot")).await
             .with_context(|| format!("{} read-only spot balance request failed", self.venue))?;
-        balance_rows(&self.venue, result, &self.classification, &self.excluded)
+        balance_rows(&self.venue, result, &self.classification, &self.reserved_assets, &self.excluded)
     }
 }
 
@@ -183,6 +186,7 @@ async fn fetch_coinjar_exchange(account: &AccountConfig) -> Result<Vec<BalanceRo
         if cursor.is_none() { break; }
         if page == 99 { bail!("CoinJar Exchange account pagination exceeded 100 pages"); }
     }
+    let reserved_assets: BTreeSet<String> = account.reserved_assets.iter().map(|s| s.to_ascii_uppercase()).collect();
     let excluded: BTreeSet<String> = account.excluded_assets.iter().map(|s| s.to_ascii_uppercase()).collect();
     let mut rows = Vec::new();
     for item in &account_records {
@@ -205,7 +209,7 @@ async fn fetch_coinjar_exchange(account: &AccountConfig) -> Result<Vec<BalanceRo
             bail!("CoinJar Exchange returned inconsistent balance for {asset}");
         }
         if total == Decimal::ZERO && available == Decimal::ZERO && reserved == Decimal::ZERO { continue; }
-        let class = if excluded.contains(&asset) { "excluded" } else { account.classification.as_str() };
+        let class = if excluded.contains(&asset) { "excluded" } else if reserved_assets.contains(&asset) { "reserved" } else { account.classification.as_str() };
         rows.push(BalanceRow {
             exchange: "coinjar".into(), asset, total,
             available: if class == "trading" { available } else { Decimal::ZERO },
@@ -227,8 +231,9 @@ async fn fetch_account(account: &AccountConfig) -> Result<Vec<BalanceRow>> {
     let mut config = Config::new().api_key(&api_key).secret(&api_secret);
     if let Some(password) = optional_secret(account, "password") { config = config.password(&password); }
     if let Some(uid) = optional_secret(account, "uid") { config = config.uid(&uid); }
+    let reserved_assets = account.reserved_assets.iter().map(|s| s.to_ascii_uppercase()).collect();
     let excluded = account.excluded_assets.iter().map(|s| s.to_ascii_uppercase()).collect();
-    let visitor = ReadOnlyBalanceVisitor { venue: account.exchange.clone(), classification: account.classification.clone(), excluded };
+    let visitor = ReadOnlyBalanceVisitor { venue: account.exchange.clone(), classification: account.classification.clone(), reserved_assets, excluded };
     let result = ccxt::exchanges::with_exchange_config(&venue_id(&account.exchange), config, visitor).await;
     match result {
         Some(result) => result,
@@ -306,7 +311,7 @@ mod tests {
         balance.total.insert("BTC".into(), 1.25);
         balance.free.insert("BTC".into(), 1.0);
         balance.used.insert("BTC".into(), 0.25);
-        let rows = balance_rows("bitstamp", balance, "trading", &BTreeSet::new()).unwrap();
+        let rows = balance_rows("bitstamp", balance, "trading", &BTreeSet::new(), &BTreeSet::new()).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].total, Decimal::from_str("1.25").unwrap());
         assert_eq!(rows[0].available, Decimal::ONE);
@@ -318,7 +323,7 @@ mod tests {
         balance.total.insert("USDT".into(), 100.0);
         balance.free.insert("USDT".into(), 100.0);
         let excluded = BTreeSet::from(["USDT".to_string()]);
-        let rows = balance_rows("bitstamp", balance, "trading", &excluded).unwrap();
+        let rows = balance_rows("bitstamp", balance, "trading", &BTreeSet::new(), &excluded).unwrap();
         assert_eq!(rows[0].available, Decimal::ZERO);
         assert_eq!(rows[0].classification, "excluded");
     }
