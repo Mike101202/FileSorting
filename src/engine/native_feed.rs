@@ -416,6 +416,7 @@ where F:Fn(Vec<MarketSubscription>,mpsc::Sender<MarketEvent>)->Fut+Copy+Send+'st
  Fut:Future<Output=std::result::Result<(),AdapterFault>>+Send+'static{
  let mut delay=Duration::from_millis(500);
  loop{
+  let started=std::time::Instant::now();
   let run=runner(subs.clone(),tx.clone());
   tokio::pin!(run);
   let mut heartbeat=tokio::time::interval(Duration::from_secs(10));
@@ -431,6 +432,7 @@ where F:Fn(Vec<MarketSubscription>,mpsc::Sender<MarketEvent>)->Fut+Copy+Send+'st
    }
   };
   let _=tx.send(MarketEvent::Fault{venue:venue.clone(),category:e.category,detail:e.detail,received_at_ms:Utc::now().timestamp_millis()}).await;
+  if started.elapsed()>=Duration::from_secs(60){delay=Duration::from_millis(500);}
   tokio::time::sleep(delay).await;delay=(delay*2).min(Duration::from_secs(30));
  }
 }
