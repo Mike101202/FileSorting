@@ -813,6 +813,9 @@ async fn main() -> Result<()> {
         eprintln!("WARNING: no curated asset_registry.jsonl found. Per-market monitoring continues, but cross-exchange identity joins and transfer routes remain disabled until mappings are reviewed.");
         AssetRegistry::default()
     };
+    if assets.verified_crypto_count() == 0 {
+        eprintln!("WARNING: no verified crypto asset identities are available. Cross-exchange arbitrage routes will be disabled until reviewed mappings or exact contract matches are generated.");
+    }
     let fees = if fee_path.exists() { FeeRegistry::load(&fee_path)? } else { FeeRegistry::default() };
 
     // Network metadata is deliberately separate from trading asset identity.
