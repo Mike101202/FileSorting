@@ -101,7 +101,7 @@ impl CostFeedbackEngine {
         let state = self.states.entry(key).or_default();
         state.samples += 1;
 
-        let relative = match (fill.expected_fee, variance.difference) {
+        let relative = match (variance.expected, variance.difference) {
             (Some(expected), Some(diff)) if expected > Decimal::ZERO => {
                 Some((diff.abs() / expected).abs())
             }
@@ -109,7 +109,7 @@ impl CostFeedbackEngine {
         };
         let material = variance.difference.is_some_and(|d| d.abs() >= self.min_absolute_variance)
             && relative.is_some_and(|r| r > self.max_relative_variance);
-        let mismatch = !variance.currency_match && fill.expected_fee.is_some();
+        let mismatch = !variance.currency_match && variance.expected.is_some();
         let adverse_slippage_pct = fill.expected_price.filter(|p| *p > Decimal::ZERO).and_then(|expected| {
             if fill.side.eq_ignore_ascii_case("buy") {
                 Some((fill.price / expected - Decimal::ONE) * Decimal::from(100))
@@ -125,7 +125,7 @@ impl CostFeedbackEngine {
             Some("actual fee exceeds the configured relative variance tolerance".to_string())
         } else if slippage_fault {
             Some("adverse execution slippage exceeds the configured tolerance".to_string())
-        } else if fill.expected_fee.is_none() {
+        } else if variance.expected.is_none() {
             Some("no trustworthy expected fee was available; observation not calibrated".to_string())
         } else {
             None
@@ -135,7 +135,7 @@ impl CostFeedbackEngine {
             state.slippage_samples += 1;
             state.adverse_slippage_sum += slippage;
         }
-        if let (Some(expected), Some(_)) = (fill.expected_fee, variance.difference) {
+        if let (Some(expected), Some(_)) = (variance.expected, variance.difference) {
             if expected > Decimal::ZERO && variance.currency_match {
                 state.fee_ratio_samples += 1;
                 state.fee_ratio_sum += fill.actual_fee / expected;
@@ -157,7 +157,7 @@ impl CostFeedbackEngine {
             status: (if state.circuit_open { "circuit_open" } else if fill.expected_fee.is_none() {
                 "unpriced_observation"
             } else if relative.is_some() { "observed" } else { "insufficient_data" }).into(),
-            expected_fee: fill.expected_fee,
+            expected_fee: variance.expected,
             actual_fee: fill.actual_fee,
             fee_currency: fill.actual_fee_currency.clone(),
             variance_pct: relative.map(|r| r * Decimal::from(100)),
