@@ -17,8 +17,7 @@ This branch extends the existing project and preserves the successful REST colle
 
 The target and implemented adapter registry contain 13 venues:
 - CCXT Pro multi-symbol: Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com.
-- CCXT Pro single-symbol: MEXC, using one supervised stream per selected market. This is a provisional compatibility path; connection count and repeated market bootstrap make broad-universe scaling a known outstanding item.
-- Native multiplexed WebSocket: Coinbase Exchange level2_batch, Kraken v2, Gate.io, Bitstamp, CoinJar and BTC Markets.
+- Native multiplexed WebSocket: Coinbase Exchange level2_batch, Kraken v2, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC. MEXC uses its native Protobuf aggregated-depth channel, groups up to 30 markets per connection, fetches REST snapshots after subscription, buffers early deltas, aligns versions and reconnects on sequence gaps.
 
 The collector writes:
 - data/live_events.jsonl — append-only raw normalised event journal, including separate exchange and local receive timestamps.
@@ -104,7 +103,7 @@ The first route search is same-venue only; transfer edges are modelled but not y
 The previous collector launched `watch_order_book_for_symbols` against every CCXT Pro connector. That was not a valid assumption: CCXT implements this method only for a subset of connectors. The current adapter coverage is all 13 target venues, with MEXC on a provisional per-market single-symbol path:
 - CCXT Pro multi-symbol: Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX.
 - Native multiplexed WebSocket: Coinbase Exchange level2, Kraken v2, Gate.io, Bitstamp, CoinJar and BTC Markets.
-- MEXC: single-symbol CCXT Pro stream per selected market; multiplexing remains a performance improvement.
+- MEXC: native Protobuf depth stream multiplexed in groups of up to 30 markets, with REST snapshot/version alignment and strict incremental sequence checks.
 
 The initial multiplexed batch size is 20 markets per connection. It can be changed independently per venue with `ARB_FEED_CHUNK_<VENUE>` for the CCXT venues and the native Kraken, Coinbase, Bitstamp and Gate.io adapters (valid range 1–100). These are conservative starting values, not claimed exchange limits. The event channel capacity is configurable with `ARB_EVENT_CHANNEL_CAPACITY` (1,000–500,000; default 50,000).
 
@@ -119,4 +118,4 @@ The collector now:
 - Includes published BTC Markets checksum regression vectors.
 - Uses the CoinJar `native_book:` channel, which is the documented full native order book channel. The 30-second Phoenix heartbeat remains below the documented 45-second timeout.
 
-Important: this is a capability correction and instrumentation pass, not a claim that all 13 venues are now online. MEXC currently uses a single-symbol CCXT Pro stream per market; a native multiplexed adapter remains a performance improvement. All 13 feed paths need actual subscription, message-rate, disconnect and stale-book measurements on the target network. The native BTC Markets and CoinJar protocols also need live validation.
+Important: this is a capability correction and instrumentation pass, not a claim that all 13 venues are now online. MEXC now uses a native multiplexed Protobuf adapter. All 13 feed paths need actual subscription, message-rate, disconnect and stale-book measurements on the target network. The native BTC Markets and CoinJar protocols also need live validation.
