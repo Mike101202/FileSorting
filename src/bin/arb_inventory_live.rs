@@ -327,6 +327,22 @@ mod tests {
         assert_eq!(rows[0].reserved, Decimal::new(25, 2));
     }
     #[test]
+    fn normalized_balance_code_is_mapped_to_exchange_native_market_code() {
+        let mut identities = AssetRegistry::default();
+        identities.insert(arb14_exchange_sweep::engine::assets::AssetMapping {
+            venue: "kraken".into(), exchange_asset_code: "XXBT".into(),
+            canonical_asset: "BTC".into(), canonical_asset_id: "native:btc".into(),
+            asset_class: arb14_exchange_sweep::engine::assets::AssetClass::Crypto,
+            identity_verified: true, market_count: 20, unit_scale: Decimal::ONE,
+            contract_address: None, chain: None,
+        });
+        let mut balance = ccxt::types::Balances::default();
+        balance.total.insert("BTC".into(), 0.5);
+        balance.free.insert("BTC".into(), 0.5);
+        let rows = balance_rows("kraken", balance, "trading", &BTreeSet::new(), &BTreeSet::new(), &identities).unwrap();
+        assert_eq!(rows[0].asset, "XXBT");
+    }
+    #[test]
     fn excluded_asset_is_not_available_for_arbitrage() {
         let mut balance = ccxt::types::Balances::default();
         balance.total.insert("USDT".into(), 100.0);
