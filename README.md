@@ -49,6 +49,19 @@ Set `ARB_DATA_DIR` if these files are stored outside the repository (the earlier
 
 The curated `asset_registry.jsonl` is deliberately separate from the exchange-code inventory. Start from `asset_registry.example.jsonl` only as a schema example, then add reviewed mappings for each venue/asset. The engine will collect market data with the exchange inventory even when no identities are verified, but it will not report cross-venue opportunities until the curated register is populated. The feed inventory and curated identity registry are deliberately separate. The feed inventory lets the collector subscribe to the full non-fiat spot universe. The curated `asset_registry.jsonl` controls cross-exchange joins and must distinguish candidate ticker matches from verified identity mappings. If it is absent, per-market monitoring and shock detection still run, but direct cross-exchange profitability and transfer-route matching remain disabled. Do not mark a match verified merely because two exchanges use the same ticker. Wrapped assets, bridged tokens and contract variants need their own identity/chain treatment.
 
+## Asset metadata and identity
+
+Run the public metadata pipeline from the repository root:
+
+```bash
+cargo run --release --bin asset_metadata_collector
+cargo run --release --bin asset_metadata_normalizer
+python3 enrich_asset_names.py
+python3 build_exchange_asset_registry.py
+```
+
+The display-name enrichment compares exchange metadata with CoinPaprika and CoinLore catalogues. A unique symbol/name candidate may fill a missing display label, but it never verifies an asset identity or creates a canonical cross-exchange mapping. Ambiguous symbols remain unassigned. CoinLore reference data is provided by [CoinLore](https://www.coinlore.com/); retain this attribution when redistributing derived catalogue data.
+
 ## Fee registry
 
 `config/fees.json` uses a top-level `venues` map. Each venue record supports:
