@@ -110,3 +110,27 @@ deltas are account-scoped; they are not yet merged into spendable route balances
 because the current treasury model is venue-scoped. That merge must wait for
 account-scoped starting balance snapshots and reconciliation rather than
 guessing which account owns a balance.
+
+
+## Timestamped account inventory baselines
+
+The read-only inventory collector now writes
+`data/inventory/account_balances.json` alongside the venue-level
+`treasury.json`. Each baseline carries an account identifier, capture time,
+and per-asset total/available/reserved/in-flight amounts. The default account
+identifier is `primary`; fill-history records must use the same account value
+to match the baseline.
+
+The treasury reconciliation primitive in `engine::treasury` combines each
+account baseline with only movements strictly newer than its capture time.
+It rejects stale/future baselines, duplicate account baselines, fills without
+a matching account baseline, and movements that would make spendable or total
+balances negative. Multiple accounts are aggregated to a venue-level scanner
+treasury only after this account-level validation.
+
+**Integration status:** the baseline file and reconciliation primitive are in
+place and tested independently. The live scanner has not yet been switched to
+consume the reconciled result continuously; until that wiring is complete,
+the existing venue-level treasury snapshot remains the scanner's funding
+source. Do not treat `account_balances.json` or `inventory_deltas.json`
+alone as proof that the scanner is using live reconciled balances.
