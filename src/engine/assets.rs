@@ -10,7 +10,8 @@ pub enum AssetClass{Crypto,Stablecoin,Fiat,Tokenized,Unknown}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct AssetMapping{
  pub venue:String,pub exchange_asset_code:String,pub canonical_asset:String,pub canonical_asset_id:String,
- pub asset_class:AssetClass,pub identity_verified:bool,\n #[serde(default)] pub market_count:usize,
+ pub asset_class:AssetClass,pub identity_verified:bool,
+ #[serde(default)] pub market_count:usize,
  #[serde(default="one")] pub unit_scale:Decimal,
  pub contract_address:Option<String>,pub chain:Option<String>,
 }
