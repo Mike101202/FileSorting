@@ -15,6 +15,25 @@ This repository contains the market-data collector and the event-driven arbitrag
 - Append-only JSONL journals preserve market events (including adapter payloads), exchange and local receive timestamps, sequence context and a monotonic ingest clock. A byte-offset monitor reads complete new events independently; the journal repairs only an incomplete trailing line after a crash.
 - Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged.
 
+## Public feed smoke test
+
+Before running the full engine, validate the exchange feeds without account credentials or trading. Use the selected market list so the collector does not subscribe to the entire catalogue:
+
+```bash
+ARB_FEED_DATA_DIR=data/feed_smoke \
+cargo run --release --bin market_collector -- \
+  data/setup/selected_markets.jsonl \
+  normalized_market_data/exchange_asset_registry.jsonl
+```
+
+Leave it running for 10–15 minutes, then stop it with Ctrl+C. It writes isolated test data under `data/feed_smoke/`:
+
+- `live_events.jsonl` — raw normalised snapshots, deltas, heartbeats and faults.
+- `live_books.jsonl` — validated reconstructed books.
+- `feed_health/status.jsonl` — per-venue message rates, faults, stale books, queue capacity and exchange-to-local-receive latency statistics.
+
+The latency metric includes exchange clock skew; negative samples are counted separately. Check that all expected venues are receiving snapshots and continuing deltas, that stale-book counts stay low, and that there are no repeated sequence-gap or reconnect faults. This test uses public market data only and places no orders.
+
 ## Existing data files
 
 Keep the collected and normalized JSON files in place. The runtime expects:
