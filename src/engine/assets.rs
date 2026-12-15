@@ -76,7 +76,8 @@ impl AssetRegistry{
  }
  pub fn verified_crypto_count(&self)->usize{
   self.mappings.values().filter(|m|m.identity_verified&&matches!(m.asset_class,AssetClass::Crypto|AssetClass::Stablecoin|AssetClass::Tokenized)).count()
- }\n pub fn len(&self)->usize{self.mappings.len()}
+ }
+ pub fn len(&self)->usize{self.mappings.len()}
 }
 
 
