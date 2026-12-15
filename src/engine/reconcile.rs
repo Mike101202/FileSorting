@@ -47,6 +47,8 @@ pub struct CostFeedbackEvent {
     pub actual_price: Decimal,
     /// Positive values mean adverse execution relative to the pre-trade estimate.
     pub adverse_slippage_pct: Option<Decimal>,
+    pub mean_adverse_slippage_pct: Option<Decimal>,
+    pub mean_actual_fee_multiplier: Option<Decimal>,
     pub sample_count: u64,
     pub circuit_open: bool,
     pub reason: Option<String>,
@@ -58,6 +60,10 @@ struct MarketFeeState {
     samples: u64,
     circuit_open: bool,
     last_observed_at_ms: i64,
+    slippage_samples: u64,
+    adverse_slippage_sum: Decimal,
+    fee_ratio_samples: u64,
+    fee_ratio_sum: Decimal,
 }
 
 #[derive(Clone, Debug)]
@@ -123,6 +129,20 @@ impl CostFeedbackEngine {
             None
         };
         state.last_observed_at_ms = state.last_observed_at_ms.max(fill.received_at_ms);
+        if let Some(slippage) = adverse_slippage_pct {
+            state.slippage_samples += 1;
+            state.adverse_slippage_sum += slippage;
+        }
+        if let (Some(expected), Some(_)) = (fill.expected_fee, variance.difference) {
+            if expected > Decimal::ZERO && variance.currency_match {
+                state.fee_ratio_samples += 1;
+                state.fee_ratio_sum += fill.actual_fee / expected;
+            }
+        }
+        let mean_adverse_slippage_pct = (state.slippage_samples > 0)
+            .then(|| state.adverse_slippage_sum / Decimal::from(state.slippage_samples));
+        let mean_actual_fee_multiplier = (state.fee_ratio_samples > 0)
+            .then(|| state.fee_ratio_sum / Decimal::from(state.fee_ratio_samples));
         if mismatch || material || slippage_fault {
             state.circuit_open = true;
         }
@@ -142,6 +162,8 @@ impl CostFeedbackEngine {
             expected_price: fill.expected_price,
             actual_price: fill.price,
             adverse_slippage_pct,
+            mean_adverse_slippage_pct,
+            mean_actual_fee_multiplier,
             sample_count: state.samples,
             circuit_open: state.circuit_open,
             reason,
