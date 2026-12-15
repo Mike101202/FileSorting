@@ -37,7 +37,8 @@ that unexpected changes can be detected.
 The catalogue step runs `build_exchange_asset_registry.py` after market
 normalisation. It writes:
 
-- `normalized_market_data/exchange_asset_registry.jsonl`
+- `normalized_market_data/exchange_asset_registry.jsonl` (all exchange assets, including unresolved entries)
+- `normalized_market_data/verified_asset_registry.jsonl` (verified identities only; consumed by the engine)
 - `normalized_market_data/asset_identity_review_required.jsonl`
 - `normalized_market_data/asset_identity_audit.json`
 
