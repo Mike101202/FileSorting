@@ -51,14 +51,14 @@ fn pb_varint(data:&[u8],pos:&mut usize)->Option<u64>{
 }
 fn pb_bytes<'a>(data:&'a[u8],pos:&mut usize)->Option<&'a[u8]>{
  let len=usize::try_from(pb_varint(data,pos)?).ok()?;
- let end=pos.checked_add(len)?;let value=data.get(*pos..end)?;*pos=end;Some(value)
+ let end=(*pos).checked_add(len)?;let value=data.get(*pos..end)?;*pos=end;Some(value)
 }
 fn pb_skip(data:&[u8],pos:&mut usize,wire:u64)->Option<()>{
  match wire{
   0=>{pb_varint(data,pos)?;},
-  1=>{*pos=pos.checked_add(8)?;if *pos>data.len(){return None;}},
+  1=>{*pos=(*pos).checked_add(8)?;if *pos>data.len(){return None;}},
   2=>{pb_bytes(data,pos)?;},
-  5=>{*pos=pos.checked_add(4)?;if *pos>data.len(){return None;}},
+  5=>{*pos=(*pos).checked_add(4)?;if *pos>data.len(){return None;}},
   _=>return None,
  }Some(())
 }
@@ -136,8 +136,11 @@ fn sync_mexc_buffer(book:&mut Book,version:&mut u64,buffer:&mut Vec<MexcDepthDel
 async fn fetch_mexc_snapshot(
  client:reqwest::Client,symbol:String,market:MarketKey,
 )->std::result::Result<(String,Book,u64),AdapterFault>{
- let semaphore=MEXC_SNAPSHOT_LIMIT.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(5))).clone();
+ let semaphore=MEXC_SNAPSHOT_LIMIT.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(1))).clone();
  let _permit=semaphore.acquire_owned().await.map_err(|e|fault("mexc","snapshot_limit",e))?;
+ // Public depth snapshots have a shared IP-based weight budget; space requests
+ // to stay well below the documented limit during multi-market startup/resync.
+ tokio::time::sleep(Duration::from_millis(150)).await;
  let response=client.get("https://api.mexc.com/api/v3/depth")
   .query(&[("symbol",symbol.as_str()),("limit","5000")]).send().await
   .map_err(|e|fault("mexc","snapshot_http",e))?.error_for_status()
