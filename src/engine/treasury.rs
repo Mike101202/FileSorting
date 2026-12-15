@@ -377,9 +377,13 @@ mod account_reconciliation_tests {
     }
     #[test]
     fn applies_only_movements_after_baseline_and_keeps_accounts_separate_until_aggregation() {
+        let mut primary = baseline("bitstamp", "primary", 1_000, "USDT", "1000", "900");
+        primary.balances.insert("BNB".into(), Balance {
+            total: d("0.1"), available: d("0.1"), reserved: Decimal::ZERO,
+            in_flight: Decimal::ZERO, updated_at_ms: 1_000,
+        });
         let baselines = vec![
-            baseline("bitstamp", "primary", 1_000, "USDT", "1000", "900"),
-            baseline("bitstamp", "primary", 1_000, "BNB", "0.1", "0.1"),
+            primary,
             baseline("bitstamp", "secondary", 1_000, "USDT", "500", "500"),
         ];
         let movements = vec![
