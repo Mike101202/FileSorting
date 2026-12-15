@@ -50,6 +50,7 @@ impl Treasury {
     }
 }
 
+impl Treasury {
 /// Apply one exchange-reported fill to the working ledger, including a
 /// commission charged in base, quote, or a third asset. The operation is
 /// atomic: on any insufficient-balance error the original treasury is intact.
@@ -116,6 +117,8 @@ pub fn apply_observed_trade_fill(
     Ok(())
 }
 
+
+}
 
 #[cfg(test)]
 mod observed_fill_tests {
