@@ -56,6 +56,7 @@ pub struct CostFeedbackEvent {
 struct MarketFeeState {
     samples: u64,
     circuit_open: bool,
+    last_observed_at_ms: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -108,6 +109,7 @@ impl CostFeedbackEngine {
         } else {
             None
         };
+        state.last_observed_at_ms = state.last_observed_at_ms.max(fill.received_at_ms);
         if mismatch || material {
             state.circuit_open = true;
         }
@@ -138,6 +140,25 @@ impl CostFeedbackEngine {
             reason,
             observed_at_ms: fill.received_at_ms,
         }
+    }
+
+    pub fn reset(&mut self, event: &CircuitResetEvent) -> Result<bool, String> {
+        if event.operator.trim().is_empty() || event.reason.trim().is_empty() {
+            return Err("circuit reset requires operator and reason".into());
+        }
+        let key = (event.venue.to_ascii_lowercase(), event.account.to_ascii_lowercase(), event.market.to_ascii_uppercase());
+        let Some(state) = self.states.get_mut(&key) else { return Ok(false); };
+        if event.approved_at_ms < state.last_observed_at_ms {
+            return Ok(false);
+        }
+        state.circuit_open = false;
+        Ok(true)
+    }
+
+    pub fn is_venue_market_blocked(&self, venue: &str, market: &str) -> bool {
+        let venue = venue.to_ascii_lowercase();
+        let market = market.to_ascii_uppercase();
+        self.states.iter().any(|((v, _, m), state)| v == &venue && m == &market && state.circuit_open)
     }
 
     pub fn is_blocked(&self, venue: &str, account: &str, market: &str) -> bool {
@@ -207,4 +228,15 @@ mod cost_feedback_tests {
             }
         }
     }
+}
+
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CircuitResetEvent {
+    pub venue: String,
+    pub account: String,
+    pub market: String,
+    pub operator: String,
+    pub reason: String,
+    pub approved_at_ms: i64,
 }
