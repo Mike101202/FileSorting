@@ -3,7 +3,7 @@ use rust_decimal::Decimal;
 use std::{collections::BTreeMap,str::FromStr,time::{Duration,Instant},future::Future};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use ccxt_pro::{ExchangeRuntime, ExchangeBase, Params};
+use ccxt_pro::{ExchangeRuntime, Params};
 use crate::engine::{Book,BookHealth,Level,MarketKey,assets::AssetRegistry,market_registry::{MarketRegistry,MarketSubscription},feed::{MarketEvent,AdapterFault}};
 
 fn level(price:f64,amount:f64)->Option<Level>{
