@@ -443,6 +443,37 @@ fn populate_expected_fill_fee(fill: &mut ObservedFill, fees: &FeeRegistry, marke
     fill.expected_fee_confidence = Some(policy.confidence);
 }
 
+fn process_observed_fills(
+    fills: Vec<ObservedFill>,
+    ledger: &mut FillLedger,
+    feedback: &mut arb14_exchange_sweep::engine::reconcile::CostFeedbackEngine,
+    fees: &FeeRegistry,
+    markets: &MarketRegistry,
+    output_path: &Path,
+    feedback_path: &Path,
+    blocked_markets: &Arc<RwLock<BTreeSet<(String, String)>>>,
+) -> Result<()> {
+    for mut fill in fills {
+        populate_expected_fill_fee(&mut fill, fees, markets);
+        if let Some(variance) = ledger.ingest(&fill) {
+            append_jsonl(output_path, &variance)?;
+            let event = feedback.observe(&fill, &variance);
+            if event.circuit_open {
+                if let Ok(mut blocked) = blocked_markets.write() {
+                    blocked.insert((event.venue.to_ascii_lowercase(), event.market.to_ascii_uppercase()));
+                }
+                eprintln!(
+                    "COST CIRCUIT BREAKER: {} {} {} trade {}: {}",
+                    event.venue, event.account, event.market, event.trade_id,
+                    event.reason.as_deref().unwrap_or("fee variance")
+                );
+            }
+            append_jsonl(feedback_path, &event)?;
+        }
+    }
+    Ok(())
+}
+
 fn launch_fill_reconciler(
     input_path: PathBuf,
     output_path: PathBuf,
@@ -454,43 +485,35 @@ fn launch_fill_reconciler(
     if let Some(parent) = input_path.parent() { fs::create_dir_all(parent)?; }
     OpenOptions::new().create(true).append(true).open(&input_path)?;
     if let Some(parent) = output_path.parent() { fs::create_dir_all(parent)?; }
-    // Both outputs are deterministic projections of the append-only fill
-    // history. Rebuild them at startup so a restart cannot lose prior checks.
+    // Derived reports are rebuilt from immutable fill history at startup.
     File::create(&output_path)?;
     if let Some(parent) = feedback_path.parent() { fs::create_dir_all(parent)?; }
     File::create(&feedback_path)?;
+
     let mut tail = JsonlTail::open(&input_path)?;
+    let mut ledger = FillLedger::default();
+    let mut feedback = arb14_exchange_sweep::engine::reconcile::CostFeedbackEngine::default();
+
+    // Complete historical replay synchronously before the opportunity scanner
+    // starts. This prevents a brief startup window in which known-bad markets
+    // could still be ranked or paper-traded.
+    let historical_fills = tail.read_new::<ObservedFill>()?;
+    process_observed_fills(
+        historical_fills, &mut ledger, &mut feedback, &fees, &markets,
+        &output_path, &feedback_path, &blocked_markets,
+    )?;
+
     let handle = tokio::spawn(async move {
-        let mut ledger = FillLedger::default();
-        let mut feedback = arb14_exchange_sweep::engine::reconcile::CostFeedbackEngine::default();
         let mut interval = tokio::time::interval(Duration::from_millis(500));
         loop {
             interval.tick().await;
             match tail.read_new::<ObservedFill>() {
                 Ok(fills) => {
-                    for mut fill in fills {
-                        populate_expected_fill_fee(&mut fill, &fees, &markets);
-                        if let Some(variance) = ledger.ingest(&fill) {
-                            if let Err(error) = append_jsonl(&output_path, &variance) {
-                                eprintln!("Fee reconciliation write failed: {error}");
-                            }
-                            let event = feedback.observe(&fill, &variance);
-                            if event.circuit_open {
-                                if let Ok(mut blocked) = blocked_markets.write() {
-                                    blocked.insert((event.venue.to_ascii_lowercase(), event.market.to_ascii_uppercase()));
-                                }
-                            }
-                            if let Err(error) = append_jsonl(&feedback_path, &event) {
-                                eprintln!("Cost feedback write failed: {error}");
-                            }
-                            if event.circuit_open {
-                                eprintln!(
-                                    "COST CIRCUIT BREAKER: {} {} {} trade {}: {}",
-                                    event.venue, event.account, event.market, event.trade_id,
-                                    event.reason.as_deref().unwrap_or("fee variance")
-                                );
-                            }
-                        }
+                    if let Err(error) = process_observed_fills(
+                        fills, &mut ledger, &mut feedback, &fees, &markets,
+                        &output_path, &feedback_path, &blocked_markets,
+                    ) {
+                        eprintln!("Trade-history reconciliation failed: {error}");
                     }
                 }
                 Err(error) => eprintln!("Trade-history monitor read failed: {error}"),
