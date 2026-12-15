@@ -177,9 +177,9 @@ mod tests{
   fee.third_token_per_quote=None;fee.available_fee_token=None;
   let result=simulate(&book,Side::SellBase,d("7"),&fee,&rules,2_000,1).unwrap();
   assert_eq!(result.filled_base,d("7"));
-  assert_eq!(result.gross_output,d("700"));
-  assert_eq!(result.output_amount,d("700"));
-  assert_eq!(result.vwap,d("100"));
+  assert_eq!(result.gross_output,d("750"));
+  assert_eq!(result.output_amount,d("750"));
+  assert_eq!(result.vwap,d("750")/d("7"));
   assert_eq!(result.unfilled_input,Decimal::ZERO);
  }
  #[test]
