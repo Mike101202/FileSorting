@@ -1,6 +1,7 @@
 use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use ccxt::{Config, ExchangeVisitor, Params, TypedExchange};
+use arb14_exchange_sweep::engine::assets::AssetRegistry;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -125,7 +126,7 @@ fn balance_rows(exchange: &str, balance: ccxt::types::Balances, classification: 
         let code = asset.to_ascii_uppercase();
         let identity_label = identities.canonical_label(exchange, &asset).unwrap_or(&asset);
         let market_asset = identities.native_code_for_label(exchange, identity_label).unwrap_or(&asset).to_ascii_uppercase();
-        let class = if excluded.contains(&code) { "excluded" } else if reserved_assets.contains(&code) || reserved_assets.contains(&market_asset) { "reserved" } else if excluded.contains(&market_asset) { "excluded" } else { classification };
+        let class = if excluded.contains(&code) || excluded.contains(&market_asset) { "excluded" } else if reserved_assets.contains(&code) || reserved_assets.contains(&market_asset) { "reserved" } else { classification };
         out.push(BalanceRow {
             exchange: venue_id(exchange), asset: market_asset, total,
             available: if class == "trading" { available } else { Decimal::ZERO },
@@ -212,7 +213,7 @@ async fn fetch_coinjar_exchange(account: &AccountConfig, identities: &AssetRegis
             bail!("CoinJar Exchange returned inconsistent balance for {asset}");
         }
         if total == Decimal::ZERO && available == Decimal::ZERO && reserved == Decimal::ZERO { continue; }
-        let class = if excluded.contains(&asset) { "excluded" } else if reserved_assets.contains(&asset) { "reserved" } else { account.classification.as_str() };
+        let class = if excluded.contains(&asset) || excluded.contains(&market_asset) { "excluded" } else if reserved_assets.contains(&asset) || reserved_assets.contains(&market_asset) { "reserved" } else { account.classification.as_str() };
         let identity_label = identities.canonical_label("coinjar", &asset).unwrap_or(&asset);
         let market_asset = identities.native_code_for_label("coinjar", identity_label).unwrap_or(&asset).to_ascii_uppercase();
         rows.push(BalanceRow {
