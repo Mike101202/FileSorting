@@ -154,13 +154,14 @@ reconciliation rather than silently funding from a partial result. The default
 baseline age limit is 24 hours and can be changed with
 `ARB_INVENTORY_MAX_AGE_MS` (milliseconds).
 
-**Current integration boundary:** this reconciled inventory is installed when
-the scanner starts. A continuously refreshed account balance service and
-live propagation of later fill movements into the running scanner are still
-required before relying on long-running inventory-funded operation. Until
-that work is complete, refresh the read-only inventory and restart the
-scanner after account balance changes; do not treat this as live treasury
-reconciliation.
+**Current integration boundary:** post-baseline fill records appended to
+`data/trade_history/fills.jsonl` are reconciled by the running process and
+propagated into the scanner's shared working treasury. The engine does not yet
+poll the exchange for new balance snapshots or reconcile deposits, withdrawals,
+open orders, or other external balance changes. Refresh the read-only account
+snapshot and restart the engine after any such external change. The baseline
+expires after 24 hours by default; once expired, the scanner stops using that
+inventory for funded opportunities until a fresh snapshot is installed.
 
 ## 6. Manual snapshot fallback
 
