@@ -30,6 +30,204 @@ fn fault(venue:&str,category:&str,e:impl ToString)->AdapterFault{
  AdapterFault{venue:venue.into(),category:category.into(),detail:e.to_string()}
 }
 
+#[derive(Clone,Debug)]
+struct MexcDepthDelta{
+ symbol:String,from_version:u64,to_version:u64,send_time_ms:Option<i64>,
+ bids:Vec<LevelUpdate>,asks:Vec<LevelUpdate>,
+}
+#[derive(Clone,Debug)]
+struct MexcBookState{book:Book,version:u64}
+static MEXC_SNAPSHOT_LIMIT:std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>=
+ std::sync::OnceLock::new();
+
+fn pb_varint(data:&[u8],pos:&mut usize)->Option<u64>{
+ let mut value=0u64;let mut shift=0;
+ loop{
+  let byte=*data.get(*pos)?;*pos+=1;
+  value|=((byte&0x7f)as u64).checked_shl(shift)?;
+  if byte&0x80==0{return Some(value);}
+  shift+=7;if shift>=64{return None;}
+ }
+}
+fn pb_bytes<'a>(data:&'a[u8],pos:&mut usize)->Option<&'a[u8]>{
+ let len=usize::try_from(pb_varint(data,pos)?).ok()?;
+ let end=pos.checked_add(len)?;let value=data.get(*pos..end)?;*pos=end;Some(value)
+}
+fn pb_skip(data:&[u8],pos:&mut usize,wire:u64)->Option<()>{
+ match wire{
+  0=>{pb_varint(data,pos)?;},
+  1=>{*pos=pos.checked_add(8)?;if *pos>data.len(){return None;}},
+  2=>{pb_bytes(data,pos)?;},
+  5=>{*pos=pos.checked_add(4)?;if *pos>data.len(){return None;}},
+  _=>return None,
+ }Some(())
+}
+fn pb_text(bytes:&[u8])->String{String::from_utf8_lossy(bytes).into_owned()}
+fn parse_mexc_item(data:&[u8])->Option<LevelUpdate>{
+ let mut pos=0;let mut price=None;let mut quantity=None;
+ while pos<data.len(){
+  let key=pb_varint(data,&mut pos)?;let field=key>>3;let wire=key&7;
+  match (field,wire){
+   (1,2)=>price=Some(pb_text(pb_bytes(data,&mut pos)?)),
+   (2,2)=>quantity=Some(pb_text(pb_bytes(data,&mut pos)?)),
+   _=>pb_skip(data,&mut pos,wire)?,
+  }
+ }
+ Some(LevelUpdate{price:Decimal::from_str(&price?).ok()?,amount:Decimal::from_str(&quantity?).ok()?})
+}
+fn parse_mexc_depth(data:&[u8],symbol:String,send_time_ms:Option<i64>)->Option<MexcDepthDelta>{
+ let mut pos=0;let mut from=None;let mut to=None;let mut bids=Vec::new();let mut asks=Vec::new();
+ while pos<data.len(){
+  let key=pb_varint(data,&mut pos)?;let field=key>>3;let wire=key&7;
+  match (field,wire){
+   (1,2)=>asks.push(parse_mexc_item(pb_bytes(data,&mut pos)?)?),
+   (2,2)=>bids.push(parse_mexc_item(pb_bytes(data,&mut pos)?)?),
+   (4,2)=>from=Some(pb_text(pb_bytes(data,&mut pos)?)),
+   (5,2)=>to=Some(pb_text(pb_bytes(data,&mut pos)?)),
+   _=>pb_skip(data,&mut pos,wire)?,
+  }
+ }
+ Some(MexcDepthDelta{symbol,from_version:from?.parse().ok()?,to_version:to?.parse().ok()?,
+  send_time_ms,bids,asks})
+}
+fn parse_mexc_wrapper(data:&[u8])->Option<MexcDepthDelta>{
+ let mut pos=0;let mut symbol=None;let mut send_time=None;let mut depth=None;
+ while pos<data.len(){
+  let key=pb_varint(data,&mut pos)?;let field=key>>3;let wire=key&7;
+  match (field,wire){
+   (3,2)=>symbol=Some(pb_text(pb_bytes(data,&mut pos)?)),
+   (6,0)=>send_time=Some(i64::try_from(pb_varint(data,&mut pos)?).ok()?),
+   (313,2)=>depth=Some(pb_bytes(data,&mut pos)?.to_vec()),
+   _=>pb_skip(data,&mut pos,wire)?,
+  }
+ }
+ parse_mexc_depth(&depth?,symbol?,send_time)
+}
+fn apply_mexc_delta(book:&mut Book,delta:&MexcDepthDelta){
+ apply(&mut book.bids,&delta.bids,true);apply(&mut book.asks,&delta.asks,false);
+}
+fn sync_mexc_buffer(book:&mut Book,version:&mut u64,buffer:&mut Vec<MexcDepthDelta>)->Result<(),String>{
+ buffer.sort_by_key(|d|d.from_version);
+ for delta in buffer.iter(){
+  if delta.to_version<=*version{continue;}
+  if delta.from_version>version.saturating_add(1){
+   return Err(format!("MEXC sequence gap: snapshot/current={} next fromVersion={}",*version,delta.from_version));
+  }
+  apply_mexc_delta(book,delta);*version=delta.to_version;
+  if let Some(ts)=delta.send_time_ms{let _=ts;}
+ }
+ book.sequence=Some(*version);
+ Ok(())
+}
+async fn fetch_mexc_snapshot(
+ client:reqwest::Client,symbol:String,market:MarketKey,
+)->std::result::Result<(String,Book,u64),AdapterFault>{
+ let semaphore=MEXC_SNAPSHOT_LIMIT.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(5))).clone();
+ let _permit=semaphore.acquire_owned().await.map_err(|e|fault("mexc","snapshot_limit",e))?;
+ let response=client.get("https://api.mexc.com/api/v3/depth")
+  .query(&[("symbol",symbol.as_str()),("limit","5000")]).send().await
+  .map_err(|e|fault("mexc","snapshot_http",e))?.error_for_status()
+  .map_err(|e|fault("mexc","snapshot_status",e))?;
+ let value:Value=response.json().await.map_err(|e|fault("mexc","snapshot_decode",e))?;
+ let version=value.get("lastUpdateId").and_then(|v|v.as_u64())
+  .or_else(||value.get("lastUpdateId").and_then(Value::as_str).and_then(|s|s.parse().ok()))
+  .ok_or_else(||fault("mexc","snapshot_version","missing lastUpdateId"))?;
+ let mut bids=levels(&value["bids"]);let mut asks=levels(&value["asks"]);
+ bids.sort_by(|a,b|b.price.cmp(&a.price));asks.sort_by(|a,b|a.price.cmp(&b.price));
+ let received=Utc::now().timestamp_millis();
+ let book=Book{market,bids,asks,received_at_ms:received,sequence:Some(version),health:BookHealth::Online};
+ book.validate(2_000,received).map_err(|e|fault("mexc","invalid_snapshot",e))?;
+ Ok((symbol,book,version))
+}
+async fn mexc_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>)
+ ->std::result::Result<(),AdapterFault>{
+ let venue="mexc";if subs.is_empty(){return Ok(());}
+ let mut lookup=BTreeMap::new();let mut symbols=Vec::new();let mut channels=Vec::new();
+ for sub in &subs{
+  let symbol:String=sub.market.native_symbol.chars().filter(|c|c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase();
+  if symbol.is_empty(){return Err(fault(venue,"symbol","empty native market symbol"));}
+  channels.push(format!("spot@public.aggre.depth.v3.api.pb@100ms@{symbol}"));
+  lookup.insert(symbol.clone(),sub.market.clone());symbols.push(symbol);
+ }
+ let (socket,_)=connect_async("wss://wbs-api.mexc.com/ws").await.map_err(|e|fault(venue,"connect",e))?;
+ let (mut write,mut read)=socket.split();
+ let request=json!({"method":"SUBSCRIPTION","params":channels,"id":1});
+ write.send(Message::Text(request.to_string().into())).await.map_err(|e|fault(venue,"subscribe",e))?;
+ let client=reqwest::Client::builder().timeout(Duration::from_secs(15)).build()
+  .map_err(|e|fault(venue,"http_client",e))?;
+ let mut snapshots=tokio::task::JoinSet::new();
+ for symbol in symbols.iter().cloned(){
+  let market=lookup.get(&symbol).cloned().ok_or_else(||fault(venue,"market_lookup",&symbol))?;
+  snapshots.spawn(fetch_mexc_snapshot(client.clone(),symbol,market));
+ }
+ let mut states:BTreeMap<String,MexcBookState>=BTreeMap::new();
+ let mut pending:BTreeMap<String,Vec<MexcDepthDelta>>=BTreeMap::new();
+ let mut ping=tokio::time::interval(Duration::from_secs(20));
+ ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+ let rotate=tokio::time::sleep(Duration::from_secs(23*60*60+50*60));
+ tokio::pin!(rotate);
+ loop{
+  tokio::select!{
+   _=&mut rotate=>return Err(fault(venue,"connection_rotation","planned reconnect before 24-hour connection expiry")),
+   _=ping.tick()=>{
+    write.send(Message::Text(json!({"method":"PING"}).to_string().into())).await
+     .map_err(|e|fault(venue,"ping",e))?;
+   }
+   snapshot=snapshots.join_next(),if !snapshots.is_empty()=>{
+    let Some(snapshot)=snapshot else{continue;};
+    let (symbol,mut book,mut version)=snapshot.map_err(|e|fault(venue,"snapshot_task",e))?
+     .map_err(|e|e)?;
+    let mut buffered=pending.remove(&symbol).unwrap_or_default();
+    sync_mexc_buffer(&mut book,&mut version,&mut buffered).map_err(|e|fault(venue,"snapshot_sync",e))?;
+    let received=Utc::now().timestamp_millis();book.received_at_ms=received;
+    let complete=!book.bids.is_empty()&&!book.asks.is_empty();
+    tx.send(MarketEvent::Snapshot{book:book.clone(),exchange_ts_ms:buffered.iter().filter_map(|d|d.send_time_ms).max(),
+     complete,checksum_valid:true,raw_payload:Some(json!({"symbol":symbol,"snapshot_version":version,"buffered_updates":buffered.len()}))})
+     .await.map_err(|e|fault(venue,"event_channel",e))?;
+    states.insert(symbol,MexcBookState{book,version});
+   }
+   message=read.next()=>{
+    let Some(message)=message else{return Err(fault(venue,"disconnect","socket closed"));};
+    match message.map_err(|e|fault(venue,"read",e))?{
+     Message::Binary(data)=>{
+      let Some(delta)=parse_mexc_wrapper(&data)else{return Err(fault(venue,"protobuf_decode","invalid MEXC depth protobuf"));};
+      if !lookup.contains_key(&delta.symbol){continue;}
+      if let Some(state)=states.get_mut(&delta.symbol){
+       if delta.to_version<=state.version{continue;}
+       if delta.from_version>state.version.saturating_add(1){
+        return Err(fault(venue,"sequence_gap",format!("{} current={} from={} to={}",delta.symbol,state.version,delta.from_version,delta.to_version)));
+       }
+       let previous=state.version;apply_mexc_delta(&mut state.book,&delta);state.version=delta.to_version;
+       state.book.sequence=Some(state.version);state.book.received_at_ms=Utc::now().timestamp_millis();
+       state.book.validate(2_000,state.book.received_at_ms).map_err(|e|fault(venue,"invalid_delta",e))?;
+       tx.send(MarketEvent::Delta{market:state.book.market.clone(),exchange_ts_ms:delta.send_time_ms,
+        received_at_ms:state.book.received_at_ms,sequence:Some(state.version),previous_sequence:Some(previous),
+        bids:delta.bids,asks:delta.asks,checksum_valid:true,
+        raw_payload:Some(json!({"symbol":delta.symbol,"fromVersion":delta.from_version,"toVersion":delta.to_version}))})
+        .await.map_err(|e|fault(venue,"event_channel",e))?;
+      }else{
+       let queue=pending.entry(delta.symbol.clone()).or_default();
+       if queue.len()>=20_000{return Err(fault(venue,"snapshot_buffer_overflow",delta.symbol));}
+       queue.push(delta);
+      }
+     }
+     Message::Text(text)=>{
+      if text=="PONG"{continue;}
+      if let Ok(value)=serde_json::from_str::<Value>(&text){
+       if value.get("code").and_then(Value::as_i64).is_some_and(|code|code!=0){
+        return Err(fault(venue,"subscription_rejected",value.to_string()));
+       }
+      }
+     }
+     Message::Ping(payload)=>write.send(Message::Pong(payload)).await.map_err(|e|fault(venue,"pong",e))?,
+     Message::Close(_)=>return Err(fault(venue,"disconnect","server closed socket")),
+     _=>{}
+    }
+   }
+  }
+ }
+}
+
 fn level_map(v:&Value)->BTreeMap<Decimal,Decimal>{
  let mut out=BTreeMap::new();
  for row in v.as_array().into_iter().flatten(){
