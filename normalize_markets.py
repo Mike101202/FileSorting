@@ -122,12 +122,13 @@ def extract(exchange, method, data):
         return len(rows)
 
     if method == "coinbase":
-        # Coinbase Exchange /products returns a root-level JSON array.
+        # Coinbase Exchange REST /products uses id/base_currency/quote_currency.
+        # (The *_currency_id/product_id fields belong to a different Coinbase API.)
         rows = data
-        for x in rows:
+        for index, x in enumerate(rows):
             add_market(
-                exchange, x.get("product_id"),
-                x.get("base_currency_id"), x.get("quote_currency_id"),
+                exchange, x.get("id"),
+                x.get("base_currency"), x.get("quote_currency"),
                 x.get("status"),
                 x.get("status") == "online"
                 and not x.get("trading_disabled", False)
