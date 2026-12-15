@@ -315,6 +315,7 @@ fn launch_opportunity_monitor(
                     continue;
                 }
             };
+            let mut pending_books: BTreeMap<MarketKey, Book> = BTreeMap::new();
             for record in records {
                 let received_at_ms = record.received_ts_ms;
                 let event: MarketEvent = match serde_json::from_value(record.payload) {
@@ -332,15 +333,8 @@ fn launch_opportunity_monitor(
                             eprintln!("Monitor rejected snapshot {venue} {}: {error}", book.market.native_symbol);
                             continue;
                         }
-                        let treasury_snapshot = if inventory_valid_until_ms.is_some_and(|until| received_at_ms > until) {
-                            Treasury::default()
-                        } else {
-                            treasury.read().map(|value| value.clone()).unwrap_or_default()
-                        };
-                        if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
-                            &rules, &treasury_snapshot, &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
-                            &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &blocked_markets, received_at_ms) {
-                            eprintln!("Opportunity scan error: {error}");
+                        if let Some(current) = books.get(&book.market).cloned() {
+                            pending_books.insert(current.market.clone(), current);
                         }
                     }
                     MarketEvent::Delta { market, exchange_ts_ms, received_at_ms: _, sequence,
@@ -352,16 +346,7 @@ fn launch_opportunity_monitor(
                             continue;
                         }
                         if let Some(book) = books.get(&market).cloned() {
-                            let treasury_snapshot = if inventory_valid_until_ms.is_some_and(|until| received_at_ms > until) {
-                                Treasury::default()
-                            } else {
-                                treasury.read().map(|value| value.clone()).unwrap_or_default()
-                            };
-                            if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
-                                &rules, &treasury_snapshot, &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
-                                &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &blocked_markets, received_at_ms) {
-                                eprintln!("Opportunity scan error: {error}");
-                            }
+                            pending_books.insert(book.market.clone(), book);
                         }
                     }
                     MarketEvent::Fault { venue, category, detail, .. } => {
@@ -371,10 +356,48 @@ fn launch_opportunity_monitor(
                     MarketEvent::Heartbeat { .. } => {}
                 }
             }
+            if !pending_books.is_empty() {
+                let treasury_snapshot = if inventory_valid_until_ms.is_some_and(|until| Utc::now().timestamp_millis() > until) {
+                    Treasury::default()
+                } else {
+                    treasury.read().map(|value| value.clone()).unwrap_or_default()
+                };
+                let mut scanned_pairs = BTreeSet::new();
+                let mut scanned_venues = BTreeSet::new();
+                let mut transfer_scanned = false;
+                for book in pending_books.values() {
+                    let pair = assets.canonical_crypto(&book.market.venue, &book.market.base)
+                        .zip(assets.canonical_crypto(&book.market.venue, &book.market.quote))
+                        .map(|(base, quote)| (base.to_string(), quote.to_string()));
+                    let scan_pair = pair.is_some_and(|key| scanned_pairs.insert(key));
+                    let scan_venue = scanned_venues.insert(book.market.venue.clone());
+                    let scan_transfer = !transfer_scanned;
+                    transfer_scanned = true;
+                    if let Err(error) = append_direct_opportunities(
+                        book, &books, &assets, &fees, &rules, &treasury_snapshot,
+                        &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker,
+                        &control, &risk_config, &mut order_ledger, &opportunity_path, &research_path,
+                        &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &blocked_markets,
+                        Utc::now().timestamp_millis(), scan_pair, scan_venue, scan_transfer,
+                    ) {
+                        eprintln!("Opportunity scan error: {error}");
+                    }
+                }
+            }
             let now_ms = Utc::now().timestamp_millis();
             for closed in cycle_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
                 if let Err(error) = append_jsonl::<OpportunityEvent>(&cycle_path, &closed) {
                     eprintln!("Cycle opportunity expiry write failed: {error}");
+                }
+            }
+            for closed in research_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
+                if let Err(error) = append_jsonl::<OpportunityEvent>(&research_path, &closed) {
+                    eprintln!("Research opportunity expiry write failed: {error}");
+                }
+            }
+            for closed in multi_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
+                if let Err(error) = append_jsonl::<OpportunityEvent>(&multi_venue_path, &closed) {
+                    eprintln!("Multi-venue opportunity expiry write failed: {error}");
                 }
             }
             for closed in tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
@@ -749,6 +772,9 @@ fn append_direct_opportunities(
     transfer_routes: &[TransferRoute],
     blocked_markets: &Arc<RwLock<BTreeSet<(String, String)>>>,
     now_ms: i64,
+    scan_direct: bool,
+    scan_cycles: bool,
+    scan_transfers: bool,
 ) -> Result<()> {
     let base_id = assets.canonical_crypto(&changed.market.venue, &changed.market.base).map(str::to_owned);
     let quote_id = assets.canonical_crypto(&changed.market.venue, &changed.market.quote).map(str::to_owned);
@@ -761,6 +787,7 @@ fn append_direct_opportunities(
 
     // Cross-exchange comparisons require verified canonical identities. Same-venue
     // cycles below may still be analysed using exchange-local asset codes.
+    if scan_direct {
     if let (Some(base_id), Some(quote_id)) = (base_id, quote_id) {
     // Only compare books whose base and quote have verified canonical identities.
     // This prevents a coincidentally matching ticker from being treated as one asset.
@@ -856,10 +883,12 @@ fn append_direct_opportunities(
     }
     }
 
+    }
+
     // Same-venue, depth-aware multi-leg cycles are available as a separate,
     // opt-in workload. It is intentionally isolated from the direct scanner so
     // graph expansion cannot delay market-data ingestion.
-    if env::var("ARB_ENABLE_CYCLE_SCAN").ok().as_deref() == Some("1") {
+    if scan_cycles && env::var("ARB_ENABLE_CYCLE_SCAN").ok().as_deref() == Some("1") {
         let venue_books: Vec<Book> = all.iter().filter(|b| {
             b.market.venue == changed.market.venue
                 && !assets.is_fiat(&b.market.venue, &b.market.base)
@@ -890,7 +919,7 @@ fn append_direct_opportunities(
         }
     }
 
-    if env::var("ARB_ENABLE_TRANSFER_SCAN").ok().as_deref() == Some("1") && !transfer_routes.is_empty() {
+    if scan_transfers && env::var("ARB_ENABLE_TRANSFER_SCAN").ok().as_deref() == Some("1") && !transfer_routes.is_empty() {
         let mut all_policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
         for book in &all {
             let token_balance = fee_token_balance(fees, treasury, &book.market.venue);
