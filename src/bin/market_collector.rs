@@ -1,6 +1,6 @@
 use anyhow::Result;
 use serde::Serialize;
-use std::{collections::BTreeMap,fs::OpenOptions,io::Write};
+use std::{collections::BTreeMap,fs::OpenOptions,io::Write,path::PathBuf};
 use tokio::sync::mpsc;
 use arb14_exchange_sweep::engine::{
  assets::AssetRegistry,market_registry::MarketRegistry,ccxt_feed::launch_ccxt_feeds,
@@ -29,7 +29,9 @@ struct FeedStatus {
 #[tokio::main]
 async fn main()->Result<()>{
  let args:Vec<String>=std::env::args().collect();
- std::fs::create_dir_all("data/feed_health")?;
+ let output_root=std::env::var_os("ARB_FEED_DATA_DIR").map(PathBuf::from).unwrap_or_else(||PathBuf::from("data"));
+ let health_dir=output_root.join("feed_health");
+ std::fs::create_dir_all(&health_dir)?;
  let market_path=args.get(1).map(String::as_str).unwrap_or("normalized_market_data/markets.jsonl");
  let asset_path=args.get(2).map(String::as_str).unwrap_or("normalized_market_data/exchange_asset_registry.jsonl");
  let markets=MarketRegistry::load_jsonl(market_path)?;
@@ -40,16 +42,16 @@ async fn main()->Result<()>{
  let mut tasks=launch_ccxt_feeds(&markets,&assets,tx.clone());
  tasks.extend(launch_native_feeds(&markets,&assets,tx));
  let mut store=BookStore::default();
- let mut journal=EventJournal::open("data/live_events.jsonl")?;
- let mut books=OpenOptions::new().create(true).append(true).open("data/live_books.jsonl")?;
- let mut health=OpenOptions::new().create(true).append(true).open("data/feed_health/status.jsonl")?;
+ let mut journal=EventJournal::open(output_root.join("live_events.jsonl"))?;
+ let mut books=OpenOptions::new().create(true).append(true).open(output_root.join("live_books.jsonl"))?;
+ let mut health=OpenOptions::new().create(true).append(true).open(health_dir.join("status.jsonl"))?;
  let mut status:BTreeMap<String,FeedStatus>=BTreeMap::new();
  let mut event_counter:u64=0;
  let ingest_started=std::time::Instant::now();
  let mut ticker=tokio::time::interval(std::time::Duration::from_secs(10));
  ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
- println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}",
-  tasks.len(),markets.len(),assets.len(),channel_capacity);
+ println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}, output {}",
+  tasks.len(),markets.len(),assets.len(),channel_capacity,output_root.display());
  println!("Feed health: CCXT multiplexed feeds cover Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native feeds cover Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC (Protobuf depth, up to 30 markets per connection).");
  loop {
   tokio::select! {
