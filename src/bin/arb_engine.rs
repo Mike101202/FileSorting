@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -34,7 +34,7 @@ use arb14_exchange_sweep::engine::{
     route::{find_cycles, find_multi_venue_routes},
     transfer::TransferRoute,
     reconcile::{CircuitResetEvent, FillLedger, ObservedFill},
-    treasury::{Balance, InventoryDeltaLedger, Treasury},
+    treasury::{reconcile_account_inventory, AccountBalanceBaseline, Balance, InventoryDeltaLedger, InventoryMovement, Treasury},
     Book, BookHealth, Level, MarketKey,
 };
 
@@ -219,6 +219,48 @@ fn parse_legacy_sweep_record(value: &Value, markets: &MarketRegistry) -> Result<
         sequence,
         health: if ok { BookHealth::Online } else { BookHealth::Offline },
     })
+}
+
+#[derive(Deserialize)]
+struct AccountInventoryFile {
+    schema_version: u32,
+    accounts: Vec<AccountBalanceBaseline>,
+}
+
+/// Rebuild spendable scanner inventory from timestamped per-account exchange
+/// baselines plus the fill movements replayed from immutable trade history.
+/// A legacy venue-level treasury remains a compatibility fallback only when
+/// no account baseline file exists.
+fn load_reconciled_inventory(root: &Path) -> Result<Option<Treasury>> {
+    let baseline_path = root.join("data/inventory/account_balances.json");
+    if !baseline_path.exists() {
+        return Ok(None);
+    }
+    let file: AccountInventoryFile = serde_json::from_slice(&fs::read(&baseline_path)?)
+        .with_context(|| format!("decode account inventory baseline {}", baseline_path.display()))?;
+    if file.schema_version != 1 {
+        anyhow::bail!("unsupported account inventory baseline schema version {}", file.schema_version);
+    }
+
+    let movements_path = root.join("data/reconciliation/inventory_movements.jsonl");
+    let mut movements = Vec::new();
+    if movements_path.exists() {
+        let input = File::open(&movements_path)?;
+        for (line_no, line) in BufReader::new(input).lines().enumerate() {
+            let line = line?;
+            if line.trim().is_empty() { continue; }
+            movements.push(serde_json::from_str::<InventoryMovement>(&line)
+                .with_context(|| format!("decode inventory movement line {}", line_no + 1))?);
+        }
+    }
+
+    let now_ms = Utc::now().timestamp_millis();
+    let max_age_ms = env::var("ARB_INVENTORY_MAX_AGE_MS")
+        .ok().and_then(|value| value.parse::<i64>().ok()).unwrap_or(86_400_000);
+    let treasury = reconcile_account_inventory(&file.accounts, &movements, now_ms, max_age_ms)
+        .map_err(anyhow::Error::msg)
+        .context("account inventory reconciliation failed; refusing to fund opportunities")?;
+    Ok(Some(treasury))
 }
 
 fn load_treasury(path: &Path) -> Result<Treasury> {
@@ -950,7 +992,7 @@ async fn main() -> Result<()> {
         Vec::new()
     };
 
-    let treasury = load_treasury(&treasury_path)?;
+    let mut treasury = load_treasury(&treasury_path)?;
     let control = load_trade_control(&control_path);
     let rules = markets.rules_map();
 
@@ -1037,6 +1079,17 @@ async fn main() -> Result<()> {
         fill_history_path, fee_variance_path, cost_feedback_path, fees.clone(), markets.clone(),
         blocked_markets.clone(),
     )?;
+
+    // Historical fills have now been replayed into inventory_movements.jsonl.
+    // Prefer the validated account-level reconstruction over the legacy
+    // venue-level treasury before the scanner starts.
+    if let Some(reconciled) = load_reconciled_inventory(&root)? {
+        treasury = reconciled;
+        eprintln!("Working inventory loaded from account baselines plus post-baseline fills: {} venue/asset balances.",
+            treasury.balances.len());
+    } else {
+        eprintln!("WARNING: no account_balances.json found; using legacy venue-level treasury snapshot.");
+    }
 
     let _opportunity_monitor_task = launch_opportunity_monitor(
         journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), treasury.clone(),
