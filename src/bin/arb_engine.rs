@@ -919,6 +919,7 @@ async fn main() -> Result<()> {
         let mut replay_ripple = RippleEngine::default();
         let mut replay_study = RippleStudy::default();
         let mut replay_orders = OrderLedger::default();
+        let replay_blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>> = Arc::new(RwLock::new(BTreeSet::new()));
         let mut accepted = 0usize;
         for (book, value) in records {
             if book.health != BookHealth::Online { continue; }
@@ -940,7 +941,7 @@ async fn main() -> Result<()> {
                 &shock_path, &response_path, now)?;
             append_direct_opportunities(&book, &replay_books, &assets, &fees, &rules, &treasury,
                 &mut replay_tracker, &mut replay_research_tracker, &mut replay_cycle_tracker, &mut replay_multi_tracker, &control, &risk_config, &mut replay_orders,
-                &opportunity_path, &direct_research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, now)?;
+                &opportunity_path, &direct_research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &replay_blocked_markets, now)?;
         }
         eprintln!("Replay complete: {} valid crypto/crypto books accepted from {}; same live calculation path used.", accepted, replay_path.display());
         return Ok(());
