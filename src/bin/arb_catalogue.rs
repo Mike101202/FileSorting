@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{collections::{BTreeSet, HashSet}, env, fs, path::PathBuf, process::Command, time::Duration};
 
 #[derive(Clone, Copy)]
-enum Pagination { None, BybitCursor, OkxAfter, CoinbaseAfter }
+enum Pagination { None, CoinbaseAfter }
 #[derive(Clone, Copy)]
 enum ResponseShape { RootArray, KeyArray(&'static str), NestedArray(&'static str, &'static str), ObjectValues(&'static str) }
 struct Source { id: &'static str, file: &'static str, url: &'static str, pagination: Pagination, shape: ResponseShape }
@@ -15,7 +15,7 @@ const SOURCES: &[Source] = &[
  Source{id:"coinjar",file:"coinjar.json",url:"https://api.exchange.coinjar.com/products",pagination:Pagination::None,shape:ResponseShape::RootArray},
  Source{id:"bitget",file:"bitget.json",url:"https://api.bitget.com/api/v2/spot/public/symbols",pagination:Pagination::None,shape:ResponseShape::KeyArray("data")},
  Source{id:"coinbase",file:"coinbase_complete.json",url:"https://api.exchange.coinbase.com/products?limit=1000",pagination:Pagination::CoinbaseAfter,shape:ResponseShape::RootArray},
- Source{id:"okx",file:"okx.json",url:"https://www.okx.com/api/v5/public/instruments?instType=SPOT&limit=100",pagination:Pagination::OkxAfter,shape:ResponseShape::KeyArray("data")},
+ Source{id:"okx",file:"okx.json",url:"https://www.okx.com/api/v5/public/instruments?instType=SPOT",pagination:Pagination::None,shape:ResponseShape::KeyArray("data")},
  Source{id:"kraken",file:"kraken.json",url:"https://api.kraken.com/0/public/AssetPairs",pagination:Pagination::None,shape:ResponseShape::ObjectValues("result")},
  Source{id:"mexc",file:"mexc.json",url:"https://api.mexc.com/api/v3/exchangeInfo",pagination:Pagination::None,shape:ResponseShape::KeyArray("symbols")},
  Source{id:"gate",file:"gateio.json",url:"https://api.gateio.ws/api/v4/spot/currency_pairs",pagination:Pagination::None,shape:ResponseShape::RootArray},
@@ -103,8 +103,6 @@ async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize,
   page_count+=1;
   if page_count>100 {bail!("{} pagination exceeded 100 pages (last cursor: {})",source.id,cursor.as_deref().unwrap_or("<none>"));}
   let url=match (source.pagination,cursor.as_deref()) {
-   (Pagination::BybitCursor,Some(c))=>next_url(source.url,"cursor",c)?,
-   (Pagination::OkxAfter,Some(c))=>next_url(source.url,"after",c)?,
    (Pagination::CoinbaseAfter,Some(c))=>next_url(source.url,"after",c)?,
    _=>Url::parse(source.url)?,
   };
@@ -115,14 +113,11 @@ async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize,
   if api_error(&page){bail!("{} API returned an error payload",source.id);}
   let page_rows=rows(&page,source.shape)?;
   if page_rows.is_empty(){
-   if matches!(source.pagination,Pagination::OkxAfter) && cursor.is_some(){break;}
    bail!("{} returned an empty page",source.id);
   }
   let page_len=page_rows.len();
   for row in page_rows {
    let identity=match source.pagination {
-    Pagination::BybitCursor=>row.get("symbol").and_then(Value::as_str),
-    Pagination::OkxAfter=>row.get("instId").and_then(Value::as_str),
     Pagination::CoinbaseAfter=>row.get("id").and_then(Value::as_str),
     Pagination::None=>None,
    }.unwrap_or("").to_owned();
@@ -139,8 +134,6 @@ async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize,
    rows_mut(body.as_mut().unwrap(),source.shape)?.push(row);
   }
   cursor=match source.pagination {
-   Pagination::BybitCursor=>page.get("result").and_then(|v|v.get("nextPageCursor")).and_then(Value::as_str).filter(|s|!s.is_empty()).map(str::to_owned),
-   Pagination::OkxAfter if page_len>=100=>page_rows_last_id(&page),
    Pagination::CoinbaseAfter=>cb_after.filter(|s|!s.is_empty()),
    _=>None,
   };
@@ -151,10 +144,6 @@ async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize,
  if count==0 || count!=total_rows {bail!("{} failed row-count validation",source.id);}
  Ok((aggregate,count,page_count))
 }
-fn page_rows_last_id(page:&Value)->Option<String>{
- page.get("data")?.as_array()?.last()?.get("instId")?.as_str().map(str::to_owned)
-}
-
 #[tokio::main]
 async fn main()->Result<()> {
  let root=PathBuf::from(env::var("ARB_DATA_DIR").unwrap_or_else(|_|".".into()));
@@ -220,6 +209,16 @@ mod tests {
         assert_eq!(rows(&kraken, ResponseShape::ObjectValues("result")).unwrap().len(), 1);
         let crypto_com = json!({"result":{"data":[{"instrument_name":"BTC_USDT"}]}});
         assert_eq!(rows(&crypto_com, ResponseShape::NestedArray("result", "data")).unwrap().len(), 1);
+    }
+    #[test]
+    fn okx_spot_catalogue_uses_single_unpaginated_public_response() {
+        let source = SOURCES.iter().find(|source| source.id == "okx").unwrap();
+        assert!(matches!(source.pagination, Pagination::None));
+        assert!(!source.url.contains("limit="));
+        assert_eq!(rows(
+            &json!({"code":"0","msg":"","data":[{"instId":"BTC-USDT"},{"instId":"ETH-USDT"}]}),
+            source.shape
+        ).unwrap().len(), 2);
     }
     #[test]
     fn rejects_exchange_api_error_payloads() {
