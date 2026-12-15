@@ -1128,7 +1128,7 @@ async fn main() -> Result<()> {
                 &shock_path, &response_path, now)?;
             append_direct_opportunities(&book, &replay_books, &assets, &fees, &rules, &treasury,
                 &mut replay_tracker, &mut replay_research_tracker, &mut replay_cycle_tracker, &mut replay_multi_tracker, &control, &risk_config, &mut replay_orders,
-                &opportunity_path, &direct_research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &replay_blocked_markets, now)?;
+                &opportunity_path, &direct_research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &replay_blocked_markets, now, true, true, true)?;
         }
         eprintln!("Replay complete: {} valid crypto/crypto books accepted from {}; same live calculation path used.", accepted, replay_path.display());
         return Ok(());
