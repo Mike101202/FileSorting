@@ -1,6 +1,28 @@
 {
   "schema_version": 1,
-  "exchanges": ["binance", "bybit", "bitstamp", "coinjar", "bitget", "coinbase", "okx", "kraken", "mexc", "gate", "kucoin", "cryptocom", "btcmarkets"],
-  "assets": ["BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "LTC"],
+  "exchanges": [
+    "binance",
+    "bybit",
+    "bitstamp",
+    "coinjar",
+    "bitget",
+    "coinbase",
+    "okx",
+    "kraken",
+    "mexc",
+    "gate",
+    "kucoin",
+    "cryptocom",
+    "btcmarkets"
+  ],
+  "assets": [
+    "BTC",
+    "ETH",
+    "SOL",
+    "XRP",
+    "DOGE",
+    "ADA",
+    "LTC"
+  ],
   "market_type": "spot"
 }
