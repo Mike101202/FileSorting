@@ -41,7 +41,7 @@ struct BalanceRow {
     in_flight: Decimal,
     classification: String,
 }
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 struct AccountReport {
     exchange: String,
     account_id: String,
@@ -293,7 +293,7 @@ async fn main() -> Result<()> {
     }
     let report = InventoryReport { schema_version: 1, generated_at_utc: Utc::now().to_rfc3339(),
         source: "authenticated_read_only_exchange_api".into(), account_count: exchanges.len(),
-        asset_count: assets.len(), accounts: account_reports, balances: rows,
+        asset_count: assets.len(), accounts: account_reports.clone(), balances: rows.clone(),
         notes: vec![
             "Credentials are read from environment variables; they are never written to the report.".into(),
             "Create exchange API keys with read-only permissions and disable trading, withdrawals and transfers at the exchange.".into(),
