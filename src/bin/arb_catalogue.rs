@@ -32,6 +32,15 @@ fn venue_id(s: &str) -> String {
  }
 }
 fn selected_source(id: &str, selected: &BTreeSet<String>) -> bool { selected.contains(&venue_id(id)) }
+fn display_name(id: &str) -> &'static str {
+    match id {
+        "binance" => "Binance", "bybit" => "Bybit", "bitstamp" => "Bitstamp",
+        "coinjar" => "CoinJar", "bitget" => "Bitget", "coinbase" => "Coinbase",
+        "okx" => "OKX", "kraken" => "Kraken", "mexc" => "MEXC",
+        "gate" => "Gate.io", "kucoin" => "KuCoin", "cryptocom" => "Crypto.com",
+        "btcmarkets" => "BTC Markets", _ => "Unknown",
+    }
+}
 fn rows(body: &Value, shape: ResponseShape) -> Result<Vec<Value>> {
     match shape {
         ResponseShape::ObjectValues(key) => body.get(key).and_then(Value::as_object)
@@ -174,6 +183,20 @@ async fn main()->Result<()> {
  let status=Command::new("python3").arg(root.join("normalize_markets.py")).current_dir(&root).status()
   .context("run normalize_markets.py (Python 3 is required)")?;
  if !status.success(){bail!("market normalisation failed; do not start scanner");}
+ let normalization:Value=serde_json::from_slice(&fs::read(root.join("normalized_market_data/normalization_report.json"))
+  .context("read normalized_market_data/normalization_report.json")?)?;
+ let normalized_sources=normalization["sources"].as_object().context("normalization report has no sources object")?;
+ let normalization_errors=normalization["errors"].as_array().context("normalization report has no errors array")?;
+ for source in SOURCES.iter().filter(|s|selected_source(s.id,&selected)) {
+  let name=display_name(source.id);
+  let Some(summary)=normalized_sources.get(name) else { bail!("normalizer did not produce a catalogue for selected exchange {name}"); };
+  if summary["source_records"].as_u64().unwrap_or(0)==0 || summary["normalised_markets"].as_u64().unwrap_or(0)==0 {
+   bail!("normalizer produced no markets for selected exchange {name}");
+  }
+  if normalization_errors.iter().filter_map(Value::as_str).any(|error|error.starts_with(&format!("{name}:"))) {
+   bail!("normalizer reported an error for selected exchange {name}; see normalized_market_data/normalization_report.json");
+  }
+ }
  let registry_status=Command::new("python3").arg(root.join("build_exchange_asset_registry.py")).current_dir(&root).status()
   .context("build exchange asset registry")?;
  if !registry_status.success(){bail!("exchange asset registry build failed; do not start scanner");}
