@@ -33,7 +33,7 @@ use arb14_exchange_sweep::engine::{
     ripple::{RippleEngine, RippleResponse, RippleStudy},
     route::{find_cycles, find_multi_venue_routes},
     transfer::TransferRoute,
-    reconcile::{FillLedger, ObservedFill},
+    reconcile::{CircuitResetEvent, FillLedger, ObservedFill},
     treasury::{Balance, Treasury},
     Book, BookHealth, Level, MarketKey,
 };
@@ -443,6 +443,25 @@ fn populate_expected_fill_fee(fill: &mut ObservedFill, fees: &FeeRegistry, marke
     fill.expected_fee_confidence = Some(policy.confidence);
 }
 
+fn apply_circuit_resets(
+    resets: Vec<CircuitResetEvent>,
+    feedback: &mut arb14_exchange_sweep::engine::reconcile::CostFeedbackEngine,
+    blocked_markets: &Arc<RwLock<BTreeSet<(String, String)>>>,
+) -> Result<()> {
+    for reset in resets {
+        let key = (reset.venue.to_ascii_lowercase(), reset.market.to_ascii_uppercase());
+        let cleared = feedback.reset(&reset)?;
+        if cleared && !feedback.is_venue_market_blocked(&reset.venue, &reset.market) {
+            if let Ok(mut blocked) = blocked_markets.write() { blocked.remove(&key); }
+        }
+        append_jsonl(
+            &PathBuf::from("data/reconciliation/circuit_breaker_reset_audit.jsonl"),
+            &json!({"reset": reset, "cleared": cleared}),
+        )?;
+    }
+    Ok(())
+}
+
 fn process_observed_fills(
     fills: Vec<ObservedFill>,
     ledger: &mut FillLedger,
@@ -490,6 +509,9 @@ fn launch_fill_reconciler(
     if let Some(parent) = feedback_path.parent() { fs::create_dir_all(parent)?; }
     File::create(&feedback_path)?;
 
+    let reset_path = feedback_path.with_file_name("circuit_breaker_resets.jsonl");
+    OpenOptions::new().create(true).append(true).open(&reset_path)?;
+    let mut reset_tail = JsonlTail::open(&reset_path)?;
     let mut tail = JsonlTail::open(&input_path)?;
     let mut ledger = FillLedger::default();
     let mut feedback = arb14_exchange_sweep::engine::reconcile::CostFeedbackEngine::default();
@@ -502,11 +524,21 @@ fn launch_fill_reconciler(
         historical_fills, &mut ledger, &mut feedback, &fees, &markets,
         &output_path, &feedback_path, &blocked_markets,
     )?;
+    let historical_resets = reset_tail.read_new::<CircuitResetEvent>()?;
+    apply_circuit_resets(historical_resets, &mut feedback, &blocked_markets)?;
 
     let handle = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(500));
         loop {
             interval.tick().await;
+            match reset_tail.read_new::<CircuitResetEvent>() {
+                Ok(resets) => {
+                    if let Err(error) = apply_circuit_resets(resets, &mut feedback, &blocked_markets) {
+                        eprintln!("Circuit-breaker reset rejected: {error}");
+                    }
+                }
+                Err(error) => eprintln!("Circuit-breaker reset journal read failed: {error}"),
+            }
             match tail.read_new::<ObservedFill>() {
                 Ok(fills) => {
                     if let Err(error) = process_observed_fills(
