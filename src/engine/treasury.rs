@@ -165,3 +165,69 @@ mod observed_fill_tests {
         assert_eq!(t.available("bitstamp","BTC"),before.available("bitstamp","BTC"));
     }
 }
+
+
+/// Account-scoped cumulative inventory movements. This is intentionally a
+/// delta ledger: it must be combined with a timestamped account balance
+/// snapshot before it can be used as spendable inventory.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct InventoryDeltaLedger {
+    pub deltas: BTreeMap<String, Decimal>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct InventoryMovement {
+    pub venue: String,
+    pub account: String,
+    pub trade_id: String,
+    pub market: String,
+    pub side: String,
+    pub base_asset: String,
+    pub quote_asset: String,
+    pub base_delta: Decimal,
+    pub quote_delta: Decimal,
+    pub fee_asset: String,
+    pub fee_delta: Decimal,
+    pub observed_at_ms: i64,
+}
+impl InventoryDeltaLedger {
+    pub fn apply_fill(
+        &mut self,
+        venue: &str, account: &str, trade_id: &str, market: &str, side: &str,
+        base_asset: &str, quote_asset: &str, quantity: Decimal, price: Decimal,
+        fee_amount: Decimal, fee_asset: &str, observed_at_ms: i64,
+    ) -> Result<InventoryMovement, String> {
+        if account.trim().is_empty() || trade_id.trim().is_empty()
+            || quantity <= Decimal::ZERO || price <= Decimal::ZERO || fee_amount < Decimal::ZERO {
+            return Err("invalid or incomplete account-scoped fill".into());
+        }
+        let quote = quantity * price;
+        let (mut base_delta, mut quote_delta) = match side.to_ascii_lowercase().as_str() {
+            "buy" => (quantity, -quote),
+            "sell" => (-quantity, quote),
+            _ => return Err(format!("unsupported trade side: {side}")),
+        };
+        let mut fee_delta = -fee_amount;
+        if fee_amount > Decimal::ZERO && fee_asset.eq_ignore_ascii_case(base_asset) {
+            base_delta -= fee_amount;
+            fee_delta = Decimal::ZERO;
+        } else if fee_amount > Decimal::ZERO && fee_asset.eq_ignore_ascii_case(quote_asset) {
+            quote_delta -= fee_amount;
+            fee_delta = Decimal::ZERO;
+        }
+        let mut next = self.deltas.clone();
+        let add = |map: &mut BTreeMap<String, Decimal>, asset: &str, delta: Decimal| {
+            *map.entry(format!("{}|{}|{}", venue_id(venue), account.to_ascii_lowercase(), asset.to_ascii_uppercase()))
+                .or_insert(Decimal::ZERO) += delta;
+        };
+        add(&mut next, base_asset, base_delta);
+        add(&mut next, quote_asset, quote_delta);
+        if fee_delta != Decimal::ZERO { add(&mut next, fee_asset, fee_delta); }
+        self.deltas = next;
+        Ok(InventoryMovement {
+            venue: venue.into(), account: account.into(), trade_id: trade_id.into(),
+            market: market.into(), side: side.into(), base_asset: base_asset.into(),
+            quote_asset: quote_asset.into(), base_delta, quote_delta, fee_asset: fee_asset.into(),
+            fee_delta, observed_at_ms,
+        })
+    }
+}
