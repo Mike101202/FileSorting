@@ -96,6 +96,21 @@ mod tests {
             contract_address:None,chain:None}
     }
     #[test]
+    fn native_balance_code_uses_the_most_active_verified_market_alias() {
+        let mut assets = AssetRegistry::default();
+        let mut preferred = mapping("XXBT", AssetClass::Crypto, true);
+        preferred.canonical_asset = "BTC".into();
+        preferred.canonical_asset_id = "native:btc".into();
+        preferred.market_count = 40;
+        let mut secondary = mapping("XBT", AssetClass::Crypto, true);
+        secondary.canonical_asset = "BTC".into();
+        secondary.canonical_asset_id = "native:btc".into();
+        secondary.market_count = 2;
+        assets.insert(preferred);
+        assets.insert(secondary);
+        assert_eq!(assets.native_code_for_label("kraken", "BTC"), Some("XXBT"));
+    }
+    #[test]
     fn kraken_fiat_aliases_are_excluded_before_subscription() {
         let assets=AssetRegistry::default();
         assert!(assets.is_fiat("kraken","ZUSD"));
