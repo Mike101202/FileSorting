@@ -100,7 +100,7 @@ The first route search is same-venue only; transfer edges are modelled but not y
 
 ## Feed capability audit — 14 December 2026
 
-The previous collector launched `watch_order_book_for_symbols` against every CCXT Pro connector. That was not a valid assumption: CCXT implements this method only for a subset of connectors. The current adapter coverage is all 13 target venues, with MEXC on a provisional per-market single-symbol path:
+The previous collector launched `watch_order_book_for_symbols` against every CCXT Pro connector. That was not a valid assumption: CCXT implements this method only for a subset of connectors. The current adapter coverage is all 13 target venues: six multiplexed CCXT Pro adapters and seven native WebSocket adapters, including MEXC's native Protobuf stream:
 - CCXT Pro multi-symbol: Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX.
 - Native multiplexed WebSocket: Coinbase Exchange level2, Kraken v2, Gate.io, Bitstamp, CoinJar and BTC Markets.
 - MEXC: native Protobuf depth stream multiplexed in groups of up to 30 markets, with REST snapshot/version alignment and strict incremental sequence checks.
