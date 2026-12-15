@@ -103,7 +103,9 @@ mod tests {
   no_sell_inventory.balances.get_mut("sell|BTC").unwrap().available=Decimal::ZERO;
   assert!(scan_direct(&books,&fees,&rules,&assets,&no_sell_inventory,2_000,10_000,d("0")).is_empty());
   let mut unverified=assets.clone();
-  unverified.get_mut("buy","BTC").unwrap().identity_verified=false;
+  let mut btc=unverified.get("buy","BTC").unwrap().clone();
+  btc.identity_verified=false;
+  unverified.insert(btc);
   assert!(scan_direct(&books,&fees,&rules,&unverified,&treasury,2_000,10_000,d("0")).is_empty());
  }
  #[test]
