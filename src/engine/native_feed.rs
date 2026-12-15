@@ -737,3 +737,61 @@ mod kraken_v2_tests {
   assert_eq!(ask_updates,vec![LevelUpdate{price:d("104"),amount:Decimal::ZERO}]);
  }
 }
+
+
+#[cfg(test)]
+mod mexc_protobuf_tests{
+ use super::*;
+ fn put_varint(mut value:u64,out:&mut Vec<u8>){
+  while value>=0x80{out.push((value as u8)|0x80);value>>=7;}
+  out.push(value as u8);
+ }
+ fn field_bytes(field:u64,value:&[u8],out:&mut Vec<u8>){
+  put_varint((field<<3)|2,out);put_varint(value.len() as u64,out);out.extend_from_slice(value);
+ }
+ fn field_text(field:u64,value:&str,out:&mut Vec<u8>){field_bytes(field,value.as_bytes(),out);}
+ fn field_varint(field:u64,value:u64,out:&mut Vec<u8>){
+  put_varint(field<<3,out);put_varint(value,out);
+ }
+ fn item(price:&str,quantity:&str)->Vec<u8>{
+  let mut out=Vec::new();field_text(1,price,&mut out);field_text(2,quantity,&mut out);out
+ }
+ fn sample_book()->Book{
+  Book{market:MarketKey{venue:"mexc".into(),native_symbol:"BTCUSDT".into(),base:"BTC".into(),quote:"USDT".into()},
+   bids:vec![Level{price:Decimal::from(99),amount:Decimal::ONE}],
+   asks:vec![Level{price:Decimal::from(101),amount:Decimal::ONE}],
+   received_at_ms:1,sequence:Some(10),health:BookHealth::Online}
+ }
+ #[test]
+ fn decodes_mexc_wrapper_and_aggregated_depth_versions(){
+  let mut depth=Vec::new();
+  field_bytes(1,&item("101","3"),&mut depth);
+  field_bytes(2,&item("99","2"),&mut depth);
+  field_text(3,"spot@public.aggre.depth.v3.api.pb@100ms",&mut depth);
+  field_text(4,"10",&mut depth);field_text(5,"11",&mut depth);
+  let mut wrapper=Vec::new();
+  field_text(1,"spot@public.aggre.depth.v3.api.pb@100ms@BTCUSDT",&mut wrapper);
+  field_text(3,"BTCUSDT",&mut wrapper);field_varint(6,1_700_000_000_000,&mut wrapper);
+  field_bytes(313,&depth,&mut wrapper);
+  let parsed=parse_mexc_wrapper(&wrapper).unwrap();
+  assert_eq!(parsed.symbol,"BTCUSDT");
+  assert_eq!(parsed.from_version,10);assert_eq!(parsed.to_version,11);
+  assert_eq!(parsed.send_time_ms,Some(1_700_000_000_000));
+  assert_eq!(parsed.bids[0],LevelUpdate{price:Decimal::from(99),amount:Decimal::from(2)});
+  assert_eq!(parsed.asks[0],LevelUpdate{price:Decimal::from(101),amount:Decimal::from(3)});
+ }
+ #[test]
+ fn snapshot_buffer_discards_old_updates_and_rejects_sequence_gaps(){
+  let mut book=sample_book();let mut version=10;
+  let mut buffered=vec![
+   MexcDepthDelta{symbol:"BTCUSDT".into(),from_version:8,to_version:10,send_time_ms:None,bids:vec![],asks:vec![]},
+   MexcDepthDelta{symbol:"BTCUSDT".into(),from_version:10,to_version:11,send_time_ms:None,
+    bids:vec![LevelUpdate{price:Decimal::from(99),amount:Decimal::from(2)}],asks:vec![]},
+  ];
+  sync_mexc_buffer(&mut book,&mut version,&mut buffered).unwrap();
+  assert_eq!(version,11);assert_eq!(book.bids[0].amount,Decimal::from(2));
+  let mut gap=vec![MexcDepthDelta{symbol:"BTCUSDT".into(),from_version:13,to_version:14,
+   send_time_ms:None,bids:vec![],asks:vec![]}];
+  assert!(sync_mexc_buffer(&mut book,&mut version,&mut gap).is_err());
+ }
+}
