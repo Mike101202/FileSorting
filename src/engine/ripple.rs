@@ -91,8 +91,19 @@ impl RippleStudy{
    }
    // Compare the same canonical market's response time between venues. This is the
    // empirical basis for testing whether higher-fee venues react later.
-   if let Some(root)=self.recent.iter().filter(|r|r.base==base&&r.quote==quote&&r.shock.venue!=shock.venue&&r.shock.direction==shock.direction)
-     .min_by_key(|r|now.saturating_sub(r.shock.received_ts_ms)){
+   // Keep one earliest preceding reaction per source venue. Emitting all
+   // pairwise venue lags is more useful than comparing only with the nearest
+   // preceding update, which can hide the actual leader of a market move.
+   let mut first_by_venue:BTreeMap<String,TimedShock>=BTreeMap::new();
+   for root in self.recent.iter().filter(|r|r.base==base&&r.quote==quote
+     &&r.shock.venue!=shock.venue&&r.shock.direction==shock.direction
+     &&now>=r.shock.received_ts_ms){
+    let venue=root.shock.venue.clone();
+    let replace=first_by_venue.get(&venue)
+     .is_none_or(|existing|root.shock.received_ts_ms<existing.shock.received_ts_ms);
+    if replace{first_by_venue.insert(venue,root.clone());}
+   }
+   for root in first_by_venue.values(){
     out.push(RippleResponse{response_type:"cross_venue_lag".into(),root_venue:root.shock.venue.clone(),
      root_market:root.shock.market.clone(),target_venue:shock.venue.clone(),target_market:shock.market.clone(),
      lag_ms:now-root.shock.received_ts_ms,root_change_pct:root.shock.change_pct,target_change_pct:shock.change_pct,
@@ -102,5 +113,29 @@ impl RippleStudy{
    self.recent.push(TimedShock{shock,base:base.into(),quote:quote.into(),fee_rate});
   }
   out
+ }
+}
+
+
+#[cfg(test)]
+mod cross_venue_lag_tests{
+ use super::*;
+ fn shock(venue:&str,received:i64)->Shock{
+  Shock{venue:venue.into(),market:"ETH/USDT".into(),base:"ETH".into(),quote:"USDT".into(),
+   previous_mid:Decimal::from(100),current_mid:Decimal::from(101),change_pct:Decimal::ONE,
+   direction:"up".into(),exchange_ts_ms:None,received_ts_ms:received}
+ }
+ #[test]
+ fn emits_pairwise_lags_from_each_source_venue_using_its_first_reaction(){
+  let mut study=RippleStudy::default();
+  study.ingest(shock("venue_a",1_000),"ETH","USDT",Some("0.001".parse().unwrap()),60_000);
+  study.ingest(shock("venue_a",1_020),"ETH","USDT",Some("0.001".parse().unwrap()),60_000);
+  study.ingest(shock("venue_b",1_050),"ETH","USDT",Some("0.002".parse().unwrap()),60_000);
+  let responses=study.ingest(shock("venue_c",1_100),"ETH","USDT",Some("0.003".parse().unwrap()),60_000);
+  let lags: BTreeMap<String,i64>=responses.into_iter()
+   .filter(|r|r.response_type=="cross_venue_lag")
+   .map(|r|(r.root_venue,r.lag_ms)).collect();
+  assert_eq!(lags.get("venue_a"),Some(&100));
+  assert_eq!(lags.get("venue_b"),Some(&50));
  }
 }
