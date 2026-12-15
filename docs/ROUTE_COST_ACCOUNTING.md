@@ -68,9 +68,12 @@ the reconciler, keyed by venue, account and trade ID.
 - Fee feedback compares expected and actual commission, including the fee
   currency. A currency mismatch or material variance opens a circuit breaker.
 - When `expected_price` is supplied on an observed fill, the engine calculates
-  adverse execution slippage (buy fills above estimate; sell fills below it).
-  The default slippage breaker is 0.5%. A fill without an expected price is
-  recorded but cannot be used to measure slippage.
+  adverse execution slippage (buy fills above estimate; sell fills below it),
+  maintains a running mean of measured slippage and a running actual/expected
+  fee multiplier for matching fee currencies. The default slippage breaker is
+  0.5%. A fill without an expected price is recorded but cannot be used to
+  measure slippage. These are empirical calibration observations, not an
+  automatic rewrite of the official fee schedule.
 - Actual inventory movements are recorded by venue, account and asset. The
   fee is deducted from base, quote or a third-token balance according to the
   currency actually charged.
