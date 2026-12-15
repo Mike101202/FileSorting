@@ -447,6 +447,7 @@ fn apply_circuit_resets(
     resets: Vec<CircuitResetEvent>,
     feedback: &mut arb14_exchange_sweep::engine::reconcile::CostFeedbackEngine,
     blocked_markets: &Arc<RwLock<BTreeSet<(String, String)>>>,
+    audit_path: &Path,
 ) -> Result<()> {
     for reset in resets {
         let key = (reset.venue.to_ascii_lowercase(), reset.market.to_ascii_uppercase());
@@ -454,10 +455,7 @@ fn apply_circuit_resets(
         if cleared && !feedback.is_venue_market_blocked(&reset.venue, &reset.market) {
             if let Ok(mut blocked) = blocked_markets.write() { blocked.remove(&key); }
         }
-        append_jsonl(
-            &PathBuf::from("data/reconciliation/circuit_breaker_reset_audit.jsonl"),
-            &json!({"reset": reset, "cleared": cleared}),
-        )?;
+        append_jsonl(audit_path, &json!({"reset": reset, "cleared": cleared}))?;
     }
     Ok(())
 }
@@ -510,6 +508,7 @@ fn launch_fill_reconciler(
     File::create(&feedback_path)?;
 
     let reset_path = feedback_path.with_file_name("circuit_breaker_resets.jsonl");
+    let reset_audit_path = feedback_path.with_file_name("circuit_breaker_reset_audit.jsonl");
     OpenOptions::new().create(true).append(true).open(&reset_path)?;
     let mut reset_tail = JsonlTail::open(&reset_path)?;
     let mut tail = JsonlTail::open(&input_path)?;
@@ -525,7 +524,7 @@ fn launch_fill_reconciler(
         &output_path, &feedback_path, &blocked_markets,
     )?;
     let historical_resets = reset_tail.read_new::<CircuitResetEvent>()?;
-    apply_circuit_resets(historical_resets, &mut feedback, &blocked_markets)?;
+    apply_circuit_resets(historical_resets, &mut feedback, &blocked_markets, &reset_audit_path)?;
 
     let handle = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(500));
@@ -533,7 +532,7 @@ fn launch_fill_reconciler(
             interval.tick().await;
             match reset_tail.read_new::<CircuitResetEvent>() {
                 Ok(resets) => {
-                    if let Err(error) = apply_circuit_resets(resets, &mut feedback, &blocked_markets) {
+                    if let Err(error) = apply_circuit_resets(resets, &mut feedback, &blocked_markets, &reset_audit_path) {
                         eprintln!("Circuit-breaker reset rejected: {error}");
                     }
                 }
