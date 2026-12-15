@@ -180,7 +180,7 @@ mod tests {
         assert!(!result.rebalance_cost_complete);
         set_rebalance_estimate(&mut result, "USDT", d("2")).unwrap();
         assert!(result.rebalance_cost_complete);
-        assert_eq!(result.estimated_rebalance_cost.unwrap().amount, d("2"));
+        assert_eq!(result.estimated_rebalance_cost.as_ref().unwrap().amount, d("2"));
         assert!(set_rebalance_estimate(&mut result, "USDT", d("-1")).is_err());
     }
 }
