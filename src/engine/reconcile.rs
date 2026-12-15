@@ -64,6 +64,7 @@ pub struct CostFeedbackEngine {
     states: std::collections::BTreeMap<(String, String, String), MarketFeeState>,
     pub max_relative_variance: Decimal,
     pub min_absolute_variance: Decimal,
+    pub max_adverse_slippage_pct: Decimal,
 }
 
 impl Default for CostFeedbackEngine {
@@ -72,6 +73,7 @@ impl Default for CostFeedbackEngine {
             states: std::collections::BTreeMap::new(),
             max_relative_variance: Decimal::new(10, 2),
             min_absolute_variance: Decimal::new(1, 8),
+            max_adverse_slippage_pct: Decimal::new(5, 1),
         }
     }
 }
@@ -99,18 +101,28 @@ impl CostFeedbackEngine {
         let material = variance.difference.is_some_and(|d| d.abs() >= self.min_absolute_variance)
             && relative.is_some_and(|r| r > self.max_relative_variance);
         let mismatch = !variance.currency_match && fill.expected_fee.is_some();
+        let adverse_slippage_pct = fill.expected_price.filter(|p| *p > Decimal::ZERO).and_then(|expected| {
+            if fill.side.eq_ignore_ascii_case("buy") {
+                Some((fill.price / expected - Decimal::ONE) * Decimal::from(100))
+            } else if fill.side.eq_ignore_ascii_case("sell") {
+                Some((expected / fill.price - Decimal::ONE) * Decimal::from(100))
+            } else { None }
+        });
+        let slippage_fault = adverse_slippage_pct.is_some_and(|v| v > self.max_adverse_slippage_pct);
 
         let reason = if mismatch {
             Some("fee currency differs from the predicted currency".to_string())
         } else if material {
             Some("actual fee exceeds the configured relative variance tolerance".to_string())
+        } else if slippage_fault {
+            Some("adverse execution slippage exceeds the configured tolerance".to_string())
         } else if fill.expected_fee.is_none() {
             Some("no trustworthy expected fee was available; observation not calibrated".to_string())
         } else {
             None
         };
         state.last_observed_at_ms = state.last_observed_at_ms.max(fill.received_at_ms);
-        if mismatch || material {
+        if mismatch || material || slippage_fault {
             state.circuit_open = true;
         }
 
@@ -128,13 +140,7 @@ impl CostFeedbackEngine {
             variance_pct: relative.map(|r| r * Decimal::from(100)),
             expected_price: fill.expected_price,
             actual_price: fill.price,
-            adverse_slippage_pct: fill.expected_price.filter(|p| *p > Decimal::ZERO).map(|expected| {
-                if fill.side.eq_ignore_ascii_case("buy") {
-                    (fill.price / expected - Decimal::ONE) * Decimal::from(100)
-                } else if fill.side.eq_ignore_ascii_case("sell") {
-                    (expected / fill.price - Decimal::ONE) * Decimal::from(100)
-                } else { Decimal::ZERO }
-            }),
+            adverse_slippage_pct,
             sample_count: state.samples,
             circuit_open: state.circuit_open,
             reason,
