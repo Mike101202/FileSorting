@@ -128,9 +128,11 @@ Outputs:
 - `data/inventory/inventory_report.json`
 
 Available balances are used as trading inventory. Exchange-reported used
-balances are retained as reserved. Assets listed in `excluded_assets`, or
-accounts classified as `reserved` or `excluded`, are not made available to
-the arbitrage engine. Only spot account balances are currently supported;
+balances are retained as reserved. Assets listed in `reserved_assets` or
+`excluded_assets`, or accounts classified as `reserved` or `excluded`, are not
+made available to the arbitrage engine. Use `reserved_assets` for individual
+holdings you want tracked but not deployed; use `excluded_assets` for holdings
+the engine should ignore as working inventory. Only spot account balances are currently supported;
 margin, derivatives, separate funding wallets, open-order reconciliation,
 deposits, withdrawals and ledger history remain separate work.
 
