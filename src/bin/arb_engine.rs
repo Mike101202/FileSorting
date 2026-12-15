@@ -267,6 +267,7 @@ fn publish_account_treasury(
     let rebuilt = rebuild_account_treasury(baselines, movements, max_age_ms)?;
     *shared.write().map_err(|_| anyhow::anyhow!("working treasury lock poisoned"))? = rebuilt;
     Ok(())
+}
 
 fn load_treasury(path: &Path) -> Result<Treasury> {
     if !path.exists() { return Ok(Treasury::default()); }
@@ -1149,8 +1150,9 @@ async fn main() -> Result<()> {
     if fees.venues.is_empty() {
         eprintln!("WARNING: fee registry is empty. Unknown fees correctly block profitability calculations.");
     }
-    if treasury.balances.is_empty() {
-        eprintln!("INFO: treasury is empty. Market data and ripple research run; inventory-funded direct opportunities require config/treasury.json.");
+    let working_inventory_empty = shared_treasury.read().map(|value| value.balances.is_empty()).unwrap_or(true);
+    if working_inventory_empty {
+        eprintln!("INFO: working inventory is empty. Market data and ripple research run; inventory-funded opportunities remain disabled.");
     }
 
     let mut feed_books = BookStore::default();
