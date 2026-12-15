@@ -634,6 +634,10 @@ where F:Fn(Vec<MarketSubscription>,mpsc::Sender<MarketEvent>)->Fut+Copy+Send+'st
   tokio::time::sleep(delay).await;delay=(delay*2).min(Duration::from_secs(30));
  }
 }
+fn mexc_chunk_size()->usize{
+ std::env::var("ARB_FEED_CHUNK_MEXC").ok().and_then(|v|v.parse::<usize>().ok())
+  .filter(|v|(1..=30).contains(v)).unwrap_or(30)
+}
 fn native_chunk_size(venue:&str)->usize{
  let key=format!("ARB_FEED_CHUNK_{}",venue.to_ascii_uppercase());
  std::env::var(key).ok().and_then(|v|v.parse::<usize>().ok())
@@ -663,6 +667,15 @@ pub fn launch_native_feeds(markets:&MarketRegistry,assets:&AssetRegistry,tx:mpsc
  launch_native_chunks!("coinbase",coinbase_stream);
  launch_native_chunks!("bitstamp",bitstamp_stream);
  launch_native_chunks!("gate",gate_stream);
+ let mexc=markets.subscriptions_for_venue("mexc",assets);
+ let mexc_size=mexc_chunk_size();
+ let mut mexc_connections=0usize;
+ for chunk in mexc.chunks(mexc_size){
+  handles.push(tokio::spawn(supervise_native("mexc".into(),chunk.to_vec(),tx.clone(),mexc_stream)));
+  mexc_connections+=1;
+ }
+ eprintln!("FEED_PLAN venue=mexc markets={} mode=native_protobuf_multiplexed chunk_size={} connections={}",
+  mexc.len(),mexc_size,mexc_connections);
  let btcmarkets=markets.subscriptions_for_venue("btcmarkets",assets);
  if !btcmarkets.is_empty(){
   eprintln!("FEED_PLAN venue=btcmarkets markets={} mode=native_websocket connections=1",btcmarkets.len());
