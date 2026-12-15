@@ -131,7 +131,7 @@ impl CostFeedbackEngine {
             None
         };
         state.last_observed_at_ms = state.last_observed_at_ms.max(fill.received_at_ms);
-        if let Some(slippage) = adverse_slippage_pct {
+        if let Some(slippage) = adverse_slippage_pct.filter(|value| *value > Decimal::ZERO) {
             state.slippage_samples += 1;
             state.adverse_slippage_sum += slippage;
         }
