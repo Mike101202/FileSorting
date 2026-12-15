@@ -787,7 +787,7 @@ fn append_direct_opportunities(
 
     // Cross-exchange comparisons require verified canonical identities. Same-venue
     // cycles below may still be analysed using exchange-local asset codes.
-    if scan_direct {
+    if run_direct_scan {
     if let (Some(base_id), Some(quote_id)) = (base_id, quote_id) {
     // Only compare books whose base and quote have verified canonical identities.
     // This prevents a coincidentally matching ticker from being treated as one asset.
