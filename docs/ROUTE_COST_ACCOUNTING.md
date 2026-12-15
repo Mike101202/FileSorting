@@ -58,3 +58,52 @@ For a multi-venue route, use
 Those items are intentionally not guessed. In particular, the engine must
 not use an advertised default exchange fee as though it were the user's
 verified account fee.
+
+
+## Actual-fill feedback and inventory accounting
+
+Every unique record in `data/trade_history/fills.jsonl` is processed once by
+the reconciler, keyed by venue, account and trade ID.
+
+- Fee feedback compares expected and actual commission, including the fee
+  currency. A currency mismatch or material variance opens a circuit breaker.
+- When `expected_price` is supplied on an observed fill, the engine calculates
+  adverse execution slippage (buy fills above estimate; sell fills below it).
+  The default slippage breaker is 0.5%. A fill without an expected price is
+  recorded but cannot be used to measure slippage.
+- Actual inventory movements are recorded by venue, account and asset. The
+  fee is deducted from base, quote or a third-token balance according to the
+  currency actually charged.
+- `inventory_movements.jsonl` and `inventory_deltas.json` are rebuildable
+  projections of the immutable fill history. The latter contains cumulative
+  signed movements, not absolute spendable balances. Combine it with a
+  timestamped account balance snapshot before using it for funding decisions.
+  The existing venue-level treasury is not silently mixed across multiple
+  accounts.
+
+### Operator circuit-breaker reset
+
+A breaker is not cleared by editing the fee schedule. After investigating the
+exchange statement, fee currency, account tier and fill, an operator may append
+a reset record to `data/reconciliation/circuit_breaker_resets.jsonl`:
+
+```json
+{"venue":"bitstamp","account":"primary","market":"BTC/USDT","operator":"operator-id","reason":"Verified actual fee tier and corrected fee configuration","approved_at_ms":1797350400000}
+```
+
+Use the actual UTC approval time in Unix milliseconds. The reset is rejected
+if it predates the most recent observed fill for that venue/account/market.
+Accepted and rejected reset attempts are written to
+`circuit_breaker_reset_audit.jsonl`. A later faulty fill can reopen the
+breaker.
+
+### Integration boundary
+
+The current engine is still monitor/paper mode and does not place live exchange
+orders. The fill-history pipeline is ready to consume exchange-reported fills,
+but the live order adapter must supply a pre-trade expected price on each fill
+(or associate it by order ID) for measured slippage to be meaningful. Inventory
+deltas are account-scoped; they are not yet merged into spendable route balances
+because the current treasury model is venue-scoped. That merge must wait for
+account-scoped starting balance snapshots and reconciliation rather than
+guessing which account owns a balance.
