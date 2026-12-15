@@ -1120,7 +1120,8 @@ async fn main() -> Result<()> {
                 checksum_valid: true,
                 raw_payload: Some(value.clone()),
             };
-            journal_event(&mut journal, &event)?;
+            let record = journal_event(&event, monotonic_ns())?;
+            journal.append(&record)?;
             if replay_books.snapshot(book.clone(), None, true, true).is_err() { continue; }
             accepted += 1;
             let now = book.received_at_ms;
