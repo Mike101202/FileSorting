@@ -180,3 +180,24 @@ async fn main()->Result<()> {
  println!("All selected exchange catalogues collected and normalised. Review market_catalogues/download_report.json.");
  Ok(())
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validates_exchange_specific_response_shapes() {
+        let bybit = json!({"result":{"list":[{"symbol":"BTCUSDT"}]}});
+        assert_eq!(rows(&bybit, ResponseShape::NestedArray("result", "list")).unwrap().len(), 1);
+        let kraken = json!({"error":[],"result":{"XXBTZUSD":{"base":"XXBT","quote":"ZUSD"}}});
+        assert_eq!(rows(&kraken, ResponseShape::ObjectValues("result")).unwrap().len(), 1);
+        let crypto_com = json!({"result":{"data":[{"instrument_name":"BTC_USDT"}]}});
+        assert_eq!(rows(&crypto_com, ResponseShape::NestedArray("result", "data")).unwrap().len(), 1);
+    }
+    #[test]
+    fn rejects_exchange_api_error_payloads() {
+        assert!(api_error(&json!({"retCode":10001,"retMsg":"bad request"})));
+        assert!(api_error(&json!({"error":["EAPI:Invalid key"]})));
+        assert!(!api_error(&json!({"code":"0","data":[]})));
+    }
+}
