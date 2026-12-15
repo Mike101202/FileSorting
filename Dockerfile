@@ -11,9 +11,7 @@ RUN cargo build --release --locked --bin arb_engine
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 10001 arb \
-    && useradd --uid 10001 --gid arb --no-create-home --shell /usr/sbin/nologin arb
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY --from=builder /build/target/release/arb_engine /usr/local/bin/arb_engine
