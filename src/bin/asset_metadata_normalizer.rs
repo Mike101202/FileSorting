@@ -72,6 +72,10 @@ fn records(root: &Value) -> Vec<Value> {
     if let Some(a) = root.get("data").and_then(Value::as_array) {
         return a.clone();
     }
+    // MEXC exchangeInfo is a root object with a "symbols" array.
+    if let Some(a) = root.get("symbols").and_then(Value::as_array) {
+        return a.clone();
+    }
     Vec::new()
 }
 
@@ -278,6 +282,15 @@ fn main() -> Result<()> {
             &["fullName", "name"],
             &["isActive"],
             &["chains"],
+            false,
+        ),
+        (
+            "MEXC",
+            "mexc_",
+            &["baseAsset"],
+            &["fullName"],
+            &["status"],
+            &[],
             false,
         ),
     ];
