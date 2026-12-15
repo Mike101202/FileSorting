@@ -4,7 +4,7 @@ use ccxt::{Config, ExchangeVisitor, Params, TypedExchange};
 use arb14_exchange_sweep::engine::assets::AssetRegistry;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{collections::{BTreeMap, BTreeSet}, env, fs, path::PathBuf, str::FromStr};
 use reqwest::Client;
 
@@ -16,6 +16,7 @@ struct Connections {
 #[derive(Debug, Deserialize)]
 struct AccountConfig {
     exchange: String,
+    #[serde(default = "default_account_id")] account_id: String,
     #[serde(default)] api_key_env: Option<String>,
     #[serde(default)] secret_env: Option<String>,
     #[serde(default)] password_env: Option<String>,
@@ -25,12 +26,14 @@ struct AccountConfig {
     #[serde(default)] reserved_assets: Vec<String>,
     #[serde(default)] excluded_assets: Vec<String>,
 }
+fn default_account_id() -> String { "primary".into() }
 fn default_classification() -> String { "trading".into() }
 fn default_scope() -> String { "spot".into() }
 
 #[derive(Debug, Clone, Serialize)]
 struct BalanceRow {
     exchange: String,
+    account_id: String,
     asset: String,
     total: Decimal,
     available: Decimal,
@@ -41,6 +44,7 @@ struct BalanceRow {
 #[derive(Debug, Serialize)]
 struct AccountReport {
     exchange: String,
+    account_id: String,
     status: String,
     asset_count: usize,
     fetched_at_utc: String,
@@ -264,11 +268,12 @@ async fn main() -> Result<()> {
     for account in &config.accounts {
         let venue = venue_id(&account.exchange);
         if !seen.insert(venue.clone()) { bail!("duplicate account configuration for {venue}"); }
-        let fetched = fetch_account(account, &identities).await
+        let mut fetched = fetch_account(account, &identities).await
             .with_context(|| format!("account initialisation failed for {venue}; no new treasury snapshot was installed"))?;
         let count = fetched.len();
+        for row in &mut fetched { row.account_id = account.account_id.trim().to_ascii_lowercase(); }
         rows.extend(fetched);
-        account_reports.push(AccountReport { exchange: venue, status: "read_only_balance_ok".into(),
+        account_reports.push(AccountReport { exchange: venue, account_id: account.account_id.trim().to_ascii_lowercase(), status: "read_only_balance_ok".into(),
             asset_count: count, fetched_at_utc: Utc::now().to_rfc3339(),
             note: "Spot balance endpoint only; no trading, transfer or withdrawal methods invoked.".into() });
     }
@@ -303,6 +308,22 @@ async fn main() -> Result<()> {
     fs::write(&report_tmp, serde_json::to_vec_pretty(&report)?)?;
     fs::rename(treasury_tmp, out.join("treasury.json"))?;
     fs::rename(report_tmp, out.join("inventory_report.json"))?;
+
+    // Preserve the exact per-account baseline and its capture time. The engine
+    // uses this timestamp to apply only later fills, avoiding double counting.
+    let baseline_accounts: Vec<Value> = account_reports.iter().map(|account| {
+        let balances: BTreeMap<String, Value> = rows.iter()
+            .filter(|row| row.exchange == account.exchange && row.account_id == account.account_id)
+            .map(|row| (row.asset.clone(), json!({
+                "total": row.total, "available": row.available, "reserved": row.reserved,
+                "in_flight": row.in_flight, "updated_at_ms": now
+            }))).collect();
+        json!({"venue": account.exchange, "account": account.account_id,
+            "captured_at_ms": now, "balances": balances})
+    }).collect();
+    fs::write(out.join("account_balances.json"), serde_json::to_vec_pretty(&json!({
+        "schema_version": 1, "accounts": baseline_accounts
+    }))?)?;
 
     println!("Read-only inventory refresh complete: {} accounts, {} assets", report.account_count, report.asset_count);
     for account in &report.accounts { println!("  {}: {} assets", account.exchange, account.asset_count); }
