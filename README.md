@@ -5,7 +5,7 @@ This repository contains the market-data collector and the event-driven arbitrag
 ## Operating model
 
 - 13 exchange venues: Binance, Bybit, Bitstamp, Bitget, Coinbase, OKX, Kraken, MEXC, Gate.io, KuCoin, Crypto.com Exchange, CoinJar and BTC Markets.
-- CCXT Pro multiplexed WebSocket adapters for Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com; MEXC currently uses one CCXT Pro single-symbol stream per market. Native multiplexed WebSocket adapters cover Coinbase Exchange, Kraken, Gate.io, Bitstamp, CoinJar and BTC Markets. MEXC's per-market connection model is functional but remains a scalability item to resolve before broad-universe operation.
+- CCXT Pro multiplexed WebSocket adapters for Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com. Native WebSocket adapters cover Coinbase Exchange, Kraken, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC. MEXC uses its native Protobuf depth feed, with up to 30 markets per connection and REST snapshot/version alignment.
 - All eligible spot crypto/crypto markets are loaded from the existing normalized catalogue. Stablecoins remain eligible; fiat quote and base currencies are excluded. No fixed coin or quote whitelist is applied by the engine.
 - Per-venue feeds are independent and reconnect independently. The market-data event loop journals snapshots, deltas and adapter faults.
 - Books are sequence/checksum gated where the venue adapter supplies those controls. Invalid or incomplete books are rejected; a sequence gap moves the book to recovery rather than silently accepting corrupted depth.
@@ -111,7 +111,7 @@ The original REST collector's JSONL snapshots remain useful for offline replay a
 
 ### Live feed capability and health
 
-The target is 13 venues and all 13 now have a feed path. CCXT Pro multi-symbol order books are enabled for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native multiplexed adapters cover Coinbase Exchange (public level2_batch), Kraken v2 (CRC32-validated L2), Gate.io (100-level snapshots), Bitstamp (full-book snapshots), CoinJar and BTC Markets. MEXC uses a supervised single-symbol CCXT Pro stream per market; this remains a known scalability limitation and is not yet considered production-validated.
+The target is 13 venues and all 13 now have a feed path. CCXT Pro multi-symbol order books are enabled for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native adapters cover Coinbase Exchange (public level2_batch), Kraken v2 (CRC32-validated L2), Gate.io (100-level snapshots), Bitstamp (full-book snapshots), CoinJar, BTC Markets and MEXC (Protobuf incremental depth, 30 subscriptions per connection, REST snapshot alignment). All feeds still require live validation.
 
 The initial CCXT batch size is 20 markets per connection. Override per venue with `ARB_FEED_CHUNK_BINANCE`, `ARB_FEED_CHUNK_BYBIT`, `ARB_FEED_CHUNK_BITGET`, `ARB_FEED_CHUNK_CRYPTOCOM`, `ARB_FEED_CHUNK_KUCOIN`, `ARB_FEED_CHUNK_OKX`, `ARB_FEED_CHUNK_KRAKEN`, `ARB_FEED_CHUNK_COINBASE`, `ARB_FEED_CHUNK_BITSTAMP` or `ARB_FEED_CHUNK_GATE` (1–100). Set `ARB_EVENT_CHANNEL_CAPACITY` to tune the bounded event queue (1,000–500,000; default 50,000).
 
