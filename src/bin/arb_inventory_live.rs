@@ -213,9 +213,9 @@ async fn fetch_coinjar_exchange(account: &AccountConfig, identities: &AssetRegis
             bail!("CoinJar Exchange returned inconsistent balance for {asset}");
         }
         if total == Decimal::ZERO && available == Decimal::ZERO && reserved == Decimal::ZERO { continue; }
-        let class = if excluded.contains(&asset) || excluded.contains(&market_asset) { "excluded" } else if reserved_assets.contains(&asset) || reserved_assets.contains(&market_asset) { "reserved" } else { account.classification.as_str() };
         let identity_label = identities.canonical_label("coinjar", &asset).unwrap_or(&asset);
         let market_asset = identities.native_code_for_label("coinjar", identity_label).unwrap_or(&asset).to_ascii_uppercase();
+        let class = if excluded.contains(&asset) || excluded.contains(&market_asset) { "excluded" } else if reserved_assets.contains(&asset) || reserved_assets.contains(&market_asset) { "reserved" } else { account.classification.as_str() };
         rows.push(BalanceRow {
             exchange: "coinjar".into(), asset: market_asset, total,
             available: if class == "trading" { available } else { Decimal::ZERO },
