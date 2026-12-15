@@ -19,12 +19,14 @@ pub struct FillLedger{seen:BTreeSet<(String,String,String)>}
 impl FillLedger{
  pub fn ingest(&mut self,fill:&ObservedFill)->Option<FeeVariance>{
   if !self.seen.insert((fill.venue.clone(),fill.account.clone(),fill.trade_id.clone())){return None;}
-  let currency_match=fill.expected_fee_currency.as_deref().map(|x|x.eq_ignore_ascii_case(&fill.actual_fee_currency)).unwrap_or(false);
-  let difference=fill.expected_fee.map(|e|fill.actual_fee-e);
-  let status=if fill.expected_fee.is_none(){"no_expected_fee"}
+  let trusted_expected = fill.expected_fee_confidence.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("verified"));
+  let expected_fee = if trusted_expected { fill.expected_fee } else { None };
+  let currency_match=if expected_fee.is_some() { fill.expected_fee_currency.as_deref().map(|x|x.eq_ignore_ascii_case(&fill.actual_fee_currency)).unwrap_or(false) } else { false };
+  let difference=expected_fee.map(|e|fill.actual_fee-e);
+  let status=if expected_fee.is_none(){"no_trusted_expected_fee"}
    else if !currency_match{"fee_currency_mismatch"}
    else if difference==Some(Decimal::ZERO){"matched"}else{"fee_variance"};
-  Some(FeeVariance{trade_id:fill.trade_id.clone(),venue:fill.venue.clone(),expected:fill.expected_fee,
+  Some(FeeVariance{trade_id:fill.trade_id.clone(),venue:fill.venue.clone(),expected:expected_fee,
    actual:fill.actual_fee,difference,currency_match,confidence:fill.expected_fee_confidence.clone(),status:status.into()})
  }
  pub fn has_seen(&self, fill:&ObservedFill)->bool{self.seen.contains(&(fill.venue.clone(),fill.account.clone(),fill.trade_id.clone()))}
