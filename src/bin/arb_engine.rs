@@ -1194,9 +1194,9 @@ async fn main() -> Result<()> {
         // Drain the already-queued burst before writing. Timestamps are captured
         // as each event is dequeued, so batching removes per-event disk flushes
         // without adding an artificial wait to feed-latency measurements.
-        let mut batch = Vec::with_capacity(512);
+        let mut batch = Vec::with_capacity(128);
         batch.push((first, monotonic_ns()));
-        while batch.len() < 2048 {
+        while batch.len() < 128 {
             match rx.try_recv() {
                 Ok(event) => batch.push((event, monotonic_ns())),
                 Err(_) => break,
