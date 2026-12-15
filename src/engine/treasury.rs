@@ -263,3 +263,100 @@ mod inventory_delta_tests {
         assert_eq!(movement.fee_delta,Decimal::ZERO);
     }
 }
+
+
+/// A timestamped, account-scoped exchange balance baseline. Fill movements
+/// observed at or before captured_at_ms are already reflected in this snapshot
+/// and must not be applied again.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AccountBalanceBaseline {
+    pub venue: String,
+    pub account: String,
+    pub captured_at_ms: i64,
+    pub balances: BTreeMap<String, Balance>,
+}
+
+/// Rebuild the venue-level scanner treasury from account baselines plus fills
+/// strictly newer than each account's baseline. Multiple accounts on one venue
+/// are summed only after each account has been reconciled independently.
+pub fn reconcile_account_inventory(
+    baselines: &[AccountBalanceBaseline],
+    movements: &[InventoryMovement],
+    now_ms: i64,
+    max_age_ms: i64,
+) -> Result<Treasury, String> {
+    if baselines.is_empty() { return Err("no account balance baselines; inventory is not fundable".into()); }
+    if max_age_ms <= 0 { return Err("max_age_ms must be positive".into()); }
+
+    let mut seen = std::collections::BTreeSet::new();
+    let mut account_balances: BTreeMap<(String, String), BTreeMap<String, Balance>> = BTreeMap::new();
+    let mut baseline_times = BTreeMap::new();
+    for baseline in baselines {
+        let venue = venue_id(&baseline.venue);
+        let account = baseline.account.trim().to_ascii_lowercase();
+        if account.is_empty() { return Err("baseline account identifier is empty".into()); }
+        if baseline.captured_at_ms <= 0 || now_ms.saturating_sub(baseline.captured_at_ms) > max_age_ms
+            || baseline.captured_at_ms > now_ms {
+            return Err(format!("stale or future inventory baseline for {venue}/{account}"));
+        }
+        if !seen.insert((venue.clone(), account.clone())) {
+            return Err(format!("duplicate inventory baseline for {venue}/{account}"));
+        }
+        for (asset, balance) in &baseline.balances {
+            if asset.trim().is_empty() || balance.total < Decimal::ZERO
+                || balance.available < Decimal::ZERO || balance.reserved < Decimal::ZERO
+                || balance.in_flight < Decimal::ZERO
+                || balance.available + balance.reserved + balance.in_flight > balance.total {
+                return Err(format!("invalid baseline balance for {venue}/{account}/{asset}"));
+            }
+        }
+        baseline_times.insert((venue.clone(), account.clone()), baseline.captured_at_ms);
+        account_balances.insert((venue, account), baseline.balances.clone());
+    }
+
+    for movement in movements {
+        let venue = venue_id(&movement.venue);
+        let account = movement.account.trim().to_ascii_lowercase();
+        let Some(captured_at_ms) = baseline_times.get(&(venue.clone(), account.clone())) else {
+            return Err(format!("fill movement has no matching account baseline: {venue}/{account}"));
+        };
+        if movement.observed_at_ms <= *captured_at_ms { continue; }
+        let balances = account_balances.get_mut(&(venue.clone(), account.clone())).expect("baseline key exists");
+        let apply = |balances: &mut BTreeMap<String, Balance>, asset: &str, delta: Decimal, at: i64| -> Result<(), String> {
+            let balance = balances.entry(asset.to_ascii_uppercase()).or_insert(Balance {
+                total: Decimal::ZERO, available: Decimal::ZERO, reserved: Decimal::ZERO,
+                in_flight: Decimal::ZERO, updated_at_ms: at,
+            });
+            let next_available = balance.available + delta;
+            let next_total = balance.total + delta;
+            if next_available < Decimal::ZERO || next_total < Decimal::ZERO {
+                return Err(format!("fill movements make {venue}/{account}/{asset} negative"));
+            }
+            balance.available = next_available;
+            balance.total = next_total;
+            balance.updated_at_ms = at;
+            Ok(())
+        };
+        apply(balances, &movement.base_asset, movement.base_delta, movement.observed_at_ms)?;
+        apply(balances, &movement.quote_asset, movement.quote_delta, movement.observed_at_ms)?;
+        if movement.fee_delta != Decimal::ZERO {
+            apply(balances, &movement.fee_asset, movement.fee_delta, movement.observed_at_ms)?;
+        }
+    }
+
+    let mut treasury = Treasury::default();
+    for ((venue, _account), balances) in account_balances {
+        for (asset, balance) in balances {
+            let aggregate = treasury.balances.entry(key(&venue, &asset)).or_insert(Balance {
+                total: Decimal::ZERO, available: Decimal::ZERO, reserved: Decimal::ZERO,
+                in_flight: Decimal::ZERO, updated_at_ms: balance.updated_at_ms,
+            });
+            aggregate.total += balance.total;
+            aggregate.available += balance.available;
+            aggregate.reserved += balance.reserved;
+            aggregate.in_flight += balance.in_flight;
+            aggregate.updated_at_ms = aggregate.updated_at_ms.max(balance.updated_at_ms);
+        }
+    }
+    Ok(treasury)
+}
