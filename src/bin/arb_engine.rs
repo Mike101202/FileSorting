@@ -451,7 +451,7 @@ fn apply_circuit_resets(
 ) -> Result<()> {
     for reset in resets {
         let key = (reset.venue.to_ascii_lowercase(), reset.market.to_ascii_uppercase());
-        let cleared = feedback.reset(&reset)?;
+        let cleared = feedback.reset(&reset).map_err(anyhow::Error::msg)?;
         if cleared && !feedback.is_venue_market_blocked(&reset.venue, &reset.market) {
             if let Ok(mut blocked) = blocked_markets.write() { blocked.remove(&key); }
         }
