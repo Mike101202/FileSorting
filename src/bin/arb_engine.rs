@@ -475,6 +475,24 @@ fn process_observed_fills(
 ) -> Result<()> {
     for mut fill in fills {
         populate_expected_fill_fee(&mut fill, fees, markets);
+        if ledger.has_seen(&fill) { continue; }
+
+        // Inventory movement is applied before the fill is marked reconciled.
+        // On restart the projection is rebuilt from fills.jsonl, so an
+        // interrupted write cannot permanently lose or double-apply a fill.
+        if let Some(market) = markets.get(&venue_id(&fill.venue), &fill.market) {
+            let movement = inventory.apply_fill(
+                &fill.venue, &fill.account, &fill.trade_id, &fill.market, &fill.side,
+                &market.base, &market.quote, fill.quantity, fill.price,
+                fill.actual_fee, &fill.actual_fee_currency, fill.received_at_ms,
+            )?;
+            append_jsonl(inventory_movements_path, &movement)?;
+            fs::write(inventory_snapshot_path, serde_json::to_vec_pretty(inventory)?)?;
+        } else {
+            eprintln!("INVENTORY WARNING: no market metadata for {} {}; fill {} not applied to inventory deltas",
+                fill.venue, fill.market, fill.trade_id);
+        }
+
         if let Some(variance) = ledger.ingest(&fill) {
             append_jsonl(output_path, &variance)?;
             let event = feedback.observe(&fill, &variance);
@@ -485,22 +503,10 @@ fn process_observed_fills(
                 eprintln!(
                     "COST CIRCUIT BREAKER: {} {} {} trade {}: {}",
                     event.venue, event.account, event.market, event.trade_id,
-                    event.reason.as_deref().unwrap_or("fee variance")
+                    event.reason.as_deref().unwrap_or("fee or slippage variance")
                 );
             }
             append_jsonl(feedback_path, &event)?;
-            if let Some(market) = markets.get(&venue_id(&fill.venue), &fill.market) {
-                let movement = inventory.apply_fill(
-                    &fill.venue, &fill.account, &fill.trade_id, &fill.market, &fill.side,
-                    &market.base, &market.quote, fill.quantity, fill.price,
-                    fill.actual_fee, &fill.actual_fee_currency, fill.received_at_ms,
-                )?;
-                append_jsonl(inventory_movements_path, &movement)?;
-                fs::write(inventory_snapshot_path, serde_json::to_vec_pretty(inventory)?)?;
-            } else {
-                eprintln!("INVENTORY WARNING: no market metadata for {} {}; fill {} not applied to inventory deltas",
-                    fill.venue, fill.market, fill.trade_id);
-            }
         }
     }
     Ok(())
@@ -524,7 +530,8 @@ fn launch_fill_reconciler(
 
     let inventory_movements_path = feedback_path.with_file_name("inventory_movements.jsonl");
     let inventory_snapshot_path = feedback_path.with_file_name("inventory_deltas.json");
-    OpenOptions::new().create(true).append(true).open(&inventory_movements_path)?;
+    // This is a rebuildable projection of the immutable fill history.
+    File::create(&inventory_movements_path)?;
     let reset_path = feedback_path.with_file_name("circuit_breaker_resets.jsonl");
     let reset_audit_path = feedback_path.with_file_name("circuit_breaker_reset_audit.jsonl");
     OpenOptions::new().create(true).append(true).open(&reset_path)?;
