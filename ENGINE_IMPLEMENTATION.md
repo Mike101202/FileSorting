@@ -119,4 +119,4 @@ The collector now:
 - Includes published BTC Markets checksum regression vectors.
 - Uses the CoinJar `native_book:` channel, which is the documented full native order book channel. The 30-second Phoenix heartbeat remains below the documented 45-second timeout.
 
-Important: this is a capability correction and instrumentation pass, not a claim that all 13 venues are now online. MEXC still requires a dedicated multiplexed adapter. The six CCXT-enabled venues and the six native adapters need actual subscription, message-rate, disconnect and stale-book measurements on the target network. The native BTC Markets and CoinJar protocols also need live validation.
+Important: this is a capability correction and instrumentation pass, not a claim that all 13 venues are now online. MEXC currently uses a single-symbol CCXT Pro stream per market; a native multiplexed adapter remains a performance improvement. All 13 feed paths need actual subscription, message-rate, disconnect and stale-book measurements on the target network. The native BTC Markets and CoinJar protocols also need live validation.
