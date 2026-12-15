@@ -122,7 +122,8 @@ def extract(exchange, method, data):
         return len(rows)
 
     if method == "coinbase":
-        rows = data["products"]
+        # Coinbase Exchange /products returns a root-level JSON array.
+        rows = data
         for x in rows:
             add_market(
                 exchange, x.get("product_id"),
