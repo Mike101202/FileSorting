@@ -7,7 +7,7 @@ pub struct ObservedFill{
  pub venue:String,pub account:String,pub trade_id:String,pub order_id:String,pub market:String,
  pub side:String,pub liquidity:String,pub quantity:Decimal,pub price:Decimal,
  pub actual_fee:Decimal,pub actual_fee_currency:String,pub expected_fee:Option<Decimal>,
- pub expected_fee_currency:Option<String>,#[serde(default)]pub expected_fee_confidence:Option<String>,pub received_at_ms:i64,
+ pub expected_fee_currency:Option<String>,#[serde(default)]pub expected_fee_confidence:Option<String>,#[serde(default)]pub expected_price:Option<Decimal>,pub received_at_ms:i64,
 }
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct FeeVariance{
@@ -42,6 +42,10 @@ pub struct CostFeedbackEvent {
     pub actual_fee: Decimal,
     pub fee_currency: String,
     pub variance_pct: Option<Decimal>,
+    pub expected_price: Option<Decimal>,
+    pub actual_price: Decimal,
+    /// Positive values mean adverse execution relative to the pre-trade estimate.
+    pub adverse_slippage_pct: Option<Decimal>,
     pub sample_count: u64,
     pub circuit_open: bool,
     pub reason: Option<String>,
@@ -120,6 +124,15 @@ impl CostFeedbackEngine {
             actual_fee: fill.actual_fee,
             fee_currency: fill.actual_fee_currency.clone(),
             variance_pct: relative.map(|r| r * Decimal::from(100)),
+            expected_price: fill.expected_price,
+            actual_price: fill.price,
+            adverse_slippage_pct: fill.expected_price.filter(|p| *p > Decimal::ZERO).map(|expected| {
+                if fill.side.eq_ignore_ascii_case("buy") {
+                    (fill.price / expected - Decimal::ONE) * Decimal::from(100)
+                } else if fill.side.eq_ignore_ascii_case("sell") {
+                    (expected / fill.price - Decimal::ONE) * Decimal::from(100)
+                } else { Decimal::ZERO }
+            }),
             sample_count: state.samples,
             circuit_open: state.circuit_open,
             reason,
@@ -148,7 +161,7 @@ mod cost_feedback_tests {
             actual_fee: actual.parse().unwrap(), actual_fee_currency: actual_currency.into(),
             expected_fee: expected.map(|v| v.parse().unwrap()),
             expected_fee_currency: expected_currency.map(str::to_owned),
-            expected_fee_confidence: Some("verified".into()), received_at_ms: 1000,
+            expected_fee_confidence: Some("verified".into()), expected_price: Some("100".parse().unwrap()), received_at_ms: 1000,
         }
     }
 
