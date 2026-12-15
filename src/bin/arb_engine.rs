@@ -445,18 +445,22 @@ fn populate_expected_fill_fee(fill: &mut ObservedFill, fees: &FeeRegistry, marke
 fn launch_fill_reconciler(
     input_path: PathBuf,
     output_path: PathBuf,
+    feedback_path: PathBuf,
     fees: FeeRegistry,
     markets: MarketRegistry,
 ) -> Result<tokio::task::JoinHandle<()>> {
     if let Some(parent) = input_path.parent() { fs::create_dir_all(parent)?; }
     OpenOptions::new().create(true).append(true).open(&input_path)?;
     if let Some(parent) = output_path.parent() { fs::create_dir_all(parent)?; }
-    // The variance file is a deterministic projection of the durable fill
-    // history, so rebuild it at startup and then append newly observed fills.
+    // Both outputs are deterministic projections of the append-only fill
+    // history. Rebuild them at startup so a restart cannot lose prior checks.
     File::create(&output_path)?;
+    if let Some(parent) = feedback_path.parent() { fs::create_dir_all(parent)?; }
+    File::create(&feedback_path)?;
     let mut tail = JsonlTail::open(&input_path)?;
     let handle = tokio::spawn(async move {
         let mut ledger = FillLedger::default();
+        let mut feedback = arb14_exchange_sweep::engine::reconcile::CostFeedbackEngine::default();
         let mut interval = tokio::time::interval(Duration::from_millis(500));
         loop {
             interval.tick().await;
@@ -467,6 +471,17 @@ fn launch_fill_reconciler(
                         if let Some(variance) = ledger.ingest(&fill) {
                             if let Err(error) = append_jsonl(&output_path, &variance) {
                                 eprintln!("Fee reconciliation write failed: {error}");
+                            }
+                            let event = feedback.observe(&fill, &variance);
+                            if let Err(error) = append_jsonl(&feedback_path, &event) {
+                                eprintln!("Cost feedback write failed: {error}");
+                            }
+                            if event.circuit_open {
+                                eprintln!(
+                                    "COST CIRCUIT BREAKER: {} {} {} trade {}: {}",
+                                    event.venue, event.account, event.market, event.trade_id,
+                                    event.reason.as_deref().unwrap_or("fee variance")
+                                );
                             }
                         }
                     }
@@ -920,8 +935,9 @@ async fn main() -> Result<()> {
 
     let fill_history_path = root.join("data/trade_history/fills.jsonl");
     let fee_variance_path = root.join("data/reconciliation/fee_variances.jsonl");
+    let cost_feedback_path = root.join("data/reconciliation/cost_feedback.jsonl");
     let _fill_reconciler_task = launch_fill_reconciler(
-        fill_history_path, fee_variance_path, fees.clone(), markets.clone(),
+        fill_history_path, fee_variance_path, cost_feedback_path, fees.clone(), markets.clone(),
     )?;
 
     let _opportunity_monitor_task = launch_opportunity_monitor(
