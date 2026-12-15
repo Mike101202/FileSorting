@@ -231,3 +231,35 @@ impl InventoryDeltaLedger {
         })
     }
 }
+
+
+#[cfg(test)]
+mod inventory_delta_tests {
+    use super::*;
+    fn d(v:&str)->Decimal{v.parse().unwrap()}
+    #[test]
+    fn inventory_delta_accounts_for_fee_currency_without_mixing_accounts() {
+        let mut ledger=InventoryDeltaLedger::default();
+        let movement=ledger.apply_fill(
+            "Bitstamp","account-a","trade-1","BTC/USDT","buy","BTC","USDT",
+            d("2"),d("100"),d("0.5"),"BNB",123,
+        ).unwrap();
+        assert_eq!(movement.base_delta,d("2"));
+        assert_eq!(movement.quote_delta,d("-200"));
+        assert_eq!(movement.fee_delta,d("-0.5"));
+        assert_eq!(ledger.deltas.get("bitstamp|account-a|BTC"),Some(&d("2")));
+        assert_eq!(ledger.deltas.get("bitstamp|account-a|BNB"),Some(&d("-0.5")));
+        assert_eq!(ledger.deltas.get("bitstamp|account-b|BTC"),None);
+    }
+    #[test]
+    fn quote_fee_is_deducted_from_trade_proceeds() {
+        let mut ledger=InventoryDeltaLedger::default();
+        let movement=ledger.apply_fill(
+            "bitstamp","account-a","trade-2","BTC/USDT","sell","BTC","USDT",
+            d("1"),d("100"),d("1"),"USDT",123,
+        ).unwrap();
+        assert_eq!(movement.base_delta,d("-1"));
+        assert_eq!(movement.quote_delta,d("99"));
+        assert_eq!(movement.fee_delta,Decimal::ZERO);
+    }
+}
