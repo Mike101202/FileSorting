@@ -97,7 +97,7 @@ No live orders are submitted. The default execution mode is monitor-only and sto
 
 The WebSocket adapter code has been authored but not yet compile-verified end-to-end against every venue. Exchange subscription limits, native CoinJar payload details and CCXT Pro runtime behaviour still need validation. The BTC Markets CRC32 path is implemented from its published checksum format.
 
-The first route search is same-venue only; transfer edges are modelled but not yet included in multi-venue route search. Route recalculation currently scans the current eligible books rather than using a dependency-indexed incremental graph. The paper order ledger and risk gate are present, but no live order API, exchange credentials, cancel/replace manager or exchange reconciliation loop is enabled.
+The first route search is same-venue only; transfer edges are modelled but not yet included in multi-venue route search. Live scanning coalesces book events within each 100 ms monitor batch, runs direct comparisons once per changed canonical market pair, cycle searches once per changed venue, and transfer-aware searches once per batch. It still scans the current eligible book set rather than maintaining a dependency-indexed incremental route graph. The paper order ledger and risk gate are present, but no live order API, exchange credentials, cancel/replace manager or exchange reconciliation loop is enabled.
 
 ## Feed capability audit — 14 December 2026
 
