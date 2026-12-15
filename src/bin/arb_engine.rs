@@ -161,7 +161,7 @@ fn parse_snapshot_record(value: &Value) -> Result<Book> {
         .or_else(|| timestamp_value(value.get("response_headers_received_at_utc").unwrap_or(&Value::Null)))
         .or_else(|| captured_at.map(|t| t.saturating_add(elapsed_ms)))
         .context("snapshot has no usable local receive timestamp")?;
-    let exchange_ts = timestamp_value(value.get("exchange_timestamp_raw").unwrap_or(&Value::Null))
+    let _exchange_ts = timestamp_value(value.get("exchange_timestamp_raw").unwrap_or(&Value::Null))
         .filter(|t| *t > 1_000_000_000_000);
     let sequence = value.get("sequence_raw").and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_u64()));
     let valid = value.get("valid_shape").and_then(Value::as_bool).unwrap_or(true)
