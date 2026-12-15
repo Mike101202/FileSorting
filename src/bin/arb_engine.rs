@@ -635,16 +635,19 @@ fn launch_fill_reconciler(
             }
             match tail.read_new::<ObservedFill>() {
                 Ok(fills) => {
+                    let has_new_fills = !fills.is_empty();
                     if let Err(error) = process_observed_fills(
                         fills, &mut ledger, &mut feedback, &fees, &markets,
                         &output_path, &feedback_path, &blocked_markets,
                         &mut inventory, &mut movements, &inventory_movements_path, &inventory_snapshot_path,
                     ) {
                         eprintln!("Trade-history reconciliation failed: {error}");
-                    } else if let Some(ref baselines) = account_baselines {
-                        if let Err(error) = publish_account_treasury(baselines, &movements, max_inventory_age_ms, &shared_treasury) {
-                            if let Ok(mut current) = shared_treasury.write() { *current = Treasury::default(); }
-                            eprintln!("WORKING INVENTORY DISABLED: {error}");
+                    } else if has_new_fills {
+                        if let Some(ref baselines) = account_baselines {
+                            if let Err(error) = publish_account_treasury(baselines, &movements, max_inventory_age_ms, &shared_treasury) {
+                                if let Ok(mut current) = shared_treasury.write() { *current = Treasury::default(); }
+                                eprintln!("WORKING INVENTORY DISABLED: {error}");
+                            }
                         }
                     }
                 }
@@ -1023,7 +1026,7 @@ async fn main() -> Result<()> {
         Vec::new()
     };
 
-    let mut treasury = load_treasury(&treasury_path)?;
+    let treasury = load_treasury(&treasury_path)?;
     let control = load_trade_control(&control_path);
     let rules = markets.rules_map();
 
