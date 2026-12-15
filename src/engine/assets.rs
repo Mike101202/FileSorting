@@ -74,7 +74,7 @@ impl AssetRegistry{
  pub fn market_is_crypto_crypto(&self,venue:&str,base:&str,quote:&str)->bool{
   self.canonical_crypto(venue,base).is_some()&&self.canonical_crypto(venue,quote).is_some()
  }
- pub fn len(&self)->usize{self.mappings.len()}
+ pub fn verified_crypto_count(&self)->usize{\n  self.mappings.values().filter(|m|m.identity_verified&&matches!(m.asset_class,AssetClass::Crypto|AssetClass::Stablecoin|AssetClass::Tokenized)).count()\n }\n pub fn len(&self)->usize{self.mappings.len()}
 }
 
 
