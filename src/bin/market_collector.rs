@@ -17,6 +17,12 @@ struct FeedStatus {
  last_heartbeat_ms:Option<i64>,
  last_report_ms:Option<i64>,
  last_report_messages:u64,
+ last_exchange_latency_ms:Option<i64>,
+ latency_samples:u64,
+ latency_sum_ms:f64,
+ min_exchange_latency_ms:Option<i64>,
+ max_exchange_latency_ms:Option<i64>,
+ negative_latency_samples:u64,
  last_fault:Option<String>,
 }
 
@@ -64,6 +70,15 @@ async fn main()->Result<()>{
       MarketEvent::Fault{category,detail,..}=>{s.faults+=1;s.last_fault=Some(format!("{category}: {detail}"));},
       MarketEvent::Heartbeat{..}=>s.last_heartbeat_ms=Some(received),
      }
+     if let Some(exchange_time)=exchange_ts{
+      let latency=received.saturating_sub(exchange_time);
+      s.last_exchange_latency_ms=Some(latency);
+      s.latency_samples=s.latency_samples.saturating_add(1);
+      s.latency_sum_ms+=latency as f64;
+      s.min_exchange_latency_ms=Some(s.min_exchange_latency_ms.map_or(latency,|v|v.min(latency)));
+      s.max_exchange_latency_ms=Some(s.max_exchange_latency_ms.map_or(latency,|v|v.max(latency)));
+      if latency<0{s.negative_latency_samples=s.negative_latency_samples.saturating_add(1);}
+     }
     }
     let payload=serde_json::to_value(&event)?;
     event_counter=event_counter.saturating_add(1);
@@ -106,6 +121,10 @@ async fn main()->Result<()>{
       "faults":s.faults,"last_event_ms":s.last_event_ms,
       "last_book_ms":s.last_book_ms,"seconds_since_last_book":s.last_book_ms.map(|t|now.saturating_sub(t)/1000),
       "last_heartbeat_ms":s.last_heartbeat_ms,"seconds_since_heartbeat":s.last_heartbeat_ms.map(|t|now.saturating_sub(t)/1000),
+      "last_exchange_latency_ms":s.last_exchange_latency_ms,
+      "mean_exchange_latency_ms":if s.latency_samples>0{Some(s.latency_sum_ms/s.latency_samples as f64)}else{None},
+      "min_exchange_latency_ms":s.min_exchange_latency_ms,"max_exchange_latency_ms":s.max_exchange_latency_ms,
+      "negative_latency_samples":s.negative_latency_samples,"latency_samples":s.latency_samples,
       "messages_per_second":messages_per_second,
       "event_queue_remaining_capacity":rx.capacity(),"event_queue_capacity":channel_capacity,
       "last_fault":s.last_fault,"validated_books":book_count,"stale_books_over_2s":stale_books
