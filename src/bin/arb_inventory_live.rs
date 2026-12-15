@@ -132,7 +132,7 @@ fn balance_rows(exchange: &str, balance: ccxt::types::Balances, classification: 
         let market_asset = identities.native_code_for_label(exchange, identity_label).unwrap_or(&asset).to_ascii_uppercase();
         let class = if excluded.contains(&code) || excluded.contains(&market_asset) { "excluded" } else if reserved_assets.contains(&code) || reserved_assets.contains(&market_asset) { "reserved" } else { classification };
         out.push(BalanceRow {
-            exchange: venue_id(exchange), asset: market_asset, total,
+            exchange: venue_id(exchange), account_id: "primary".into(), asset: market_asset, total,
             available: if class == "trading" { available } else { Decimal::ZERO },
             reserved, in_flight: Decimal::ZERO, classification: class.into(),
         });
@@ -221,7 +221,7 @@ async fn fetch_coinjar_exchange(account: &AccountConfig, identities: &AssetRegis
         let market_asset = identities.native_code_for_label("coinjar", identity_label).unwrap_or(&asset).to_ascii_uppercase();
         let class = if excluded.contains(&asset) || excluded.contains(&market_asset) { "excluded" } else if reserved_assets.contains(&asset) || reserved_assets.contains(&market_asset) { "reserved" } else { account.classification.as_str() };
         rows.push(BalanceRow {
-            exchange: "coinjar".into(), asset: market_asset, total,
+            exchange: "coinjar".into(), account_id: "primary".into(), asset: market_asset, total,
             available: if class == "trading" { available } else { Decimal::ZERO },
             reserved, in_flight: Decimal::ZERO, classification: class.into(),
         });
