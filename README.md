@@ -32,7 +32,7 @@ Leave it running for 10–15 minutes, then stop it with Ctrl+C. It writes isolat
 - `live_books.jsonl` — validated reconstructed books.
 - `feed_health/status.jsonl` — per-venue message rates, faults, stale books, queue capacity and exchange-to-local-receive latency statistics.
 
-The latency metric includes exchange clock skew; negative samples are counted separately. Check that all expected venues are receiving snapshots and continuing deltas, that stale-book counts stay low, and that there are no repeated sequence-gap or reconnect faults. This test uses public market data only and places no orders.
+The latency metric includes exchange clock skew; negative samples are counted separately. Check that all expected venues are receiving snapshots and continuing deltas, that active markets keep receiving deltas, that stale-book counts are explainable by quiet pairs, and that there are no repeated sequence-gap or reconnect faults. This test uses public market data only and places no orders.
 
 ## Existing data files
 
