@@ -772,7 +772,7 @@ fn append_direct_opportunities(
     transfer_routes: &[TransferRoute],
     blocked_markets: &Arc<RwLock<BTreeSet<(String, String)>>>,
     now_ms: i64,
-    scan_direct: bool,
+    run_direct_scan: bool,
     scan_cycles: bool,
     scan_transfers: bool,
 ) -> Result<()> {
