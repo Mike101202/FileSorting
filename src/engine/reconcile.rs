@@ -245,6 +245,18 @@ mod cost_feedback_tests {
     }
 
     #[test]
+    fn verified_fill_updates_empirical_cost_calibration() {
+        let mut engine = CostFeedbackEngine::default();
+        let mut fill = fill(Some("0.1"), "0.11", Some("USDT"), "USDT");
+        fill.expected_price = Some("100".parse().unwrap());
+        fill.price = "100.2".parse().unwrap();
+        let variance = FeeLedgerForTest::variance(&fill);
+        let event = engine.observe(&fill, &variance);
+        assert_eq!(event.mean_actual_fee_multiplier, Some("1.1".parse().unwrap()));
+        assert_eq!(event.mean_adverse_slippage_pct, Some("0.2".parse().unwrap()));
+    }
+
+    #[test]
     fn excessive_adverse_slippage_latches_circuit_breaker() {
         let mut engine = CostFeedbackEngine::default();
         let mut fill = fill(Some("0.1"), "0.1", Some("USDT"), "USDT");
