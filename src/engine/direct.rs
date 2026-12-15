@@ -53,3 +53,66 @@ pub fn scan_direct(books:&[Book],fees:&BTreeMap<(String,String),FeePolicy>,rules
  }
  out.sort_by(|a,b|b.net_return_pct.cmp(&a.net_return_pct));out
 }
+
+
+#[cfg(test)]
+mod tests {
+ use super::*;
+ use crate::engine::{assets::{AssetClass,AssetMapping},fees::FeePolicy,treasury::Balance,BookHealth,Level,MarketKey};
+ fn d(v:&str)->Decimal{v.parse().unwrap()}
+ fn mapping(venue:&str,code:&str,class:AssetClass)->AssetMapping{
+  AssetMapping{venue:venue.into(),exchange_asset_code:code.into(),canonical_asset:code.into(),
+   canonical_asset_id:code.into(),market_count:1,asset_class:class,identity_verified:true,
+   unit_scale:Decimal::ONE,contract_address:None,chain:None}
+ }
+ fn book(venue:&str,bid:&str,ask:&str)->Book{
+  Book{market:MarketKey{venue:venue.into(),native_symbol:"BTC/USDT".into(),base:"BTC".into(),quote:"USDT".into()},
+   bids:vec![Level{price:d(bid),amount:d("10")}],
+   asks:vec![Level{price:d(ask),amount:d("10")}],
+   received_at_ms:10_000,sequence:Some(1),health:BookHealth::Online}
+ }
+ fn fee()->FeePolicy{
+  FeePolicy{rate:d("0.001"),fee_currency:"output".into(),rounding_increment:None,
+   minimum_fee:None,third_token:None,third_token_per_quote:None,available_fee_token:None,
+   confidence:"verified".into(),verified:true}
+ }
+ fn fixture()->(Vec<Book>,BTreeMap<(String,String),FeePolicy>,BTreeMap<(String,String),MarketRules>,AssetRegistry,Treasury){
+  let books=vec![book("buy","99","100"),book("sell","105","106")];
+  let mut fees=BTreeMap::new();
+  fees.insert(("buy".into(),"BTC/USDT".into()),fee());
+  fees.insert(("sell".into(),"BTC/USDT".into()),fee());
+  let mut assets=AssetRegistry::default();
+  for venue in ["buy","sell"]{
+   assets.insert(mapping(venue,"BTC",AssetClass::Crypto));
+   assets.insert(mapping(venue,"USDT",AssetClass::Stablecoin));
+  }
+  let mut treasury=Treasury::default();
+  treasury.balances.insert("buy|USDT".into(),Balance{total:d("1000"),available:d("1000"),
+   reserved:Decimal::ZERO,in_flight:Decimal::ZERO,updated_at_ms:10_000});
+  treasury.balances.insert("sell|BTC".into(),Balance{total:d("10"),available:d("10"),
+   reserved:Decimal::ZERO,in_flight:Decimal::ZERO,updated_at_ms:10_000});
+  (books,fees,BTreeMap::new(),assets,treasury)
+ }
+ #[test]
+ fn direct_scan_requires_verified_identity_and_prepositioned_inventory(){
+  let (books,fees,rules,assets,treasury)=fixture();
+  let found=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,10_000,d("0"));
+  assert_eq!(found.len(),1);
+  assert!(found[0].profit>d("0"));
+  let mut no_sell_inventory=treasury.clone();
+  no_sell_inventory.balances.get_mut("sell|BTC").unwrap().available=Decimal::ZERO;
+  assert!(scan_direct(&books,&fees,&rules,&assets,&no_sell_inventory,2_000,10_000,d("0")).is_empty());
+  let mut unverified=assets.clone();
+  unverified.get_mut("buy","BTC").unwrap().identity_verified=false;
+  assert!(scan_direct(&books,&fees,&rules,&unverified,&treasury,2_000,10_000,d("0")).is_empty());
+ }
+ #[test]
+ fn direct_scan_rejects_stale_books_and_unverified_fees(){
+  let (mut books,mut fees,rules,assets,treasury)=fixture();
+  books[0].received_at_ms=1;
+  assert!(scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,10_000,d("0")).is_empty());
+  books[0].received_at_ms=10_000;
+  fees.get_mut(&("sell".into(),"BTC/USDT".into())).unwrap().verified=false;
+  assert!(scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,10_000,d("0")).is_empty());
+ }
+}
