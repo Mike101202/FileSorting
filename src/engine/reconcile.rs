@@ -29,3 +29,169 @@ impl FillLedger{
  }
  pub fn unique_fills(&self)->usize{self.seen.len()}
 }
+
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CostFeedbackEvent {
+    pub venue: String,
+    pub account: String,
+    pub market: String,
+    pub trade_id: String,
+    pub status: String,
+    pub expected_fee: Option<Decimal>,
+    pub actual_fee: Decimal,
+    pub fee_currency: String,
+    pub variance_pct: Option<Decimal>,
+    pub sample_count: u64,
+    pub circuit_open: bool,
+    pub reason: Option<String>,
+    pub observed_at_ms: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+struct MarketFeeState {
+    samples: u64,
+    circuit_open: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct CostFeedbackEngine {
+    states: std::collections::BTreeMap<(String, String, String), MarketFeeState>,
+    pub max_relative_variance: Decimal,
+    pub min_absolute_variance: Decimal,
+}
+
+impl Default for CostFeedbackEngine {
+    fn default() -> Self {
+        Self {
+            states: std::collections::BTreeMap::new(),
+            max_relative_variance: Decimal::new(10, 2),
+            min_absolute_variance: Decimal::new(1, 8),
+        }
+    }
+}
+
+impl CostFeedbackEngine {
+    /// Record a fill-level fee observation. This deliberately does not rewrite
+    /// the official fee schedule: a single fill is evidence, not a new tier.
+    /// Currency mismatches and material unexplained variances latch a circuit
+    /// breaker for that venue/account/market.
+    pub fn observe(&mut self, fill: &ObservedFill, variance: &FeeVariance) -> CostFeedbackEvent {
+        let key = (
+            fill.venue.to_ascii_lowercase(),
+            fill.account.to_ascii_lowercase(),
+            fill.market.to_ascii_uppercase(),
+        );
+        let state = self.states.entry(key).or_default();
+        state.samples += 1;
+
+        let relative = match (fill.expected_fee, variance.difference) {
+            (Some(expected), Some(diff)) if expected > Decimal::ZERO => {
+                Some((diff.abs() / expected).abs())
+            }
+            _ => None,
+        };
+        let material = variance.difference.is_some_and(|d| d.abs() >= self.min_absolute_variance)
+            && relative.is_some_and(|r| r > self.max_relative_variance);
+        let mismatch = !variance.currency_match && fill.expected_fee.is_some();
+
+        let reason = if mismatch {
+            Some("fee currency differs from the predicted currency".to_string())
+        } else if material {
+            Some("actual fee exceeds the configured relative variance tolerance".to_string())
+        } else if fill.expected_fee.is_none() {
+            Some("no trustworthy expected fee was available; observation not calibrated".to_string())
+        } else {
+            None
+        };
+        if mismatch || material {
+            state.circuit_open = true;
+        }
+
+        CostFeedbackEvent {
+            venue: fill.venue.clone(),
+            account: fill.account.clone(),
+            market: fill.market.clone(),
+            trade_id: fill.trade_id.clone(),
+            status: if state.circuit_open { "circuit_open" } else if fill.expected_fee.is_none() {
+                "unpriced_observation"
+            } else if relative.is_some() { "observed" } else { "insufficient_data" }.into(),
+            expected_fee: fill.expected_fee,
+            actual_fee: fill.actual_fee,
+            fee_currency: fill.actual_fee_currency.clone(),
+            variance_pct: relative.map(|r| r * Decimal::ONE_HUNDRED),
+            sample_count: state.samples,
+            circuit_open: state.circuit_open,
+            reason,
+            observed_at_ms: fill.received_at_ms,
+        }
+    }
+
+    pub fn is_blocked(&self, venue: &str, account: &str, market: &str) -> bool {
+        self.states.get(&(
+            venue.to_ascii_lowercase(),
+            account.to_ascii_lowercase(),
+            market.to_ascii_uppercase(),
+        )).is_some_and(|state| state.circuit_open)
+    }
+}
+
+#[cfg(test)]
+mod cost_feedback_tests {
+    use super::*;
+
+    fn fill(expected: Option<&str>, actual: &str, expected_currency: Option<&str>, actual_currency: &str) -> ObservedFill {
+        ObservedFill {
+            venue: "bitstamp".into(), account: "primary".into(), trade_id: "trade-1".into(),
+            order_id: "order-1".into(), market: "BTC/USDT".into(), side: "buy".into(),
+            liquidity: "taker".into(), quantity: "1".parse().unwrap(), price: "100".parse().unwrap(),
+            actual_fee: actual.parse().unwrap(), actual_fee_currency: actual_currency.into(),
+            expected_fee: expected.map(|v| v.parse().unwrap()),
+            expected_fee_currency: expected_currency.map(str::to_owned),
+            expected_fee_confidence: Some("verified".into()), received_at_ms: 1000,
+        }
+    }
+
+    #[test]
+    fn material_fee_variance_latches_market_circuit_breaker() {
+        let mut engine = CostFeedbackEngine::default();
+        let fill = fill(Some("0.1"), "0.2", Some("USDT"), "USDT");
+        let variance = FeeLedgerForTest::variance(&fill);
+        let event = engine.observe(&fill, &variance);
+        assert!(event.circuit_open);
+        assert!(engine.is_blocked("BITSTAMP", "PRIMARY", "btc/usdt"));
+    }
+
+    #[test]
+    fn fee_currency_mismatch_latches_market_circuit_breaker() {
+        let mut engine = CostFeedbackEngine::default();
+        let fill = fill(Some("0.1"), "0.1", Some("USDT"), "BTC");
+        let variance = FeeLedgerForTest::variance(&fill);
+        assert!(engine.observe(&fill, &variance).circuit_open);
+    }
+
+    #[test]
+    fn missing_expected_fee_is_recorded_but_does_not_trip_breaker() {
+        let mut engine = CostFeedbackEngine::default();
+        let fill = fill(None, "0.1", None, "USDT");
+        let variance = FeeLedgerForTest::variance(&fill);
+        let event = engine.observe(&fill, &variance);
+        assert_eq!(event.status, "unpriced_observation");
+        assert!(!event.circuit_open);
+    }
+
+    struct FeeLedgerForTest;
+    impl FeeLedgerForTest {
+        fn variance(fill: &ObservedFill) -> FeeVariance {
+            let currency_match = fill.expected_fee_currency.as_deref()
+                .is_some_and(|c| c.eq_ignore_ascii_case(&fill.actual_fee_currency));
+            let difference = fill.expected_fee.map(|e| fill.actual_fee - e);
+            FeeVariance {
+                trade_id: fill.trade_id.clone(), venue: fill.venue.clone(),
+                expected: fill.expected_fee, actual: fill.actual_fee, difference,
+                currency_match, confidence: fill.expected_fee_confidence.clone(),
+                status: "test".into(),
+            }
+        }
+    }
+}
