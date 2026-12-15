@@ -1,6 +1,7 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AdapterKind {
-    CcxtPro,
+    CcxtProMultiSymbol,
+    CcxtProSingleSymbol,
     NativeWebSocket,
 }
 
@@ -12,9 +13,9 @@ pub struct Venue {
 }
 
 pub fn planned_venues() -> Vec<Venue> {
-    use AdapterKind::{CcxtPro, NativeWebSocket};
+    use AdapterKind::{CcxtProMultiSymbol, CcxtProSingleSymbol, NativeWebSocket};
     vec![
-        Venue { id: "binance", display_name: "Binance", adapter: CcxtPro },
+        Venue { id: "binance", display_name: "Binance", adapter: CcxtProMultiSymbol },
         Venue { id: "bybit", display_name: "Bybit", adapter: CcxtPro },
         Venue { id: "bitstamp", display_name: "Bitstamp", adapter: NativeWebSocket },
         Venue { id: "bitget", display_name: "Bitget", adapter: CcxtPro },
