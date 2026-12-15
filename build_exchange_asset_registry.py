@@ -151,7 +151,10 @@ def main():
     # External ticker references may fill a missing display name only. They are
     # deliberately excluded from canonical identity and verification decisions.
     name_candidates = {}
-    name_candidate_file = ASSET_METADATA / "coinpaprika_name_candidates.jsonl"
+    name_candidate_file = ASSET_METADATA / "external_name_candidates.jsonl"
+    if not name_candidate_file.exists():
+        # Backward compatibility with registries built by earlier versions.
+        name_candidate_file = ASSET_METADATA / "coinpaprika_name_candidates.jsonl"
     for row in read_jsonl(name_candidate_file):
         if row.get("reference_status") != "unique_candidate":
             continue
@@ -210,7 +213,7 @@ def main():
         name = exchange_name or reference_name
         name_source = (
             "exchange_metadata" if exchange_name
-            else "coinpaprika_unique_ticker_candidate_display_only" if reference_name
+            else "external_unique_symbol_candidate_display_only" if reference_name
             else None
         )
         if code in FIAT or (venue == "kraken" and code in KRAKEN_FIAT):
@@ -247,6 +250,8 @@ def main():
             "name": name,
             "name_source": name_source,
             "reference_coinpaprika_id": reference.get("coinpaprika_id"),
+            "reference_coinlore_id": reference.get("coinlore_id"),
+            "reference_sources": reference.get("candidate_sources", []),
             "canonical_asset_id": defaults["canonical_asset_id"],
             "canonical_asset": defaults["canonical_asset"],
             "asset_class": defaults["asset_class"],
@@ -300,12 +305,12 @@ def main():
         "asset_metadata_source": str(asset_file) if asset_file else None,
         "network_metadata_source": str(network_file) if network_file else None,
         "name_reference_source": str(name_candidate_file) if name_candidate_file.exists() else None,
+        "external_ticker_reference_used_as_identity_proof": False,
         "records_with_exchange_names": sum(1 for row in records if row["name_source"] == "exchange_metadata"),
-        "records_with_reference_display_names": sum(1 for row in records if row["name_source"] == "coinpaprika_unique_ticker_candidate_display_only"),
+        "records_with_reference_display_names": sum(1 for row in records if row["name_source"] == "external_unique_symbol_candidate_display_only"),
         "records_still_without_names": sum(1 for row in records if not row["name"]),
         "override_source": str(OVERRIDES),
         "ticker_equality_used_as_identity_proof": False,
-        "external_ticker_reference_used_as_identity_proof": False,
     }
     (OUT / "asset_identity_audit.json").write_text(json.dumps(audit, indent=2) + "\n")
     print("VERIFIED EXCHANGE ASSET REGISTRY CREATED")
