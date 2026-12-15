@@ -23,7 +23,9 @@ jobs:
         run: cargo fmt --all
       - name: Compile all binaries and all planned CCXT Pro venues
         run: cargo check --all-targets
-      - name: Validate Python catalogue scripts
-        run: python3 -m py_compile normalize_markets.py build_exchange_asset_registry.py
+      - name: Validate Python catalogue and metadata scripts
+        run: python3 -m py_compile normalize_markets.py build_exchange_asset_registry.py enrich_asset_names.py
+      - name: Test conservative asset-name enrichment
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Run tests
         run: cargo test --all-targets
