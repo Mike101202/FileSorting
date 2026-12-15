@@ -74,7 +74,7 @@ async fn stream_mexc_market(
   let complete = !book.bids.is_empty() && !book.asks.is_empty();
   let raw_payload = Some(serde_json::json!({
    "symbol": symbol, "timestamp": ob.timestamp, "nonce": ob.nonce,
-   "bids": book.bids, "asks": book.asks
+   "bids": book.bids.clone(), "asks": book.asks.clone()
   }));
   tx.send(MarketEvent::Snapshot {
    book, exchange_ts_ms: ob.timestamp, complete, checksum_valid: true, raw_payload
