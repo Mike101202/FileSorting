@@ -295,3 +295,31 @@ async fn main() -> Result<()> {
     println!("Installed data/inventory/treasury.json and inventory_report.json");
     Ok(())
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn balance_snapshot_preserves_free_and_locked_amounts() {
+        let mut balance = ccxt::types::Balances::default();
+        balance.total.insert("BTC".into(), 1.25);
+        balance.free.insert("BTC".into(), 1.0);
+        balance.used.insert("BTC".into(), 0.25);
+        let rows = balance_rows("bitstamp", balance, "trading", &BTreeSet::new()).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].total, Decimal::from_str("1.25").unwrap());
+        assert_eq!(rows[0].available, Decimal::ONE);
+        assert_eq!(rows[0].reserved, Decimal::new(25, 2));
+    }
+    #[test]
+    fn excluded_asset_is_not_available_for_arbitrage() {
+        let mut balance = ccxt::types::Balances::default();
+        balance.total.insert("USDT".into(), 100.0);
+        balance.free.insert("USDT".into(), 100.0);
+        let excluded = BTreeSet::from(["USDT".to_string()]);
+        let rows = balance_rows("bitstamp", balance, "trading", &excluded).unwrap();
+        assert_eq!(rows[0].available, Decimal::ZERO);
+        assert_eq!(rows[0].classification, "excluded");
+    }
+}
