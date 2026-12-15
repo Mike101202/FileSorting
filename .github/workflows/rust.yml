@@ -23,6 +23,8 @@ jobs:
         run: cargo fmt --all
       - name: Compile all binaries and all planned CCXT Pro venues
         run: cargo check --all-targets
+      - name: Run Clippy with warnings denied
+        run: cargo clippy --all-targets -- -D warnings
       - name: Validate Python catalogue scripts
         run: python3 -m py_compile normalize_markets.py build_exchange_asset_registry.py
       - name: Run tests
