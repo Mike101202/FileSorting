@@ -17,3 +17,8 @@ __pycache__/
 /config/inventory_import.json
 /config/treasury.json
 /data/
+
+# Generated exchange metadata snapshots and diagnostics (keep local; do not commit)
+/asset_metadata/
+/diagnostics/ws_probe_*.csv
+*.bak
