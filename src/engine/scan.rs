@@ -62,7 +62,6 @@ pub fn cross_exchange_opportunities(
 
 #[derive(Clone)]
 struct Edge {
-    venue: String,
     symbol: String,
     from: String,
     to: String,
@@ -87,8 +86,8 @@ pub fn triangular_opportunities(
         let bid = &book.bids[0];
         let ask = &book.asks[0];
         by_venue.entry(book.market.venue.clone()).or_default().extend([
-            Edge { venue: book.market.venue.clone(), symbol: book.market.native_symbol.clone(), from: book.market.base.clone(), to: book.market.quote.clone(), rate: bid.price, fee: taker_fee, timestamp: book.received_at_ms },
-            Edge { venue: book.market.venue.clone(), symbol: book.market.native_symbol.clone(), from: book.market.quote.clone(), to: book.market.base.clone(), rate: Decimal::ONE / ask.price, fee: taker_fee, timestamp: book.received_at_ms },
+            Edge { symbol: book.market.native_symbol.clone(), from: book.market.base.clone(), to: book.market.quote.clone(), rate: bid.price, fee: taker_fee, timestamp: book.received_at_ms },
+            Edge { symbol: book.market.native_symbol.clone(), from: book.market.quote.clone(), to: book.market.base.clone(), rate: Decimal::ONE / ask.price, fee: taker_fee, timestamp: book.received_at_ms },
         ]);
     }
 
