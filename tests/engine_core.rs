@@ -20,8 +20,7 @@ fn venue_registry_contains_all_thirteen_planned_exchanges() {
     let venues = planned_venues();
     assert_eq!(venues.len(), 13);
     assert_eq!(venues.iter().filter(|v| v.adapter == AdapterKind::CcxtProMultiSymbol).count(), 6);
-    assert_eq!(venues.iter().filter(|v| v.adapter == AdapterKind::CcxtProSingleSymbol).count(), 1);
-    assert_eq!(venues.iter().filter(|v| v.adapter == AdapterKind::NativeWebSocket).count(), 6);
+    assert_eq!(venues.iter().filter(|v| v.adapter == AdapterKind::NativeWebSocket).count(), 7);
 }
 
 #[test]
