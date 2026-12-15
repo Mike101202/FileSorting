@@ -42,6 +42,15 @@ def reference_index(coins):
     return by_symbol
 
 
+def lookup_candidate(by_symbol, symbol):
+    candidates = by_symbol.get(str(symbol or "").strip().upper(), [])
+    if len(candidates) == 1:
+        return "unique_candidate", candidates[0], len(candidates)
+    if len(candidates) > 1:
+        return "ambiguous", None, len(candidates)
+    return "not_found", None, 0
+
+
 def main():
     asset_files = sorted(ASSET_METADATA.glob("exchange_assets_*.jsonl"))
     if not asset_files:
@@ -67,16 +76,7 @@ def main():
             str(row.get("exchange") or ""), str(row.get("asset_code") or "")
         )):
             symbol = str(asset.get("asset_code") or "").strip().upper()
-            candidates = by_symbol.get(symbol, [])
-            if len(candidates) == 1:
-                status = "unique_candidate"
-                candidate = candidates[0]
-            elif len(candidates) > 1:
-                status = "ambiguous"
-                candidate = None
-            else:
-                status = "not_found"
-                candidate = None
+            status, candidate, candidate_count = lookup_candidate(by_symbol, symbol)
             counts[status] += 1
             record = {
                 "exchange": asset.get("exchange"),
@@ -86,7 +86,7 @@ def main():
                 "coinpaprika_id": candidate["id"] if candidate else None,
                 "candidate_type": candidate["type"] if candidate else None,
                 "candidate_rank": candidate["rank"] if candidate else None,
-                "candidate_count": len(candidates),
+                "candidate_count": candidate_count,
                 "identity_verified": False,
                 "identity_evidence": None,
                 "source": "CoinPaprika /v1/coins; unique active ticker candidate for display enrichment only",
