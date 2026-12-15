@@ -1,0 +1,15 @@
+.git
+.github
+target
+data
+market_catalogues
+normalized_market_data
+asset_metadata
+__pycache__
+*.pyc
+.env
+.env.*
+config/account_connections.json
+config/setup.json
+config/asset_identity_overrides.jsonl
+config/inventory_import.json
