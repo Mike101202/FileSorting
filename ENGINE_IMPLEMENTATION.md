@@ -96,7 +96,7 @@ No live orders are submitted. The default execution mode is monitor-only and sto
 
 The WebSocket adapter code has been authored but not yet compile-verified end-to-end against every venue. Exchange subscription limits, native CoinJar payload details and CCXT Pro runtime behaviour still need validation. The BTC Markets CRC32 path is implemented from its published checksum format.
 
-The first route search is same-venue only; transfer edges are modelled but not yet included in multi-venue route search. Live scanning coalesces book events within each 100 ms monitor batch, runs direct comparisons once per changed canonical market pair, cycle searches once per changed venue, and transfer-aware searches once per batch. It still scans the current eligible book set rather than maintaining a dependency-indexed incremental route graph. The paper order ledger and risk gate are present, but no live order API, exchange credentials, cancel/replace manager or exchange reconciliation loop is enabled.
+Same-venue cycles and optional inventory-backed cross-venue routes with explicit transfer edges are implemented; transfer routes still need verified network-specific fee, minimum and delay data. Live scanning coalesces book events within each monitor batch, runs direct comparisons once per changed canonical market pair, cycle searches once per changed venue, and transfer-aware searches once per batch. It still scans the current eligible book set rather than maintaining a dependency-indexed incremental route graph. The paper order ledger and risk gate are present, but no live order API, exchange credentials, cancel/replace manager or exchange reconciliation loop is enabled.
 
 ## Feed capability audit — 14 December 2026
 
@@ -105,7 +105,7 @@ The previous collector launched `watch_order_book_for_symbols` against every CCX
 - Native multiplexed WebSocket: Coinbase Exchange level2, Kraken v2, Gate.io, Bitstamp, CoinJar and BTC Markets.
 - MEXC: native Protobuf depth stream multiplexed in groups of up to 30 markets, with REST snapshot/version alignment and strict incremental sequence checks.
 
-The initial multiplexed batch size is 20 markets per connection. It can be changed independently per venue with `ARB_FEED_CHUNK_<VENUE>` for the CCXT venues and the native Kraken, Coinbase, Bitstamp and Gate.io adapters (valid range 1–100). These are conservative starting values, not claimed exchange limits. The event channel capacity is configurable with `ARB_EVENT_CHANNEL_CAPACITY` (1,000–500,000; default 50,000).
+The initial multiplexed batch size is 20 markets per connection. It can be changed independently per venue with `ARB_FEED_CHUNK_<VENUE>` for the CCXT venues and native Kraken, Coinbase, Bitstamp and Gate.io adapters (valid range 1–100). MEXC uses its own `ARB_FEED_CHUNK_MEXC` setting (1–30, default 30) to respect its 30-subscription connection limit. These are conservative starting values, not claimed exchange limits. The event channel capacity is configurable with `ARB_EVENT_CHANNEL_CAPACITY` (1,000–500,000; default 50,000).
 
 The collector now:
 - Uses Coinbase Exchange's native multi-product public level2_batch WebSocket channel with snapshot-plus-delta book maintenance and heartbeat subscription. This channel has no per-update sequence field in its payload, so reconnects reseed from a new snapshot.
@@ -113,7 +113,8 @@ The collector now:
 - Uses a native Kraken v2 multiplexed L2 book adapter (depth 100) with per-symbol snapshots, incremental updates, top-10 CRC32 validation and explicit depth trimming.
 - Uses Gate.io's native spot.order_book channel for 100-level full snapshots at the 100 ms update interval, multiplexing multiple pair subscriptions over each connection.
 - Creates output directories before opening append-only journals.
-- Writes periodic per-venue counters, last-event age, fault count, last fault and validated-book count to `data/feed_health/status.jsonl`.
+- Writes periodic per-venue counters, last-event age, fault count, last fault, validated/stale-book counts, queue capacity and exchange-to-local-receive latency statistics to `data/feed_health/status.jsonl`. Negative latency samples are counted separately because exchange clock skew can make this metric negative.
+- The main event journal drains queued bursts and writes JSONL records in bounded batches, capturing each event's monotonic ingest timestamp before the batched write.
 - Uses local receive time separately from the exchange timestamp for BTC Markets events.
 - Includes published BTC Markets checksum regression vectors.
 - Uses the CoinJar `native_book:` channel, which is the documented full native order book channel. The 30-second Phoenix heartbeat remains below the documented 45-second timeout.
