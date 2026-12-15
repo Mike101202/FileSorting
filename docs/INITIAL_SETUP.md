@@ -85,17 +85,22 @@ one or both asset identities were unresolved.
 
 ## 5. Connect exchange accounts with read-only API keys
 
-Copy `config/account_connections.example.json` to
-`config/account_connections.json`. Include only the accounts you want to
-assess. Credentials are read from environment variables; they are not stored
-in the JSON file or written to reports.
+For the initial Bitstamp-only test, copy
+`config/account_connections.bitstamp.example.json` to
+`config/account_connections.json`. For a broader multi-exchange setup, use
+`config/account_connections.example.json` and remove every account you are
+not ready to connect. Credentials are read from environment variables; they
+are not stored in the JSON file or written to reports.
 
-Example for a Bitstamp account:
+Enter credentials without putting them in shell history:
 
 ```sh
-export ARB_BITSTAMP_API_KEY='your-read-only-api-key'
-export ARB_BITSTAMP_SECRET='your-api-secret'
+read -rsp "Bitstamp API key: " ARB_BITSTAMP_API_KEY; echo
+export ARB_BITSTAMP_API_KEY
+read -rsp "Bitstamp API secret: " ARB_BITSTAMP_SECRET; echo
+export ARB_BITSTAMP_SECRET
 cargo run --release --bin arb_inventory_live
+unset ARB_BITSTAMP_API_KEY ARB_BITSTAMP_SECRET
 ```
 
 Some exchanges also require a passphrase or UID. The account configuration
@@ -138,6 +143,24 @@ holdings you want tracked but not deployed; use `excluded_assets` for holdings
 the engine should ignore as working inventory. Only spot account balances are currently supported;
 margin, derivatives, separate funding wallets, open-order reconciliation,
 deposits, withdrawals and ledger history remain separate work.
+
+The collector also writes `data/inventory/account_balances.json`, preserving
+each account's balance baseline and capture timestamp. At engine startup, the
+fill-history reconciler first rebuilds
+`data/reconciliation/inventory_movements.jsonl`; the scanner then reconstructs
+venue-level spendable inventory by applying only post-baseline fills to each
+account baseline. Invalid, stale or unmatched account data stops this
+reconciliation rather than silently funding from a partial result. The default
+baseline age limit is 24 hours and can be changed with
+`ARB_INVENTORY_MAX_AGE_MS` (milliseconds).
+
+**Current integration boundary:** this reconciled inventory is installed when
+the scanner starts. A continuously refreshed account balance service and
+live propagation of later fill movements into the running scanner are still
+required before relying on long-running inventory-funded operation. Until
+that work is complete, refresh the read-only inventory and restart the
+scanner after account balance changes; do not treat this as live treasury
+reconciliation.
 
 ## 6. Manual snapshot fallback
 
