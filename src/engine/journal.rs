@@ -77,3 +77,44 @@ pub fn replay(path: impl AsRef<Path>, mut apply: impl FnMut(JournalEvent) -> Res
     }
     Ok(count)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn batch_append_writes_replayable_complete_records() {
+        let path = std::env::temp_dir().join(format!(
+            "arb-engine-journal-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let events = vec![
+            JournalEvent {
+                schema: 2, event_id: "1".into(), event_type: "snapshot".into(),
+                venue: Some("venue_a".into()), market: Some("BTC/USDT".into()),
+                exchange_ts_ms: Some(100), received_ts_ms: 101, ingest_monotonic_ns: 1,
+                sequence: Some(1), payload: json!({"bids":[["99","1"]]}),
+            },
+            JournalEvent {
+                schema: 2, event_id: "2".into(), event_type: "delta".into(),
+                venue: Some("venue_a".into()), market: Some("BTC/USDT".into()),
+                exchange_ts_ms: Some(102), received_ts_ms: 103, ingest_monotonic_ns: 2,
+                sequence: Some(2), payload: json!({"bids":[["99","2"]]}),
+            },
+        ];
+        let mut journal = EventJournal::open(&path).unwrap();
+        journal.append_batch(&events).unwrap();
+        drop(journal);
+        let mut ids = Vec::new();
+        let count = replay(&path, |event| {
+            ids.push(event.event_id);
+            Ok(())
+        }).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(ids, vec!["1".to_string(), "2".to_string()]);
+        std::fs::remove_file(path).unwrap();
+    }
+}
