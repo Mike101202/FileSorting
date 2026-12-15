@@ -2,7 +2,12 @@ use anyhow::{Context, Result};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs::File, io::{BufRead, BufReader}, path::Path, str::FromStr};
+use std::{
+    fs::File,
+    io::{BufRead, BufReader},
+    path::Path,
+    str::FromStr,
+};
 
 use super::{assets::AssetRegistry, transfer::TransferRoute};
 
@@ -40,12 +45,17 @@ fn venue_id(value: &str) -> String {
 
 fn first<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Value> {
     let object = value.as_object()?;
-    keys.iter().find_map(|key| object.get(*key).filter(|v| !v.is_null()))
+    keys.iter()
+        .find_map(|key| object.get(*key).filter(|v| !v.is_null()))
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
-    value.and_then(|v| v.as_str().map(str::to_owned)
-        .or_else(|| v.as_number().map(|n| n.to_string())))
+    value
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .or_else(|| v.as_number().map(|n| n.to_string()))
+        })
         .filter(|s| !s.trim().is_empty())
 }
 
@@ -55,7 +65,9 @@ fn decimal(value: Option<&Value>) -> Option<Decimal> {
 
 fn flag(value: Option<&Value>) -> Option<bool> {
     let value = value?;
-    if let Some(b) = value.as_bool() { return Some(b); }
+    if let Some(b) = value.as_bool() {
+        return Some(b);
+    }
     let s = value.as_str()?.to_ascii_lowercase();
     match s.as_str() {
         "true" | "enabled" | "online" | "active" | "1" | "yes" => Some(true),
@@ -64,10 +76,19 @@ fn flag(value: Option<&Value>) -> Option<bool> {
     }
 }
 
-fn status_flag(raw: &Value, direct: Option<&Value>, positive: &[&str], negative: &[&str]) -> Option<bool> {
-    if let Some(v) = flag(direct) { return Some(v); }
+fn status_flag(
+    raw: &Value,
+    direct: Option<&Value>,
+    positive: &[&str],
+    negative: &[&str],
+) -> Option<bool> {
+    if let Some(v) = flag(direct) {
+        return Some(v);
+    }
     if let Some(v) = first(raw, negative).and_then(|v| flag(Some(v))) {
-        if v { return Some(false); }
+        if v {
+            return Some(false);
+        }
     }
     first(raw, positive).and_then(|v| flag(Some(v)))
 }
@@ -75,35 +96,97 @@ fn status_flag(raw: &Value, direct: Option<&Value>, positive: &[&str], negative:
 fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
     let venue = text(value.get("exchange"))?;
     let asset_code = text(value.get("asset_code"))?;
-    if asset_code.starts_with("$[") { return None; }
+    if asset_code.starts_with("$[") {
+        return None;
+    }
     let raw = value.get("raw_record").unwrap_or(&Value::Null);
-    let network = text(value.get("network"))
-        .or_else(|| text(first(raw, &["network", "chain", "chainName"])));
-    let contract_address = text(value.get("contract_address"))
-        .or_else(|| text(first(raw, &["contract_address", "contractAddress", "address", "addr"])));
+    let network =
+        text(value.get("network")).or_else(|| text(first(raw, &["network", "chain", "chainName"])));
+    let contract_address = text(value.get("contract_address")).or_else(|| {
+        text(first(
+            raw,
+            &["contract_address", "contractAddress", "address", "addr"],
+        ))
+    });
     let chain_id = text(value.get("chain_id"))
         .or_else(|| text(first(raw, &["chain_id", "chainId", "network_id"])));
-    let deposit_enabled = status_flag(raw, value.get("deposit_enabled"),
-        &["deposit", "isDepositEnabled", "rechargeable", "deposit_enabled"],
-        &["deposit_disabled"]);
-    let withdraw_enabled = status_flag(raw, value.get("withdraw_enabled"),
-        &["withdrawal", "isWithdrawEnabled", "withdrawable", "withdraw_enabled"],
-        &["withdraw_disabled"]);
-    let withdrawal_fee = decimal(first(raw, &[
-        "withdrawal_fee", "withdrawalFee", "withdrawFee", "withdraw_fee",
-        "withdrawal_fee_amount", "withdrawMinFee",
-    ]));
-    let minimum_withdrawal = decimal(first(raw, &[
-        "withdrawal_minimum_amount", "minWithdrawAmount", "minWithdrawalAmount",
-        "withdrawMinSize", "withdrawalMinSize", "min_withdrawal_amount",
-    ]));
-    let maximum_withdrawal = decimal(first(raw, &[
-        "maxWithdrawAmount", "maxWithdrawalAmount", "maxWithdraw", "max_withdrawal_amount",
-    ]));
-    let confirmations = first(raw, &["withdrawConfirm", "withdrawalConfirmations", "network_confirmations"])
-        .and_then(|v| v.as_u64().or_else(|| text(Some(v)).and_then(|s| s.parse().ok())));
-    let processing_time_seconds = first(raw, &["processing_time_seconds", "processingTimeSeconds", "estimatedWithdrawalSeconds"])
-        .and_then(|v| v.as_u64().or_else(|| text(Some(v)).and_then(|s| s.parse().ok())));
+    let deposit_enabled = status_flag(
+        raw,
+        value.get("deposit_enabled"),
+        &[
+            "deposit",
+            "isDepositEnabled",
+            "rechargeable",
+            "deposit_enabled",
+        ],
+        &["deposit_disabled"],
+    );
+    let withdraw_enabled = status_flag(
+        raw,
+        value.get("withdraw_enabled"),
+        &[
+            "withdrawal",
+            "isWithdrawEnabled",
+            "withdrawable",
+            "withdraw_enabled",
+        ],
+        &["withdraw_disabled"],
+    );
+    let withdrawal_fee = decimal(first(
+        raw,
+        &[
+            "withdrawal_fee",
+            "withdrawalFee",
+            "withdrawFee",
+            "withdraw_fee",
+            "withdrawal_fee_amount",
+            "withdrawMinFee",
+        ],
+    ));
+    let minimum_withdrawal = decimal(first(
+        raw,
+        &[
+            "withdrawal_minimum_amount",
+            "minWithdrawAmount",
+            "minWithdrawalAmount",
+            "withdrawMinSize",
+            "withdrawalMinSize",
+            "min_withdrawal_amount",
+        ],
+    ));
+    let maximum_withdrawal = decimal(first(
+        raw,
+        &[
+            "maxWithdrawAmount",
+            "maxWithdrawalAmount",
+            "maxWithdraw",
+            "max_withdrawal_amount",
+        ],
+    ));
+    let confirmations = first(
+        raw,
+        &[
+            "withdrawConfirm",
+            "withdrawalConfirmations",
+            "network_confirmations",
+        ],
+    )
+    .and_then(|v| {
+        v.as_u64()
+            .or_else(|| text(Some(v)).and_then(|s| s.parse().ok()))
+    });
+    let processing_time_seconds = first(
+        raw,
+        &[
+            "processing_time_seconds",
+            "processingTimeSeconds",
+            "estimatedWithdrawalSeconds",
+        ],
+    )
+    .and_then(|v| {
+        v.as_u64()
+            .or_else(|| text(Some(v)).and_then(|s| s.parse().ok()))
+    });
 
     Some(AssetNetworkRecord {
         venue: venue_id(&venue),
@@ -129,7 +212,9 @@ impl AssetNetworkRegistry {
         let mut registry = Self::default();
         for (index, line) in BufReader::new(file).lines().enumerate() {
             let line = line?;
-            if line.trim().is_empty() { continue; }
+            if line.trim().is_empty() {
+                continue;
+            }
             let value: Value = serde_json::from_str(&line)
                 .with_context(|| format!("decode asset metadata line {}", index + 1))?;
             if let Some(record) = parse_record(&value) {
@@ -145,29 +230,52 @@ impl AssetNetworkRegistry {
     pub fn verified_transfer_routes(&self, assets: &AssetRegistry) -> Vec<TransferRoute> {
         let mut routes = Vec::new();
         for source in &self.records {
-            if source.withdraw_enabled != Some(true) { continue; }
-            let Some(network) = source.network.as_deref().filter(|s| !s.is_empty()) else { continue; };
-            let Some(canonical) = assets.canonical_crypto(&source.venue, &source.asset_code) else { continue; };
-            let source_scale = assets.get(&source.venue, &source.asset_code)
-                .map(|mapping| mapping.unit_scale).unwrap_or(Decimal::ONE);
+            if source.withdraw_enabled != Some(true) {
+                continue;
+            }
+            let Some(network) = source.network.as_deref().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let Some(canonical) = assets.canonical_crypto(&source.venue, &source.asset_code) else {
+                continue;
+            };
+            let source_scale = assets
+                .get(&source.venue, &source.asset_code)
+                .map(|mapping| mapping.unit_scale)
+                .unwrap_or(Decimal::ONE);
             // Network fees and limits arrive in exchange-native asset units;
             // transfer edges in the route graph use canonical asset units.
-            let Some(fee) = source.withdrawal_fee.map(|value| value * source_scale) else { continue; };
-            let Some(minimum) = source.minimum_withdrawal.map(|value| value * source_scale) else { continue; };
+            let Some(fee) = source.withdrawal_fee.map(|value| value * source_scale) else {
+                continue;
+            };
+            let Some(minimum) = source.minimum_withdrawal.map(|value| value * source_scale) else {
+                continue;
+            };
             let maximum = source.maximum_withdrawal.map(|value| value * source_scale);
-            let Some(estimated_seconds) = source.processing_time_seconds else { continue; };
+            let Some(estimated_seconds) = source.processing_time_seconds else {
+                continue;
+            };
             for destination in self.records.iter().filter(|candidate| {
                 candidate.venue != source.venue
                     && candidate.deposit_enabled == Some(true)
-                    && candidate.network.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(network))
+                    && candidate
+                        .network
+                        .as_deref()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(network))
                     && match (&source.contract_address, &candidate.contract_address) {
                         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
                         (None, None) => true,
                         _ => false,
                     }
             }) {
-                let Some(destination_canonical) = assets.canonical_crypto(&destination.venue, &destination.asset_code) else { continue; };
-                if destination_canonical != canonical { continue; }
+                let Some(destination_canonical) =
+                    assets.canonical_crypto(&destination.venue, &destination.asset_code)
+                else {
+                    continue;
+                };
+                if destination_canonical != canonical {
+                    continue;
+                }
                 routes.push(TransferRoute {
                     source_venue: source.venue.clone(),
                     destination_venue: destination.venue.clone(),
@@ -182,10 +290,20 @@ impl AssetNetworkRegistry {
                 });
             }
         }
-        routes.sort_by(|a, b| (&a.asset, &a.source_venue, &a.destination_venue, &a.network)
-            .cmp(&(&b.asset, &b.source_venue, &b.destination_venue, &b.network)));
-        routes.dedup_by(|a, b| a.asset == b.asset && a.source_venue == b.source_venue
-            && a.destination_venue == b.destination_venue && a.network == b.network);
+        routes.sort_by(|a, b| {
+            (&a.asset, &a.source_venue, &a.destination_venue, &a.network).cmp(&(
+                &b.asset,
+                &b.source_venue,
+                &b.destination_venue,
+                &b.network,
+            ))
+        });
+        routes.dedup_by(|a, b| {
+            a.asset == b.asset
+                && a.source_venue == b.source_venue
+                && a.destination_venue == b.destination_venue
+                && a.network == b.network
+        });
         routes
     }
 }

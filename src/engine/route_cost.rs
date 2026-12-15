@@ -2,10 +2,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::engine::{
-    execution::Conversion,
-    route::MultiVenueRouteStep,
-};
+use crate::engine::{execution::Conversion, route::MultiVenueRouteStep};
 
 /// Cost totals are kept in the asset in which the exchange charged them.
 /// They are deliberately not collapsed into a single currency without an
@@ -69,9 +66,14 @@ pub fn summarize_conversions(conversions: &[Conversion]) -> RouteCostSummary {
         trading_legs: conversions.len(),
         exchanges_used: exchanges.len(),
         fees_by_asset: costs(all),
-        fees_by_venue: venues.into_iter().map(|(venue, (fees, trading_legs))| VenueCost {
-            venue, fees: costs(fees), trading_legs,
-        }).collect(),
+        fees_by_venue: venues
+            .into_iter()
+            .map(|(venue, (fees, trading_legs))| VenueCost {
+                venue,
+                fees: costs(fees),
+                trading_legs,
+            })
+            .collect(),
         rebalance_cost_complete: false,
         ..RouteCostSummary::default()
     }
@@ -89,7 +91,9 @@ pub fn summarize_multi_venue_steps(steps: &[MultiVenueRouteStep]) -> RouteCostSu
 
     for step in steps {
         match step {
-            MultiVenueRouteStep::Trade { venue, conversion, .. } => {
+            MultiVenueRouteStep::Trade {
+                venue, conversion, ..
+            } => {
                 summary.trading_legs += 1;
                 exchanges.insert(venue.clone());
                 let venue_cost = venues.entry(venue.clone()).or_default();
@@ -101,7 +105,8 @@ pub fn summarize_multi_venue_steps(steps: &[MultiVenueRouteStep]) -> RouteCostSu
             }
             MultiVenueRouteStep::Transfer { transfer } => {
                 summary.transfer_hops += 1;
-                summary.estimated_transfer_seconds = summary.estimated_transfer_seconds
+                summary.estimated_transfer_seconds = summary
+                    .estimated_transfer_seconds
                     .saturating_add(transfer.estimated_seconds);
                 exchanges.insert(transfer.source_venue.clone());
                 exchanges.insert(transfer.destination_venue.clone());
@@ -112,9 +117,14 @@ pub fn summarize_multi_venue_steps(steps: &[MultiVenueRouteStep]) -> RouteCostSu
 
     summary.exchanges_used = exchanges.len();
     summary.fees_by_asset = costs(all);
-    summary.fees_by_venue = venues.into_iter().map(|(venue, (fees, trading_legs))| VenueCost {
-        venue, fees: costs(fees), trading_legs,
-    }).collect();
+    summary.fees_by_venue = venues
+        .into_iter()
+        .map(|(venue, (fees, trading_legs))| VenueCost {
+            venue,
+            fees: costs(fees),
+            trading_legs,
+        })
+        .collect();
     summary.transfer_fees_by_asset = costs(transfer_fees);
     summary.rebalance_cost_complete = false;
     summary
@@ -133,7 +143,10 @@ pub fn set_rebalance_estimate(
     summary.estimated_rebalance_cost = if amount.is_zero() {
         None
     } else {
-        Some(AssetCost { asset: asset.into(), amount })
+        Some(AssetCost {
+            asset: asset.into(),
+            amount,
+        })
     };
     summary.rebalance_cost_complete = true;
     Ok(())
@@ -144,20 +157,40 @@ mod tests {
     use super::*;
     use crate::engine::execution::{Fill, Side};
 
-    fn d(value: &str) -> Decimal { value.parse().unwrap() }
+    fn d(value: &str) -> Decimal {
+        value.parse().unwrap()
+    }
 
     fn conversion(venue: &str, fee_asset: &str, fee: &str) -> Conversion {
         Conversion {
-            venue: venue.into(), symbol: "BTC/USDT".into(), side: Side::BuyBase,
-            input_asset: "USDT".into(), output_asset: "BTC".into(),
-            requested_input: d("100"), input_amount: d("100"), output_amount: d("0.99"),
-            gross_output: d("1"), fee_amount: d(fee), fee_asset: fee_asset.into(),
-            third_fee_amount: Decimal::ZERO, third_fee_asset: None,
-            third_fee_quote_equivalent: Decimal::ZERO, fee_confidence: "verified".into(),
-            fee_verified: true, vwap: d("100"), best_price: d("100"),
-            slippage_pct: Decimal::ZERO, filled_base: d("1"), unfilled_input: Decimal::ZERO,
-            fills: vec![Fill { price: d("100"), quantity: d("1"), gross_quote: d("100"),
-                fee: d(fee), fee_asset: fee_asset.into() }],
+            venue: venue.into(),
+            symbol: "BTC/USDT".into(),
+            side: Side::BuyBase,
+            input_asset: "USDT".into(),
+            output_asset: "BTC".into(),
+            requested_input: d("100"),
+            input_amount: d("100"),
+            output_amount: d("0.99"),
+            gross_output: d("1"),
+            fee_amount: d(fee),
+            fee_asset: fee_asset.into(),
+            third_fee_amount: Decimal::ZERO,
+            third_fee_asset: None,
+            third_fee_quote_equivalent: Decimal::ZERO,
+            fee_confidence: "verified".into(),
+            fee_verified: true,
+            vwap: d("100"),
+            best_price: d("100"),
+            slippage_pct: Decimal::ZERO,
+            filled_base: d("1"),
+            unfilled_input: Decimal::ZERO,
+            fills: vec![Fill {
+                price: d("100"),
+                quantity: d("1"),
+                gross_quote: d("100"),
+                fee: d(fee),
+                fee_asset: fee_asset.into(),
+            }],
         }
     }
 
@@ -180,7 +213,10 @@ mod tests {
         assert!(!result.rebalance_cost_complete);
         set_rebalance_estimate(&mut result, "USDT", d("2")).unwrap();
         assert!(result.rebalance_cost_complete);
-        assert_eq!(result.estimated_rebalance_cost.as_ref().unwrap().amount, d("2"));
+        assert_eq!(
+            result.estimated_rebalance_cost.as_ref().unwrap().amount,
+            d("2")
+        );
         assert!(set_rebalance_estimate(&mut result, "USDT", d("-1")).is_err());
     }
 }

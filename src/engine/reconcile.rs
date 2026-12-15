@@ -1,38 +1,101 @@
 use rust_decimal::Decimal;
-use serde::{Deserialize,Serialize};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-#[derive(Clone,Debug,Serialize,Deserialize)]
-pub struct ObservedFill{
- pub venue:String,pub account:String,pub trade_id:String,pub order_id:String,pub market:String,
- pub side:String,pub liquidity:String,pub quantity:Decimal,pub price:Decimal,
- pub actual_fee:Decimal,pub actual_fee_currency:String,pub expected_fee:Option<Decimal>,
- pub expected_fee_currency:Option<String>,#[serde(default)]pub expected_fee_confidence:Option<String>,#[serde(default)]pub expected_price:Option<Decimal>,pub received_at_ms:i64,
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ObservedFill {
+    pub venue: String,
+    pub account: String,
+    pub trade_id: String,
+    pub order_id: String,
+    pub market: String,
+    pub side: String,
+    pub liquidity: String,
+    pub quantity: Decimal,
+    pub price: Decimal,
+    pub actual_fee: Decimal,
+    pub actual_fee_currency: String,
+    pub expected_fee: Option<Decimal>,
+    pub expected_fee_currency: Option<String>,
+    #[serde(default)]
+    pub expected_fee_confidence: Option<String>,
+    #[serde(default)]
+    pub expected_price: Option<Decimal>,
+    pub received_at_ms: i64,
 }
-#[derive(Clone,Debug,Serialize,Deserialize)]
-pub struct FeeVariance{
- pub trade_id:String,pub venue:String,pub expected:Option<Decimal>,pub actual:Decimal,
- pub difference:Option<Decimal>,pub currency_match:bool,pub confidence:Option<String>,pub status:String,
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FeeVariance {
+    pub trade_id: String,
+    pub venue: String,
+    pub expected: Option<Decimal>,
+    pub actual: Decimal,
+    pub difference: Option<Decimal>,
+    pub currency_match: bool,
+    pub confidence: Option<String>,
+    pub status: String,
 }
 #[derive(Default)]
-pub struct FillLedger{seen:BTreeSet<(String,String,String)>}
-impl FillLedger{
- pub fn ingest(&mut self,fill:&ObservedFill)->Option<FeeVariance>{
-  if !self.seen.insert((fill.venue.clone(),fill.account.clone(),fill.trade_id.clone())){return None;}
-  let trusted_expected = fill.expected_fee_confidence.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("verified"));
-  let expected_fee = if trusted_expected { fill.expected_fee } else { None };
-  let currency_match=if expected_fee.is_some() { fill.expected_fee_currency.as_deref().map(|x|x.eq_ignore_ascii_case(&fill.actual_fee_currency)).unwrap_or(false) } else { false };
-  let difference=expected_fee.map(|e|fill.actual_fee-e);
-  let status=if expected_fee.is_none(){"no_trusted_expected_fee"}
-   else if !currency_match{"fee_currency_mismatch"}
-   else if difference==Some(Decimal::ZERO){"matched"}else{"fee_variance"};
-  Some(FeeVariance{trade_id:fill.trade_id.clone(),venue:fill.venue.clone(),expected:expected_fee,
-   actual:fill.actual_fee,difference,currency_match,confidence:fill.expected_fee_confidence.clone(),status:status.into()})
- }
- pub fn has_seen(&self, fill:&ObservedFill)->bool{self.seen.contains(&(fill.venue.clone(),fill.account.clone(),fill.trade_id.clone()))}
- pub fn unique_fills(&self)->usize{self.seen.len()}
+pub struct FillLedger {
+    seen: BTreeSet<(String, String, String)>,
 }
-
+impl FillLedger {
+    pub fn ingest(&mut self, fill: &ObservedFill) -> Option<FeeVariance> {
+        if !self.seen.insert((
+            fill.venue.clone(),
+            fill.account.clone(),
+            fill.trade_id.clone(),
+        )) {
+            return None;
+        }
+        let trusted_expected = fill
+            .expected_fee_confidence
+            .as_deref()
+            .is_some_and(|c| c.eq_ignore_ascii_case("verified"));
+        let expected_fee = if trusted_expected {
+            fill.expected_fee
+        } else {
+            None
+        };
+        let currency_match = if expected_fee.is_some() {
+            fill.expected_fee_currency
+                .as_deref()
+                .map(|x| x.eq_ignore_ascii_case(&fill.actual_fee_currency))
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        let difference = expected_fee.map(|e| fill.actual_fee - e);
+        let status = if expected_fee.is_none() {
+            "no_trusted_expected_fee"
+        } else if !currency_match {
+            "fee_currency_mismatch"
+        } else if difference == Some(Decimal::ZERO) {
+            "matched"
+        } else {
+            "fee_variance"
+        };
+        Some(FeeVariance {
+            trade_id: fill.trade_id.clone(),
+            venue: fill.venue.clone(),
+            expected: expected_fee,
+            actual: fill.actual_fee,
+            difference,
+            currency_match,
+            confidence: fill.expected_fee_confidence.clone(),
+            status: status.into(),
+        })
+    }
+    pub fn has_seen(&self, fill: &ObservedFill) -> bool {
+        self.seen.contains(&(
+            fill.venue.clone(),
+            fill.account.clone(),
+            fill.trade_id.clone(),
+        ))
+    }
+    pub fn unique_fills(&self) -> usize {
+        self.seen.len()
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CostFeedbackEvent {
@@ -107,17 +170,25 @@ impl CostFeedbackEngine {
             }
             _ => None,
         };
-        let material = variance.difference.is_some_and(|d| d.abs() >= self.min_absolute_variance)
+        let material = variance
+            .difference
+            .is_some_and(|d| d.abs() >= self.min_absolute_variance)
             && relative.is_some_and(|r| r > self.max_relative_variance);
         let mismatch = !variance.currency_match && variance.expected.is_some();
-        let adverse_slippage_pct = fill.expected_price.filter(|p| *p > Decimal::ZERO).and_then(|expected| {
-            if fill.side.eq_ignore_ascii_case("buy") {
-                Some((fill.price / expected - Decimal::ONE) * Decimal::from(100))
-            } else if fill.side.eq_ignore_ascii_case("sell") {
-                Some((expected / fill.price - Decimal::ONE) * Decimal::from(100))
-            } else { None }
-        });
-        let slippage_fault = adverse_slippage_pct.is_some_and(|v| v > self.max_adverse_slippage_pct);
+        let adverse_slippage_pct =
+            fill.expected_price
+                .filter(|p| *p > Decimal::ZERO)
+                .and_then(|expected| {
+                    if fill.side.eq_ignore_ascii_case("buy") {
+                        Some((fill.price / expected - Decimal::ONE) * Decimal::from(100))
+                    } else if fill.side.eq_ignore_ascii_case("sell") {
+                        Some((expected / fill.price - Decimal::ONE) * Decimal::from(100))
+                    } else {
+                        None
+                    }
+                });
+        let slippage_fault =
+            adverse_slippage_pct.is_some_and(|v| v > self.max_adverse_slippage_pct);
 
         let reason = if mismatch {
             Some("fee currency differs from the predicted currency".to_string())
@@ -126,7 +197,9 @@ impl CostFeedbackEngine {
         } else if slippage_fault {
             Some("adverse execution slippage exceeds the configured tolerance".to_string())
         } else if variance.expected.is_none() {
-            Some("no trustworthy expected fee was available; observation not calibrated".to_string())
+            Some(
+                "no trustworthy expected fee was available; observation not calibrated".to_string(),
+            )
         } else {
             None
         };
@@ -154,9 +227,16 @@ impl CostFeedbackEngine {
             account: fill.account.clone(),
             market: fill.market.clone(),
             trade_id: fill.trade_id.clone(),
-            status: (if state.circuit_open { "circuit_open" } else if fill.expected_fee.is_none() {
+            status: (if state.circuit_open {
+                "circuit_open"
+            } else if fill.expected_fee.is_none() {
                 "unpriced_observation"
-            } else if relative.is_some() { "observed" } else { "insufficient_data" }).into(),
+            } else if relative.is_some() {
+                "observed"
+            } else {
+                "insufficient_data"
+            })
+            .into(),
             expected_fee: variance.expected,
             actual_fee: fill.actual_fee,
             fee_currency: fill.actual_fee_currency.clone(),
@@ -177,8 +257,14 @@ impl CostFeedbackEngine {
         if event.operator.trim().is_empty() || event.reason.trim().is_empty() {
             return Err("circuit reset requires operator and reason".into());
         }
-        let key = (event.venue.to_ascii_lowercase(), event.account.to_ascii_lowercase(), event.market.to_ascii_uppercase());
-        let Some(state) = self.states.get_mut(&key) else { return Ok(false); };
+        let key = (
+            event.venue.to_ascii_lowercase(),
+            event.account.to_ascii_lowercase(),
+            event.market.to_ascii_uppercase(),
+        );
+        let Some(state) = self.states.get_mut(&key) else {
+            return Ok(false);
+        };
         if event.approved_at_ms < state.last_observed_at_ms {
             return Ok(false);
         }
@@ -189,15 +275,19 @@ impl CostFeedbackEngine {
     pub fn is_venue_market_blocked(&self, venue: &str, market: &str) -> bool {
         let venue = venue.to_ascii_lowercase();
         let market = market.to_ascii_uppercase();
-        self.states.iter().any(|((v, _, m), state)| v == &venue && m == &market && state.circuit_open)
+        self.states
+            .iter()
+            .any(|((v, _, m), state)| v == &venue && m == &market && state.circuit_open)
     }
 
     pub fn is_blocked(&self, venue: &str, account: &str, market: &str) -> bool {
-        self.states.get(&(
-            venue.to_ascii_lowercase(),
-            account.to_ascii_lowercase(),
-            market.to_ascii_uppercase(),
-        )).is_some_and(|state| state.circuit_open)
+        self.states
+            .get(&(
+                venue.to_ascii_lowercase(),
+                account.to_ascii_lowercase(),
+                market.to_ascii_uppercase(),
+            ))
+            .is_some_and(|state| state.circuit_open)
     }
 }
 
@@ -205,15 +295,29 @@ impl CostFeedbackEngine {
 mod cost_feedback_tests {
     use super::*;
 
-    fn fill(expected: Option<&str>, actual: &str, expected_currency: Option<&str>, actual_currency: &str) -> ObservedFill {
+    fn fill(
+        expected: Option<&str>,
+        actual: &str,
+        expected_currency: Option<&str>,
+        actual_currency: &str,
+    ) -> ObservedFill {
         ObservedFill {
-            venue: "bitstamp".into(), account: "primary".into(), trade_id: "trade-1".into(),
-            order_id: "order-1".into(), market: "BTC/USDT".into(), side: "buy".into(),
-            liquidity: "taker".into(), quantity: "1".parse().unwrap(), price: "100".parse().unwrap(),
-            actual_fee: actual.parse().unwrap(), actual_fee_currency: actual_currency.into(),
+            venue: "bitstamp".into(),
+            account: "primary".into(),
+            trade_id: "trade-1".into(),
+            order_id: "order-1".into(),
+            market: "BTC/USDT".into(),
+            side: "buy".into(),
+            liquidity: "taker".into(),
+            quantity: "1".parse().unwrap(),
+            price: "100".parse().unwrap(),
+            actual_fee: actual.parse().unwrap(),
+            actual_fee_currency: actual_currency.into(),
             expected_fee: expected.map(|v| v.parse().unwrap()),
             expected_fee_currency: expected_currency.map(str::to_owned),
-            expected_fee_confidence: Some("verified".into()), expected_price: Some("100".parse().unwrap()), received_at_ms: 1000,
+            expected_fee_confidence: Some("verified".into()),
+            expected_price: Some("100".parse().unwrap()),
+            received_at_ms: 1000,
         }
     }
 
@@ -254,8 +358,14 @@ mod cost_feedback_tests {
         fill.price = "100.2".parse().unwrap();
         let variance = FeeLedgerForTest::variance(&fill);
         let event = engine.observe(&fill, &variance);
-        assert_eq!(event.mean_actual_fee_multiplier, Some("1.1".parse().unwrap()));
-        assert_eq!(event.mean_adverse_slippage_pct, Some("0.2".parse().unwrap()));
+        assert_eq!(
+            event.mean_actual_fee_multiplier,
+            Some("1.1".parse().unwrap())
+        );
+        assert_eq!(
+            event.mean_adverse_slippage_pct,
+            Some("0.2".parse().unwrap())
+        );
     }
 
     #[test]
@@ -275,8 +385,12 @@ mod cost_feedback_tests {
         let variance = FeeLedgerForTest::variance(&fill);
         engine.observe(&fill, &variance);
         let mut reset = CircuitResetEvent {
-            venue: "bitstamp".into(), account: "primary".into(), market: "BTC/USDT".into(),
-            operator: "operator".into(), reason: "fee tier verified".into(), approved_at_ms: 999,
+            venue: "bitstamp".into(),
+            account: "primary".into(),
+            market: "BTC/USDT".into(),
+            operator: "operator".into(),
+            reason: "fee tier verified".into(),
+            approved_at_ms: 999,
         };
         assert!(!engine.reset(&reset).unwrap());
         reset.approved_at_ms = 1001;
@@ -297,19 +411,24 @@ mod cost_feedback_tests {
     struct FeeLedgerForTest;
     impl FeeLedgerForTest {
         fn variance(fill: &ObservedFill) -> FeeVariance {
-            let currency_match = fill.expected_fee_currency.as_deref()
+            let currency_match = fill
+                .expected_fee_currency
+                .as_deref()
                 .is_some_and(|c| c.eq_ignore_ascii_case(&fill.actual_fee_currency));
             let difference = fill.expected_fee.map(|e| fill.actual_fee - e);
             FeeVariance {
-                trade_id: fill.trade_id.clone(), venue: fill.venue.clone(),
-                expected: fill.expected_fee, actual: fill.actual_fee, difference,
-                currency_match, confidence: fill.expected_fee_confidence.clone(),
+                trade_id: fill.trade_id.clone(),
+                venue: fill.venue.clone(),
+                expected: fill.expected_fee,
+                actual: fill.actual_fee,
+                difference,
+                currency_match,
+                confidence: fill.expected_fee_confidence.clone(),
                 status: "test".into(),
             }
         }
     }
 }
-
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CircuitResetEvent {

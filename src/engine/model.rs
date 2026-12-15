@@ -47,8 +47,14 @@ impl Book {
         if self.bids.is_empty() || self.asks.is_empty() {
             return Err("book has an empty side".into());
         }
-        if self.bids.iter().any(|l| l.price <= Decimal::ZERO || l.amount <= Decimal::ZERO)
-            || self.asks.iter().any(|l| l.price <= Decimal::ZERO || l.amount <= Decimal::ZERO)
+        if self
+            .bids
+            .iter()
+            .any(|l| l.price <= Decimal::ZERO || l.amount <= Decimal::ZERO)
+            || self
+                .asks
+                .iter()
+                .any(|l| l.price <= Decimal::ZERO || l.amount <= Decimal::ZERO)
         {
             return Err("book contains non-positive price or quantity".into());
         }

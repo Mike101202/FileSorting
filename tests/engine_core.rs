@@ -1,31 +1,70 @@
-use std::collections::BTreeMap;
+use arb14_exchange_sweep::engine::{
+    cross_exchange_opportunities, planned_venues, triangular_opportunities, AdapterKind, Book,
+    BookHealth, FeeRate, Level, MarketKey, VenueFee,
+};
 use rust_decimal::Decimal;
-use arb14_exchange_sweep::engine::{cross_exchange_opportunities, triangular_opportunities, Book, BookHealth, FeeRate, Level, MarketKey, VenueFee, planned_venues, AdapterKind};
+use std::collections::BTreeMap;
 
-fn d(s: &str) -> Decimal { s.parse().unwrap() }
+fn d(s: &str) -> Decimal {
+    s.parse().unwrap()
+}
 fn book(venue: &str, base: &str, quote: &str, bid: &str, ask: &str) -> Book {
     Book {
-        market: MarketKey { venue: venue.into(), native_symbol: format!("{base}/{quote}"), base: base.into(), quote: quote.into() },
-        bids: vec![Level { price: d(bid), amount: d("10") }],
-        asks: vec![Level { price: d(ask), amount: d("10") }],
-        received_at_ms: 10_000, sequence: Some(1), health: BookHealth::Online,
+        market: MarketKey {
+            venue: venue.into(),
+            native_symbol: format!("{base}/{quote}"),
+            base: base.into(),
+            quote: quote.into(),
+        },
+        bids: vec![Level {
+            price: d(bid),
+            amount: d("10"),
+        }],
+        asks: vec![Level {
+            price: d(ask),
+            amount: d("10"),
+        }],
+        received_at_ms: 10_000,
+        sequence: Some(1),
+        health: BookHealth::Online,
     }
 }
 fn fee(rate: &str) -> VenueFee {
-    VenueFee { maker: None, taker: Some(FeeRate { rate: d(rate), verified: true }) }
+    VenueFee {
+        maker: None,
+        taker: Some(FeeRate {
+            rate: d(rate),
+            verified: true,
+        }),
+    }
 }
 
 #[test]
 fn venue_registry_contains_all_thirteen_planned_exchanges() {
     let venues = planned_venues();
     assert_eq!(venues.len(), 13);
-    assert_eq!(venues.iter().filter(|v| v.adapter == AdapterKind::CcxtProMultiSymbol).count(), 6);
-    assert_eq!(venues.iter().filter(|v| v.adapter == AdapterKind::NativeWebSocket).count(), 7);
+    assert_eq!(
+        venues
+            .iter()
+            .filter(|v| v.adapter == AdapterKind::CcxtProMultiSymbol)
+            .count(),
+        6
+    );
+    assert_eq!(
+        venues
+            .iter()
+            .filter(|v| v.adapter == AdapterKind::NativeWebSocket)
+            .count(),
+        7
+    );
 }
 
 #[test]
 fn cross_exchange_scan_applies_both_verified_taker_fees() {
-    let books = vec![book("buy", "BTC", "USDT", "99", "100"), book("sell", "BTC", "USDT", "102", "103")];
+    let books = vec![
+        book("buy", "BTC", "USDT", "99", "100"),
+        book("sell", "BTC", "USDT", "102", "103"),
+    ];
     let mut fees = BTreeMap::new();
     fees.insert("buy".into(), fee("0.001"));
     fees.insert("sell".into(), fee("0.001"));
@@ -37,10 +76,22 @@ fn cross_exchange_scan_applies_both_verified_taker_fees() {
 
 #[test]
 fn unknown_or_unverified_fee_blocks_opportunity() {
-    let books = vec![book("buy", "BTC", "USDT", "99", "100"), book("sell", "BTC", "USDT", "102", "103")];
+    let books = vec![
+        book("buy", "BTC", "USDT", "99", "100"),
+        book("sell", "BTC", "USDT", "102", "103"),
+    ];
     let mut fees = BTreeMap::new();
     fees.insert("buy".into(), fee("0.001"));
-    fees.insert("sell".into(), VenueFee { maker: None, taker: Some(FeeRate { rate: d("0"), verified: false }) });
+    fees.insert(
+        "sell".into(),
+        VenueFee {
+            maker: None,
+            taker: Some(FeeRate {
+                rate: d("0"),
+                verified: false,
+            }),
+        },
+    );
     assert!(cross_exchange_opportunities(&books, &fees, 2_000, 10_000, d("0")).is_empty());
 }
 
@@ -64,24 +115,33 @@ fn same_venue_triangular_cycle_finds_profitable_cycle() {
     let mut fees = BTreeMap::new();
     fees.insert("venue".into(), fee("0"));
     let found = triangular_opportunities(&books, &fees, 2_000, 10_000, 3, d("0"));
-    assert!(found.iter().any(|o| o.legs.len() == 3 && o.net_return_pct > d("0")));
+    assert!(found
+        .iter()
+        .any(|o| o.legs.len() == 3 && o.net_return_pct > d("0")));
 }
 
-
 #[test]
-fn normalized_market_catalogue_fields_load_into_market_registry(){
-    use arb14_exchange_sweep::engine::{assets::AssetRegistry,market_registry::MarketRegistry};
-    let path=std::env::temp_dir().join(format!("arb-market-registry-{}.jsonl",std::process::id()));
-    let row=r#"{"exchange":"Binance","native_symbol":"BTCUSDT","base_asset_code":"BTC","quote_asset_code":"USDT","market_type":"spot","status_raw":"TRADING","tradable":true,"exchange_rules_raw":{"stepSize":"0.00001","tickSize":"0.01","minNotional":"10"}}"#;
-    std::fs::write(&path,format!("{row}\n")).unwrap();
-    let markets=MarketRegistry::load_jsonl(&path).unwrap();
-    let _=std::fs::remove_file(&path);
-    assert_eq!(markets.len(),1);
-    assert!(markets.eligible("binance","BTCUSDT"));
-    let rules=markets.rules_map();
-    let rule=rules.get(&("binance".to_string(),"BTCUSDT".to_string())).unwrap();
-    assert_eq!(rule.amount_step,Some(d("0.00001")));
-    assert_eq!(rule.price_tick,Some(d("0.01")));
-    assert_eq!(rule.min_cost,Some(d("10")));
-    assert_eq!(markets.subscriptions_for_venue("binance",&AssetRegistry::default()).len(),1);
+fn normalized_market_catalogue_fields_load_into_market_registry() {
+    use arb14_exchange_sweep::engine::{assets::AssetRegistry, market_registry::MarketRegistry};
+    let path =
+        std::env::temp_dir().join(format!("arb-market-registry-{}.jsonl", std::process::id()));
+    let row = r#"{"exchange":"Binance","native_symbol":"BTCUSDT","base_asset_code":"BTC","quote_asset_code":"USDT","market_type":"spot","status_raw":"TRADING","tradable":true,"exchange_rules_raw":{"stepSize":"0.00001","tickSize":"0.01","minNotional":"10"}}"#;
+    std::fs::write(&path, format!("{row}\n")).unwrap();
+    let markets = MarketRegistry::load_jsonl(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(markets.len(), 1);
+    assert!(markets.eligible("binance", "BTCUSDT"));
+    let rules = markets.rules_map();
+    let rule = rules
+        .get(&("binance".to_string(), "BTCUSDT".to_string()))
+        .unwrap();
+    assert_eq!(rule.amount_step, Some(d("0.00001")));
+    assert_eq!(rule.price_tick, Some(d("0.01")));
+    assert_eq!(rule.min_cost, Some(d("10")));
+    assert_eq!(
+        markets
+            .subscriptions_for_venue("binance", &AssetRegistry::default())
+            .len(),
+        1
+    );
 }

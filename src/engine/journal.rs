@@ -1,7 +1,11 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs::{File, OpenOptions}, io::{BufRead, BufReader, Read, Seek, SeekFrom, Write}, path::Path};
+use std::{
+    fs::{File, OpenOptions},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    path::Path,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JournalEvent {
@@ -18,11 +22,19 @@ pub struct JournalEvent {
     pub payload: Value,
 }
 
-pub struct EventJournal { file: File }
+pub struct EventJournal {
+    file: File,
+}
 impl EventJournal {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        if let Some(parent) = path.as_ref().parent() { std::fs::create_dir_all(parent)?; }
-        let mut file = OpenOptions::new().create(true).append(true).read(true).open(path)?;
+        if let Some(parent) = path.as_ref().parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .read(true)
+            .open(path)?;
         // A process crash can leave one incomplete trailing JSONL record. Drop
         // only that partial tail before appending; all newline-terminated events
         // remain immutable and replayable.
@@ -65,19 +77,25 @@ impl EventJournal {
         Ok(())
     }
 }
-pub fn replay(path: impl AsRef<Path>, mut apply: impl FnMut(JournalEvent) -> Result<()>) -> Result<u64> {
-    let file = File::open(path.as_ref()).with_context(|| format!("open journal {}", path.as_ref().display()))?;
+pub fn replay(
+    path: impl AsRef<Path>,
+    mut apply: impl FnMut(JournalEvent) -> Result<()>,
+) -> Result<u64> {
+    let file = File::open(path.as_ref())
+        .with_context(|| format!("open journal {}", path.as_ref().display()))?;
     let mut count = 0u64;
     for (i, line) in BufReader::new(file).lines().enumerate() {
         let line = line?;
-        if line.trim().is_empty() { continue; }
+        if line.trim().is_empty() {
+            continue;
+        }
         let event: JournalEvent = serde_json::from_str(&line)
             .with_context(|| format!("decode journal line {}", i + 1))?;
-        apply(event)?; count += 1;
+        apply(event)?;
+        count += 1;
     }
     Ok(count)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -89,20 +107,35 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "arb-engine-journal-{}-{}.jsonl",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         let events = vec![
             JournalEvent {
-                schema: 2, event_id: "1".into(), event_type: "snapshot".into(),
-                venue: Some("venue_a".into()), market: Some("BTC/USDT".into()),
-                exchange_ts_ms: Some(100), received_ts_ms: 101, ingest_monotonic_ns: 1,
-                sequence: Some(1), payload: json!({"bids":[["99","1"]]}),
+                schema: 2,
+                event_id: "1".into(),
+                event_type: "snapshot".into(),
+                venue: Some("venue_a".into()),
+                market: Some("BTC/USDT".into()),
+                exchange_ts_ms: Some(100),
+                received_ts_ms: 101,
+                ingest_monotonic_ns: 1,
+                sequence: Some(1),
+                payload: json!({"bids":[["99","1"]]}),
             },
             JournalEvent {
-                schema: 2, event_id: "2".into(), event_type: "delta".into(),
-                venue: Some("venue_a".into()), market: Some("BTC/USDT".into()),
-                exchange_ts_ms: Some(102), received_ts_ms: 103, ingest_monotonic_ns: 2,
-                sequence: Some(2), payload: json!({"bids":[["99","2"]]}),
+                schema: 2,
+                event_id: "2".into(),
+                event_type: "delta".into(),
+                venue: Some("venue_a".into()),
+                market: Some("BTC/USDT".into()),
+                exchange_ts_ms: Some(102),
+                received_ts_ms: 103,
+                ingest_monotonic_ns: 2,
+                sequence: Some(2),
+                payload: json!({"bids":[["99","2"]]}),
             },
         ];
         let mut journal = EventJournal::open(&path).unwrap();
@@ -112,7 +145,8 @@ mod tests {
         let count = replay(&path, |event| {
             ids.push(event.event_id);
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         assert_eq!(count, 2);
         assert_eq!(ids, vec!["1".to_string(), "2".to_string()]);
         std::fs::remove_file(path).unwrap();

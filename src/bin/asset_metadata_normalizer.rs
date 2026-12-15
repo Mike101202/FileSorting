@@ -72,7 +72,11 @@ fn records(root: &Value) -> Vec<Value> {
     if let Some(a) = root.get("data").and_then(Value::as_array) {
         return a.clone();
     }
-    if let Some(a) = root.get("result").and_then(|v| v.get("data")).and_then(Value::as_array) {
+    if let Some(a) = root
+        .get("result")
+        .and_then(|v| v.get("data"))
+        .and_then(Value::as_array)
+    {
         return a.clone();
     }
     // MEXC exchangeInfo is a root object with a "symbols" array.
@@ -348,7 +352,9 @@ fn main() -> Result<()> {
                     None,
                     None,
                     &source,
-                ).is_some() {
+                )
+                .is_some()
+                {
                     accepted += 1;
                     row_accepted = true;
                 }

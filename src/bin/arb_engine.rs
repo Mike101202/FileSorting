@@ -8,10 +8,13 @@ use std::{
     env,
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Write},
-    str::FromStr,
     path::{Path, PathBuf},
+    str::FromStr,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock, RwLock,
+    },
     time::{Duration, Instant},
-    sync::{Arc, RwLock, Mutex, OnceLock, atomic::{AtomicU64, Ordering}},
 };
 use tokio::sync::mpsc;
 
@@ -24,35 +27,48 @@ use arb14_exchange_sweep::engine::{
     feed::{BookStore, MarketEvent},
     fees::{FeePolicy, FeeRegistry},
     journal::{EventJournal, JournalEvent},
-    monitor::JsonlTail,
     market_registry::MarketRegistry,
+    monitor::JsonlTail,
     native_feed::launch_native_feeds,
     opportunity::{OpportunityEvent, OpportunityTracker},
     orders::{ExecutionMode, OrderLedger, TradeControl},
-    risk::{self, RiskConfig},
+    reconcile::{CircuitResetEvent, FillLedger, ObservedFill},
     ripple::{RippleEngine, RippleResponse, RippleStudy},
+    risk::{self, RiskConfig},
     route::{find_cycles, find_multi_venue_routes},
     transfer::TransferRoute,
-    reconcile::{CircuitResetEvent, FillLedger, ObservedFill},
-    treasury::{reconcile_account_inventory, AccountBalanceBaseline, Balance, InventoryDeltaLedger, InventoryMovement, Treasury},
+    treasury::{
+        reconcile_account_inventory, AccountBalanceBaseline, Balance, InventoryDeltaLedger,
+        InventoryMovement, Treasury,
+    },
     Book, BookHealth, Level, MarketKey,
 };
 
 static EVENT_ID: AtomicU64 = AtomicU64::new(1);
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
-static DIRECT_BEST: OnceLock<Mutex<BTreeMap<(String, String), (i64, Option<DirectOpportunity>)>>> = OnceLock::new();
+static DIRECT_BEST: OnceLock<Mutex<BTreeMap<(String, String), (i64, Option<DirectOpportunity>)>>> =
+    OnceLock::new();
 static LAST_STATUS_PRINT_MS: AtomicU64 = AtomicU64::new(0);
 
 fn monotonic_ns() -> u64 {
-    PROCESS_START.get_or_init(Instant::now).elapsed().as_nanos().min(u64::MAX as u128) as u64
+    PROCESS_START
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_nanos()
+        .min(u64::MAX as u128) as u64
 }
 
 fn decimal_env(name: &str, default: &str) -> Decimal {
-    env::var(name).ok().and_then(|s| s.parse().ok()).unwrap_or_else(|| default.parse().unwrap())
+    env::var(name)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| default.parse().unwrap())
 }
 
 fn append_jsonl<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     serde_json::to_writer(&mut file, value)?;
     file.write_all(b"\n")?;
@@ -60,9 +76,10 @@ fn append_jsonl<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     Ok(())
 }
 
-
 fn replace_jsonl<T: Serialize>(path: &Path, values: &[T]) -> Result<()> {
-    if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     let mut bytes = Vec::new();
     for value in values {
         serde_json::to_writer(&mut bytes, value)?;
@@ -74,16 +91,55 @@ fn replace_jsonl<T: Serialize>(path: &Path, values: &[T]) -> Result<()> {
 
 fn journal_event(event: &MarketEvent, ingest_monotonic_ns: u64) -> Result<JournalEvent> {
     let (event_type, venue, market, exchange_ts_ms, received_ts_ms, sequence) = match event {
-        MarketEvent::Snapshot { book, exchange_ts_ms, .. } =>
-            ("snapshot", Some(book.market.venue.clone()), Some(book.market.native_symbol.clone()),
-             *exchange_ts_ms, book.received_at_ms, book.sequence),
-        MarketEvent::Delta { market, exchange_ts_ms, received_at_ms, sequence, .. } =>
-            ("delta", Some(market.venue.clone()), Some(market.native_symbol.clone()),
-             *exchange_ts_ms, *received_at_ms, *sequence),
-        MarketEvent::Heartbeat { venue, received_at_ms } =>
-            ("heartbeat", Some(venue.clone()), None, None, *received_at_ms, None),
-        MarketEvent::Fault { venue, received_at_ms, .. } =>
-            ("fault", Some(venue.clone()), None, None, *received_at_ms, None),
+        MarketEvent::Snapshot {
+            book,
+            exchange_ts_ms,
+            ..
+        } => (
+            "snapshot",
+            Some(book.market.venue.clone()),
+            Some(book.market.native_symbol.clone()),
+            *exchange_ts_ms,
+            book.received_at_ms,
+            book.sequence,
+        ),
+        MarketEvent::Delta {
+            market,
+            exchange_ts_ms,
+            received_at_ms,
+            sequence,
+            ..
+        } => (
+            "delta",
+            Some(market.venue.clone()),
+            Some(market.native_symbol.clone()),
+            *exchange_ts_ms,
+            *received_at_ms,
+            *sequence,
+        ),
+        MarketEvent::Heartbeat {
+            venue,
+            received_at_ms,
+        } => (
+            "heartbeat",
+            Some(venue.clone()),
+            None,
+            None,
+            *received_at_ms,
+            None,
+        ),
+        MarketEvent::Fault {
+            venue,
+            received_at_ms,
+            ..
+        } => (
+            "fault",
+            Some(venue.clone()),
+            None,
+            None,
+            *received_at_ms,
+            None,
+        ),
     };
     let n = EVENT_ID.fetch_add(1, Ordering::Relaxed);
     Ok(JournalEvent {
@@ -100,7 +156,6 @@ fn journal_event(event: &MarketEvent, ingest_monotonic_ns: u64) -> Result<Journa
     })
 }
 
-
 fn venue_id(value: &str) -> String {
     match value.to_ascii_lowercase().as_str() {
         "btc markets" | "btcmarkets" => "btcmarkets".into(),
@@ -112,60 +167,120 @@ fn venue_id(value: &str) -> String {
 }
 
 fn decimal_value(value: &Value) -> Result<Decimal> {
-    let text = value.as_str().map(str::to_owned).unwrap_or_else(|| value.to_string());
+    let text = value
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| value.to_string());
     Decimal::from_str(&text).with_context(|| format!("invalid decimal in order-book JSON: {text}"))
 }
 
 fn parse_levels(value: &Value) -> Result<Vec<Level>> {
-    let rows = value.as_array().context("order-book side is not an array")?;
-    rows.iter().map(|row| {
-        if let Some(pair) = row.as_array() {
-            Ok(Level {
-                price: decimal_value(pair.first().context("missing level price")?)?,
-                amount: decimal_value(pair.get(1).context("missing level amount")?)?,
-            })
-        } else {
-            Ok(Level {
-                price: decimal_value(row.get("price").context("missing object level price")?)?,
-                amount: decimal_value(row.get("amount").or_else(|| row.get("qty")).or_else(|| row.get("size")).context("missing object level amount")?)?,
-            })
-        }
-    }).collect()
+    let rows = value
+        .as_array()
+        .context("order-book side is not an array")?;
+    rows.iter()
+        .map(|row| {
+            if let Some(pair) = row.as_array() {
+                Ok(Level {
+                    price: decimal_value(pair.first().context("missing level price")?)?,
+                    amount: decimal_value(pair.get(1).context("missing level amount")?)?,
+                })
+            } else {
+                Ok(Level {
+                    price: decimal_value(row.get("price").context("missing object level price")?)?,
+                    amount: decimal_value(
+                        row.get("amount")
+                            .or_else(|| row.get("qty"))
+                            .or_else(|| row.get("size"))
+                            .context("missing object level amount")?,
+                    )?,
+                })
+            }
+        })
+        .collect()
 }
 
 fn timestamp_value(value: &Value) -> Option<i64> {
-    if let Some(n) = value.as_i64() { return Some(n); }
+    if let Some(n) = value.as_i64() {
+        return Some(n);
+    }
     let text = value.as_str()?;
-    if let Ok(n) = text.parse::<i64>() { return Some(n); }
-    DateTime::parse_from_rfc3339(text).ok().map(|dt| dt.timestamp_millis())
+    if let Ok(n) = text.parse::<i64>() {
+        return Some(n);
+    }
+    DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|dt| dt.timestamp_millis())
 }
 
 /// Parse the original exchange_book_probe / arb14 JSONL record without
 /// discarding the raw full-depth payload or relying on the old CSV summary.
 fn parse_snapshot_record(value: &Value) -> Result<Book> {
-    let exchange = value.get("exchange").and_then(Value::as_str).context("snapshot has no exchange")?;
-    let native_symbol = value.get("market").and_then(Value::as_str).context("snapshot has no native market")?;
-    let base = value.get("base").and_then(Value::as_str).context("snapshot has no base asset")?;
-    let quote = value.get("quote").and_then(Value::as_str).context("snapshot has no quote asset")?;
+    let exchange = value
+        .get("exchange")
+        .and_then(Value::as_str)
+        .context("snapshot has no exchange")?;
+    let native_symbol = value
+        .get("market")
+        .and_then(Value::as_str)
+        .context("snapshot has no native market")?;
+    let base = value
+        .get("base")
+        .and_then(Value::as_str)
+        .context("snapshot has no base asset")?;
+    let quote = value
+        .get("quote")
+        .and_then(Value::as_str)
+        .context("snapshot has no quote asset")?;
     let raw = value.get("raw_payload").unwrap_or(&Value::Null);
-    let bids_value = raw.get("bids").filter(|v| v.is_array())
-        .or_else(|| value.get("bids_top_5")).context("snapshot has no bid depth")?;
-    let asks_value = raw.get("asks").filter(|v| v.is_array())
-        .or_else(|| value.get("asks_top_5")).context("snapshot has no ask depth")?;
+    let bids_value = raw
+        .get("bids")
+        .filter(|v| v.is_array())
+        .or_else(|| value.get("bids_top_5"))
+        .context("snapshot has no bid depth")?;
+    let asks_value = raw
+        .get("asks")
+        .filter(|v| v.is_array())
+        .or_else(|| value.get("asks_top_5"))
+        .context("snapshot has no ask depth")?;
     // Prefer an explicit body/headers receive timestamp. The original REST
     // probe records captured_at_utc plus request_elapsed_ms; for those records,
     // derive the local receive time instead of treating request start as receipt.
     let captured_at = timestamp_value(value.get("captured_at_utc").unwrap_or(&Value::Null));
-    let elapsed_ms = value.get("request_elapsed_ms").and_then(Value::as_i64).unwrap_or(0);
-    let received = timestamp_value(value.get("response_body_received_at_utc").unwrap_or(&Value::Null))
-        .or_else(|| timestamp_value(value.get("response_headers_received_at_utc").unwrap_or(&Value::Null)))
-        .or_else(|| captured_at.map(|t| t.saturating_add(elapsed_ms)))
-        .context("snapshot has no usable local receive timestamp")?;
+    let elapsed_ms = value
+        .get("request_elapsed_ms")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let received = timestamp_value(
+        value
+            .get("response_body_received_at_utc")
+            .unwrap_or(&Value::Null),
+    )
+    .or_else(|| {
+        timestamp_value(
+            value
+                .get("response_headers_received_at_utc")
+                .unwrap_or(&Value::Null),
+        )
+    })
+    .or_else(|| captured_at.map(|t| t.saturating_add(elapsed_ms)))
+    .context("snapshot has no usable local receive timestamp")?;
     let _exchange_ts = timestamp_value(value.get("exchange_timestamp_raw").unwrap_or(&Value::Null))
         .filter(|t| *t > 1_000_000_000_000);
-    let sequence = value.get("sequence_raw").and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_u64()));
-    let valid = value.get("valid_shape").and_then(Value::as_bool).unwrap_or(true)
-        && value.get("http_status").and_then(Value::as_i64).unwrap_or(200) == 200;
+    let sequence = value.get("sequence_raw").and_then(|v| {
+        v.as_str()
+            .and_then(|s| s.parse().ok())
+            .or_else(|| v.as_u64())
+    });
+    let valid = value
+        .get("valid_shape")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+        && value
+            .get("http_status")
+            .and_then(Value::as_i64)
+            .unwrap_or(200)
+            == 200;
     let book = Book {
         market: MarketKey {
             venue: venue_id(exchange),
@@ -177,32 +292,65 @@ fn parse_snapshot_record(value: &Value) -> Result<Book> {
         asks: parse_levels(asks_value)?,
         received_at_ms: received,
         sequence,
-        health: if valid { BookHealth::Online } else { BookHealth::Offline },
+        health: if valid {
+            BookHealth::Online
+        } else {
+            BookHealth::Offline
+        },
     };
     Ok(book)
 }
-
 
 /// Parse the earlier 14-venue sweep schema (exchange/coin/quote/received_at).
 /// The native market ID is resolved against the saved market catalogue, not
 /// guessed from a ticker string.
 fn parse_legacy_sweep_record(value: &Value, markets: &MarketRegistry) -> Result<Book> {
-    let exchange = value.get("exchange").and_then(Value::as_str).context("legacy snapshot has no exchange")?;
-    let base = value.get("coin").and_then(Value::as_str).context("legacy snapshot has no coin")?;
-    let quote = value.get("quote").and_then(Value::as_str).context("legacy snapshot has no quote")?;
-    let market = markets.find_by_assets(exchange, base, quote)
+    let exchange = value
+        .get("exchange")
+        .and_then(Value::as_str)
+        .context("legacy snapshot has no exchange")?;
+    let base = value
+        .get("coin")
+        .and_then(Value::as_str)
+        .context("legacy snapshot has no coin")?;
+    let quote = value
+        .get("quote")
+        .and_then(Value::as_str)
+        .context("legacy snapshot has no quote")?;
+    let market = markets
+        .find_by_assets(exchange, base, quote)
         .with_context(|| format!("no eligible native market for {exchange} {base}/{quote}"))?;
-    let raw = value.get("raw").or_else(|| value.get("raw_payload")).unwrap_or(&Value::Null);
-    let bids = raw.get("bids").filter(|v| v.is_array())
-        .or_else(|| value.get("bids")).context("legacy snapshot has no bid levels")?;
-    let asks = raw.get("asks").filter(|v| v.is_array())
-        .or_else(|| value.get("asks")).context("legacy snapshot has no ask levels")?;
+    let raw = value
+        .get("raw")
+        .or_else(|| value.get("raw_payload"))
+        .unwrap_or(&Value::Null);
+    let bids = raw
+        .get("bids")
+        .filter(|v| v.is_array())
+        .or_else(|| value.get("bids"))
+        .context("legacy snapshot has no bid levels")?;
+    let asks = raw
+        .get("asks")
+        .filter(|v| v.is_array())
+        .or_else(|| value.get("asks"))
+        .context("legacy snapshot has no ask levels")?;
     let received = timestamp_value(value.get("received_at").unwrap_or(&Value::Null))
-        .or_else(|| timestamp_value(value.get("response_body_received_at_utc").unwrap_or(&Value::Null)))
-        .or_else(|| timestamp_value(value.get("requested_at").unwrap_or(&Value::Null))
-            .map(|t| t.saturating_add(value.get("elapsed_ms").and_then(Value::as_i64).unwrap_or(0))))
+        .or_else(|| {
+            timestamp_value(
+                value
+                    .get("response_body_received_at_utc")
+                    .unwrap_or(&Value::Null),
+            )
+        })
+        .or_else(|| {
+            timestamp_value(value.get("requested_at").unwrap_or(&Value::Null)).map(|t| {
+                t.saturating_add(value.get("elapsed_ms").and_then(Value::as_i64).unwrap_or(0))
+            })
+        })
         .context("legacy snapshot has no receive timestamp")?;
-    let sequence = raw.get("lastUpdateId").and_then(Value::as_u64)
+    let sequence = raw
+        .get("lastUpdateId")
+        .and_then(Value::as_u64)
         .or_else(|| raw.get("sequence").and_then(Value::as_u64))
         .or_else(|| value.get("sequence").and_then(Value::as_u64));
     let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(true);
@@ -217,7 +365,11 @@ fn parse_legacy_sweep_record(value: &Value, markets: &MarketRegistry) -> Result<
         asks: parse_levels(asks)?,
         received_at_ms: received,
         sequence,
-        health: if ok { BookHealth::Online } else { BookHealth::Offline },
+        health: if ok {
+            BookHealth::Online
+        } else {
+            BookHealth::Offline
+        },
     })
 }
 
@@ -233,18 +385,30 @@ struct AccountInventoryFile {
 /// no account baseline file exists.
 fn load_account_baselines(root: &Path) -> Result<Option<Vec<AccountBalanceBaseline>>> {
     let baseline_path = root.join("data/inventory/account_balances.json");
-    if !baseline_path.exists() { return Ok(None); }
+    if !baseline_path.exists() {
+        return Ok(None);
+    }
     let file: AccountInventoryFile = serde_json::from_slice(&fs::read(&baseline_path)?)
-        .with_context(|| format!("decode account inventory baseline {}", baseline_path.display()))?;
+        .with_context(|| {
+            format!(
+                "decode account inventory baseline {}",
+                baseline_path.display()
+            )
+        })?;
     if file.schema_version != 1 {
-        anyhow::bail!("unsupported account inventory baseline schema version {}", file.schema_version);
+        anyhow::bail!(
+            "unsupported account inventory baseline schema version {}",
+            file.schema_version
+        );
     }
     Ok(Some(file.accounts))
 }
 
 fn inventory_max_age_ms() -> i64 {
-    env::var("ARB_INVENTORY_MAX_AGE_MS").ok()
-        .and_then(|value| value.parse::<i64>().ok()).filter(|value| *value > 0)
+    env::var("ARB_INVENTORY_MAX_AGE_MS")
+        .ok()
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value > 0)
         .unwrap_or(86_400_000)
 }
 
@@ -253,9 +417,14 @@ fn rebuild_account_treasury(
     movements: &[InventoryMovement],
     max_age_ms: i64,
 ) -> Result<Treasury> {
-    reconcile_account_inventory(baselines, movements, Utc::now().timestamp_millis(), max_age_ms)
-        .map_err(anyhow::Error::msg)
-        .context("account inventory reconciliation failed; refusing to fund opportunities")
+    reconcile_account_inventory(
+        baselines,
+        movements,
+        Utc::now().timestamp_millis(),
+        max_age_ms,
+    )
+    .map_err(anyhow::Error::msg)
+    .context("account inventory reconciliation failed; refusing to fund opportunities")
 }
 
 fn publish_account_treasury(
@@ -265,20 +434,22 @@ fn publish_account_treasury(
     shared: &Arc<RwLock<Treasury>>,
 ) -> Result<()> {
     let rebuilt = rebuild_account_treasury(baselines, movements, max_age_ms)?;
-    *shared.write().map_err(|_| anyhow::anyhow!("working treasury lock poisoned"))? = rebuilt;
+    *shared
+        .write()
+        .map_err(|_| anyhow::anyhow!("working treasury lock poisoned"))? = rebuilt;
     Ok(())
 }
 
 fn load_treasury(path: &Path) -> Result<Treasury> {
-    if !path.exists() { return Ok(Treasury::default()); }
+    if !path.exists() {
+        return Ok(Treasury::default());
+    }
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
 fn load_trade_control(path: &Path) -> TradeControl {
     TradeControl::load(path)
 }
-
-
 
 fn launch_opportunity_monitor(
     journal_path: PathBuf,
@@ -321,35 +492,74 @@ fn launch_opportunity_monitor(
                 let event: MarketEvent = match serde_json::from_value(record.payload) {
                     Ok(event) => event,
                     Err(error) => {
-                        eprintln!("Opportunity monitor rejected journal event {}: {error}", record.event_id);
+                        eprintln!(
+                            "Opportunity monitor rejected journal event {}: {error}",
+                            record.event_id
+                        );
                         continue;
                     }
                 };
                 match event {
-                    MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid, .. } => {
+                    MarketEvent::Snapshot {
+                        book,
+                        exchange_ts_ms,
+                        complete,
+                        checksum_valid,
+                        ..
+                    } => {
                         let venue = book.market.venue.clone();
-                        if let Err(error) = books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid) {
+                        if let Err(error) =
+                            books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid)
+                        {
                             books.mark_venue(&venue, BookHealth::Recovering);
-                            eprintln!("Monitor rejected snapshot {venue} {}: {error}", book.market.native_symbol);
+                            eprintln!(
+                                "Monitor rejected snapshot {venue} {}: {error}",
+                                book.market.native_symbol
+                            );
                             continue;
                         }
                         if let Some(current) = books.get(&book.market).cloned() {
                             pending_books.insert(current.market.clone(), current);
                         }
                     }
-                    MarketEvent::Delta { market, exchange_ts_ms, received_at_ms: _, sequence,
-                        previous_sequence, bids, asks, checksum_valid, .. } => {
-                        if let Err(error) = books.delta(&market, received_at_ms, exchange_ts_ms,
-                            sequence, previous_sequence, &bids, &asks, checksum_valid) {
+                    MarketEvent::Delta {
+                        market,
+                        exchange_ts_ms,
+                        received_at_ms: _,
+                        sequence,
+                        previous_sequence,
+                        bids,
+                        asks,
+                        checksum_valid,
+                        ..
+                    } => {
+                        if let Err(error) = books.delta(
+                            &market,
+                            received_at_ms,
+                            exchange_ts_ms,
+                            sequence,
+                            previous_sequence,
+                            &bids,
+                            &asks,
+                            checksum_valid,
+                        ) {
                             books.mark_venue(&market.venue, BookHealth::Recovering);
-                            eprintln!("Monitor book resync required {} {}: {error}", market.venue, market.native_symbol);
+                            eprintln!(
+                                "Monitor book resync required {} {}: {error}",
+                                market.venue, market.native_symbol
+                            );
                             continue;
                         }
                         if let Some(book) = books.get(&market).cloned() {
                             pending_books.insert(book.market.clone(), book);
                         }
                     }
-                    MarketEvent::Fault { venue, category, detail, .. } => {
+                    MarketEvent::Fault {
+                        venue,
+                        category,
+                        detail,
+                        ..
+                    } => {
                         books.mark_venue(&venue, BookHealth::Degraded);
                         eprintln!("Monitor venue fault {venue} [{category}]: {detail}");
                     }
@@ -357,16 +567,22 @@ fn launch_opportunity_monitor(
                 }
             }
             if !pending_books.is_empty() {
-                let treasury_snapshot = if inventory_valid_until_ms.is_some_and(|until| Utc::now().timestamp_millis() > until) {
+                let treasury_snapshot = if inventory_valid_until_ms
+                    .is_some_and(|until| Utc::now().timestamp_millis() > until)
+                {
                     Treasury::default()
                 } else {
-                    treasury.read().map(|value| value.clone()).unwrap_or_default()
+                    treasury
+                        .read()
+                        .map(|value| value.clone())
+                        .unwrap_or_default()
                 };
                 let mut scanned_pairs = BTreeSet::new();
                 let mut scanned_venues = BTreeSet::new();
                 let mut transfer_scanned = false;
                 for book in pending_books.values() {
-                    let pair = assets.canonical_crypto(&book.market.venue, &book.market.base)
+                    let pair = assets
+                        .canonical_crypto(&book.market.venue, &book.market.base)
                         .zip(assets.canonical_crypto(&book.market.venue, &book.market.quote))
                         .map(|(base, quote)| (base.to_string(), quote.to_string()));
                     let scan_pair = pair.is_some_and(|key| scanned_pairs.insert(key));
@@ -374,28 +590,53 @@ fn launch_opportunity_monitor(
                     let scan_transfer = !transfer_scanned;
                     transfer_scanned = true;
                     if let Err(error) = append_direct_opportunities(
-                        book, &books, &assets, &fees, &rules, &treasury_snapshot,
-                        &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker,
-                        &control, &risk_config, &mut order_ledger, &opportunity_path, &research_path,
-                        &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &blocked_markets,
-                        Utc::now().timestamp_millis(), scan_pair, scan_venue, scan_transfer,
+                        book,
+                        &books,
+                        &assets,
+                        &fees,
+                        &rules,
+                        &treasury_snapshot,
+                        &mut tracker,
+                        &mut research_tracker,
+                        &mut cycle_tracker,
+                        &mut multi_tracker,
+                        &control,
+                        &risk_config,
+                        &mut order_ledger,
+                        &opportunity_path,
+                        &research_path,
+                        &cycle_path,
+                        &order_path,
+                        &multi_venue_path,
+                        &transfer_routes,
+                        &blocked_markets,
+                        Utc::now().timestamp_millis(),
+                        scan_pair,
+                        scan_venue,
+                        scan_transfer,
                     ) {
                         eprintln!("Opportunity scan error: {error}");
                     }
                 }
             }
             let now_ms = Utc::now().timestamp_millis();
-            for closed in cycle_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
+            for closed in
+                cycle_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3))
+            {
                 if let Err(error) = append_jsonl::<OpportunityEvent>(&cycle_path, &closed) {
                     eprintln!("Cycle opportunity expiry write failed: {error}");
                 }
             }
-            for closed in research_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
+            for closed in
+                research_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3))
+            {
                 if let Err(error) = append_jsonl::<OpportunityEvent>(&research_path, &closed) {
                     eprintln!("Research opportunity expiry write failed: {error}");
                 }
             }
-            for closed in multi_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
+            for closed in
+                multi_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3))
+            {
                 if let Err(error) = append_jsonl::<OpportunityEvent>(&multi_venue_path, &closed) {
                     eprintln!("Multi-venue opportunity expiry write failed: {error}");
                 }
@@ -409,7 +650,6 @@ fn launch_opportunity_monitor(
     });
     Ok(handle)
 }
-
 
 fn launch_ripple_monitor(
     journal_path: PathBuf,
@@ -438,32 +678,81 @@ fn launch_ripple_monitor(
                 let event: MarketEvent = match serde_json::from_value(record.payload) {
                     Ok(event) => event,
                     Err(error) => {
-                        eprintln!("Ripple monitor rejected journal event {}: {error}", record.event_id);
+                        eprintln!(
+                            "Ripple monitor rejected journal event {}: {error}",
+                            record.event_id
+                        );
                         continue;
                     }
                 };
                 match event {
-                    MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid, .. } => {
-                        if books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid).is_ok() {
-                            if let Err(error) = process_ripple(&book, &assets, &fees, &mut detector,
-                                &mut study, &shock_path, &response_path, received_at_ms) {
+                    MarketEvent::Snapshot {
+                        book,
+                        exchange_ts_ms,
+                        complete,
+                        checksum_valid,
+                        ..
+                    } => {
+                        if books
+                            .snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid)
+                            .is_ok()
+                        {
+                            if let Err(error) = process_ripple(
+                                &book,
+                                &assets,
+                                &fees,
+                                &mut detector,
+                                &mut study,
+                                &shock_path,
+                                &response_path,
+                                received_at_ms,
+                            ) {
                                 eprintln!("Ripple monitor processing error: {error}");
                             }
                         }
                     }
-                    MarketEvent::Delta { market, exchange_ts_ms, sequence, previous_sequence,
-                        bids, asks, checksum_valid, .. } => {
-                        if books.delta(&market, received_at_ms, exchange_ts_ms, sequence,
-                            previous_sequence, &bids, &asks, checksum_valid).is_ok() {
+                    MarketEvent::Delta {
+                        market,
+                        exchange_ts_ms,
+                        sequence,
+                        previous_sequence,
+                        bids,
+                        asks,
+                        checksum_valid,
+                        ..
+                    } => {
+                        if books
+                            .delta(
+                                &market,
+                                received_at_ms,
+                                exchange_ts_ms,
+                                sequence,
+                                previous_sequence,
+                                &bids,
+                                &asks,
+                                checksum_valid,
+                            )
+                            .is_ok()
+                        {
                             if let Some(book) = books.get(&market).cloned() {
-                                if let Err(error) = process_ripple(&book, &assets, &fees, &mut detector,
-                                    &mut study, &shock_path, &response_path, received_at_ms) {
+                                if let Err(error) = process_ripple(
+                                    &book,
+                                    &assets,
+                                    &fees,
+                                    &mut detector,
+                                    &mut study,
+                                    &shock_path,
+                                    &response_path,
+                                    received_at_ms,
+                                ) {
                                     eprintln!("Ripple monitor processing error: {error}");
                                 }
                             }
                         }
                     }
-                    MarketEvent::Fault { venue, .. } => books.mark_venue(&venue, BookHealth::Degraded),
+                    MarketEvent::Fault { venue, .. } => {
+                        books.mark_venue(&venue, BookHealth::Degraded)
+                    }
                     MarketEvent::Heartbeat { .. } => {}
                 }
             }
@@ -472,11 +761,18 @@ fn launch_ripple_monitor(
     Ok(handle)
 }
 
-
-fn populate_expected_fill_fee(fill: &mut ObservedFill, fees: &FeeRegistry, markets: &MarketRegistry) {
-    if fill.expected_fee.is_some() { return; }
+fn populate_expected_fill_fee(
+    fill: &mut ObservedFill,
+    fees: &FeeRegistry,
+    markets: &MarketRegistry,
+) {
+    if fill.expected_fee.is_some() {
+        return;
+    }
     let venue = venue_id(&fill.venue);
-    let Some(market) = markets.get(&venue, &fill.market) else { return; };
+    let Some(market) = markets.get(&venue, &fill.market) else {
+        return;
+    };
     let policy = if fill.liquidity.eq_ignore_ascii_case("taker") {
         fees.resolve_taker_research(&venue, &fill.market, fill.received_at_ms, None)
     } else if fill.liquidity.eq_ignore_ascii_case("maker") {
@@ -484,24 +780,49 @@ fn populate_expected_fill_fee(fill: &mut ObservedFill, fees: &FeeRegistry, marke
     } else {
         None
     };
-    let Some(policy) = policy else { return; };
+    let Some(policy) = policy else {
+        return;
+    };
     let side = fill.side.to_ascii_lowercase();
     let quantity = fill.quantity;
     let quote_notional = quantity * fill.price;
-    if quantity <= Decimal::ZERO || fill.price <= Decimal::ZERO { return; }
+    if quantity <= Decimal::ZERO || fill.price <= Decimal::ZERO {
+        return;
+    }
 
     let fee_currency = policy.fee_currency.to_ascii_lowercase();
     let (fee_basis, currency) = if fee_currency == "input" {
-        if side == "buy" { (quote_notional, market.quote.clone()) } else if side == "sell" { (quantity, market.base.clone()) } else { return; }
+        if side == "buy" {
+            (quote_notional, market.quote.clone())
+        } else if side == "sell" {
+            (quantity, market.base.clone())
+        } else {
+            return;
+        }
     } else if fee_currency == "output" {
-        if side == "buy" { (quantity, market.base.clone()) } else if side == "sell" { (quote_notional, market.quote.clone()) } else { return; }
+        if side == "buy" {
+            (quantity, market.base.clone())
+        } else if side == "sell" {
+            (quote_notional, market.quote.clone())
+        } else {
+            return;
+        }
     } else if fee_currency == "base" || fee_currency == market.base.to_ascii_lowercase() {
         (quantity, market.base.clone())
     } else if fee_currency == "quote" || fee_currency == market.quote.to_ascii_lowercase() {
         (quote_notional, market.quote.clone())
-    } else if fee_currency.starts_with("third") || policy.third_token.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(&policy.fee_currency)) {
-        let Some(token) = policy.third_token.clone() else { return; };
-        let Some(token_per_quote) = policy.third_token_per_quote else { return; };
+    } else if fee_currency.starts_with("third")
+        || policy
+            .third_token
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case(&policy.fee_currency))
+    {
+        let Some(token) = policy.third_token.clone() else {
+            return;
+        };
+        let Some(token_per_quote) = policy.third_token_per_quote else {
+            return;
+        };
         (quote_notional * token_per_quote, token)
     } else {
         return;
@@ -532,10 +853,15 @@ fn apply_circuit_resets(
     audit_path: &Path,
 ) -> Result<()> {
     for reset in resets {
-        let key = (reset.venue.to_ascii_lowercase(), reset.market.to_ascii_uppercase());
+        let key = (
+            reset.venue.to_ascii_lowercase(),
+            reset.market.to_ascii_uppercase(),
+        );
         let cleared = feedback.reset(&reset).map_err(anyhow::Error::msg)?;
         if cleared && !feedback.is_venue_market_blocked(&reset.venue, &reset.market) {
-            if let Ok(mut blocked) = blocked_markets.write() { blocked.remove(&key); }
+            if let Ok(mut blocked) = blocked_markets.write() {
+                blocked.remove(&key);
+            }
         }
         append_jsonl(audit_path, &json!({"reset": reset, "cleared": cleared}))?;
     }
@@ -558,20 +884,36 @@ fn process_observed_fills(
 ) -> Result<()> {
     for mut fill in fills {
         populate_expected_fill_fee(&mut fill, fees, markets);
-        if ledger.has_seen(&fill) { continue; }
+        if ledger.has_seen(&fill) {
+            continue;
+        }
 
         // Inventory movement is applied before the fill is marked reconciled.
         // On restart the projection is rebuilt from fills.jsonl, so an
         // interrupted write cannot permanently lose or double-apply a fill.
         if let Some(market) = markets.get(&venue_id(&fill.venue), &fill.market) {
-            let movement = inventory.apply_fill(
-                &fill.venue, &fill.account, &fill.trade_id, &fill.market, &fill.side,
-                &market.base, &market.quote, fill.quantity, fill.price,
-                fill.actual_fee, &fill.actual_fee_currency, fill.received_at_ms,
-            ).map_err(anyhow::Error::msg)?;
+            let movement = inventory
+                .apply_fill(
+                    &fill.venue,
+                    &fill.account,
+                    &fill.trade_id,
+                    &fill.market,
+                    &fill.side,
+                    &market.base,
+                    &market.quote,
+                    fill.quantity,
+                    fill.price,
+                    fill.actual_fee,
+                    &fill.actual_fee_currency,
+                    fill.received_at_ms,
+                )
+                .map_err(anyhow::Error::msg)?;
             append_jsonl(inventory_movements_path, &movement)?;
             movements.push(movement);
-            fs::write(inventory_snapshot_path, serde_json::to_vec_pretty(inventory)?)?;
+            fs::write(
+                inventory_snapshot_path,
+                serde_json::to_vec_pretty(inventory)?,
+            )?;
         } else {
             eprintln!("INVENTORY WARNING: no market metadata for {} {}; fill {} not applied to inventory deltas",
                 fill.venue, fill.market, fill.trade_id);
@@ -582,12 +924,21 @@ fn process_observed_fills(
             let event = feedback.observe(&fill, &variance);
             if event.circuit_open {
                 if let Ok(mut blocked) = blocked_markets.write() {
-                    blocked.insert((event.venue.to_ascii_lowercase(), event.market.to_ascii_uppercase()));
+                    blocked.insert((
+                        event.venue.to_ascii_lowercase(),
+                        event.market.to_ascii_uppercase(),
+                    ));
                 }
                 eprintln!(
                     "COST CIRCUIT BREAKER: {} {} {} trade {}: {}",
-                    event.venue, event.account, event.market, event.trade_id,
-                    event.reason.as_deref().unwrap_or("fee or slippage variance")
+                    event.venue,
+                    event.account,
+                    event.market,
+                    event.trade_id,
+                    event
+                        .reason
+                        .as_deref()
+                        .unwrap_or("fee or slippage variance")
                 );
             }
             append_jsonl(feedback_path, &event)?;
@@ -607,12 +958,21 @@ fn launch_fill_reconciler(
     account_baselines: Option<Vec<AccountBalanceBaseline>>,
     max_inventory_age_ms: i64,
 ) -> Result<tokio::task::JoinHandle<()>> {
-    if let Some(parent) = input_path.parent() { fs::create_dir_all(parent)?; }
-    OpenOptions::new().create(true).append(true).open(&input_path)?;
-    if let Some(parent) = output_path.parent() { fs::create_dir_all(parent)?; }
+    if let Some(parent) = input_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&input_path)?;
+    if let Some(parent) = output_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     // Derived reports are rebuilt from immutable fill history at startup.
     File::create(&output_path)?;
-    if let Some(parent) = feedback_path.parent() { fs::create_dir_all(parent)?; }
+    if let Some(parent) = feedback_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     File::create(&feedback_path)?;
 
     let inventory_movements_path = feedback_path.with_file_name("inventory_movements.jsonl");
@@ -621,7 +981,10 @@ fn launch_fill_reconciler(
     File::create(&inventory_movements_path)?;
     let reset_path = feedback_path.with_file_name("circuit_breaker_resets.jsonl");
     let reset_audit_path = feedback_path.with_file_name("circuit_breaker_reset_audit.jsonl");
-    OpenOptions::new().create(true).append(true).open(&reset_path)?;
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&reset_path)?;
     let mut reset_tail = JsonlTail::open(&reset_path)?;
     let mut tail = JsonlTail::open(&input_path)?;
     let mut ledger = FillLedger::default();
@@ -634,15 +997,34 @@ fn launch_fill_reconciler(
     // could still be ranked or paper-traded.
     let historical_fills = tail.read_new::<ObservedFill>()?;
     process_observed_fills(
-        historical_fills, &mut ledger, &mut feedback, &fees, &markets,
-        &output_path, &feedback_path, &blocked_markets,
-        &mut inventory, &mut movements, &inventory_movements_path, &inventory_snapshot_path,
+        historical_fills,
+        &mut ledger,
+        &mut feedback,
+        &fees,
+        &markets,
+        &output_path,
+        &feedback_path,
+        &blocked_markets,
+        &mut inventory,
+        &mut movements,
+        &inventory_movements_path,
+        &inventory_snapshot_path,
     )?;
     if let Some(ref baselines) = account_baselines {
-        publish_account_treasury(baselines, &movements, max_inventory_age_ms, &shared_treasury)?;
+        publish_account_treasury(
+            baselines,
+            &movements,
+            max_inventory_age_ms,
+            &shared_treasury,
+        )?;
     }
     let historical_resets = reset_tail.read_new::<CircuitResetEvent>()?;
-    apply_circuit_resets(historical_resets, &mut feedback, &blocked_markets, &reset_audit_path)?;
+    apply_circuit_resets(
+        historical_resets,
+        &mut feedback,
+        &blocked_markets,
+        &reset_audit_path,
+    )?;
 
     let handle = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_millis(500));
@@ -650,7 +1032,12 @@ fn launch_fill_reconciler(
             interval.tick().await;
             match reset_tail.read_new::<CircuitResetEvent>() {
                 Ok(resets) => {
-                    if let Err(error) = apply_circuit_resets(resets, &mut feedback, &blocked_markets, &reset_audit_path) {
+                    if let Err(error) = apply_circuit_resets(
+                        resets,
+                        &mut feedback,
+                        &blocked_markets,
+                        &reset_audit_path,
+                    ) {
                         eprintln!("Circuit-breaker reset rejected: {error}");
                     }
                 }
@@ -660,15 +1047,31 @@ fn launch_fill_reconciler(
                 Ok(fills) => {
                     let has_new_fills = !fills.is_empty();
                     if let Err(error) = process_observed_fills(
-                        fills, &mut ledger, &mut feedback, &fees, &markets,
-                        &output_path, &feedback_path, &blocked_markets,
-                        &mut inventory, &mut movements, &inventory_movements_path, &inventory_snapshot_path,
+                        fills,
+                        &mut ledger,
+                        &mut feedback,
+                        &fees,
+                        &markets,
+                        &output_path,
+                        &feedback_path,
+                        &blocked_markets,
+                        &mut inventory,
+                        &mut movements,
+                        &inventory_movements_path,
+                        &inventory_snapshot_path,
                     ) {
                         eprintln!("Trade-history reconciliation failed: {error}");
                     } else if has_new_fills {
                         if let Some(ref baselines) = account_baselines {
-                            if let Err(error) = publish_account_treasury(baselines, &movements, max_inventory_age_ms, &shared_treasury) {
-                                if let Ok(mut current) = shared_treasury.write() { *current = Treasury::default(); }
+                            if let Err(error) = publish_account_treasury(
+                                baselines,
+                                &movements,
+                                max_inventory_age_ms,
+                                &shared_treasury,
+                            ) {
+                                if let Ok(mut current) = shared_treasury.write() {
+                                    *current = Treasury::default();
+                                }
                                 eprintln!("WORKING INVENTORY DISABLED: {error}");
                             }
                         }
@@ -684,26 +1087,39 @@ fn launch_fill_reconciler(
 fn fee_token_balance(fees: &FeeRegistry, treasury: &Treasury, venue: &str) -> Option<Decimal> {
     let token = fees.venues.get(venue).and_then(|record| {
         record.third_token.clone().or_else(|| {
-            record.fee_currency.strip_prefix("third:").map(str::to_owned)
+            record
+                .fee_currency
+                .strip_prefix("third:")
+                .map(str::to_owned)
         })
     })?;
     Some(treasury.available(venue, &token))
 }
 
-
 fn depth_research_treasury(books: &[Book], fraction: Decimal, now_ms: i64) -> Treasury {
     let mut treasury = Treasury::default();
     for book in books {
-        let quote_capacity = book.asks.iter().map(|level| level.price * level.amount)
-            .sum::<Decimal>() * fraction;
-        let base_capacity = book.bids.iter().map(|level| level.amount)
-            .sum::<Decimal>() * fraction;
-        for (asset, amount) in [(&book.market.quote, quote_capacity), (&book.market.base, base_capacity)] {
-            if amount <= Decimal::ZERO { continue; }
+        let quote_capacity = book
+            .asks
+            .iter()
+            .map(|level| level.price * level.amount)
+            .sum::<Decimal>()
+            * fraction;
+        let base_capacity = book.bids.iter().map(|level| level.amount).sum::<Decimal>() * fraction;
+        for (asset, amount) in [
+            (&book.market.quote, quote_capacity),
+            (&book.market.base, base_capacity),
+        ] {
+            if amount <= Decimal::ZERO {
+                continue;
+            }
             let key = format!("{}|{}", book.market.venue, asset);
             let balance = treasury.balances.entry(key).or_insert(Balance {
-                total: Decimal::ZERO, available: Decimal::ZERO, reserved: Decimal::ZERO,
-                in_flight: Decimal::ZERO, updated_at_ms: now_ms,
+                total: Decimal::ZERO,
+                available: Decimal::ZERO,
+                reserved: Decimal::ZERO,
+                in_flight: Decimal::ZERO,
+                updated_at_ms: now_ms,
             });
             // Multiple native symbols can alias the same pair. Use the largest
             // visible capacity rather than double-counting duplicate books.
@@ -717,10 +1133,15 @@ fn depth_research_treasury(books: &[Book], fraction: Decimal, now_ms: i64) -> Tr
     treasury
 }
 
-
 /// Maintain a tiny per-asset-pair best-candidate cache and print a throttled
 /// one-line status. This is deliberately outside the feed ingestion path.
-fn update_and_print_best(opportunity: Option<DirectOpportunity>, base: &str, quote: &str, now_ms: i64, max_age_ms: i64) {
+fn update_and_print_best(
+    opportunity: Option<DirectOpportunity>,
+    base: &str,
+    quote: &str,
+    now_ms: i64,
+    max_age_ms: i64,
+) {
     let cache = DIRECT_BEST.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Ok(mut cache) = cache.lock() {
         cache.insert((base.to_owned(), quote.to_owned()), (now_ms, opportunity));
@@ -731,13 +1152,24 @@ fn update_and_print_best(opportunity: Option<DirectOpportunity>, base: &str, quo
 
     let previous = LAST_STATUS_PRINT_MS.load(Ordering::Relaxed);
     if now_ms.saturating_sub(previous as i64) < 1_000
-        || LAST_STATUS_PRINT_MS.compare_exchange(previous, now_ms.max(0) as u64, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        || LAST_STATUS_PRINT_MS
+            .compare_exchange(
+                previous,
+                now_ms.max(0) as u64,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            )
+            .is_err()
+    {
         return;
     }
 
     let best = cache.lock().ok().and_then(|cache| {
-        cache.values().filter_map(|(_, candidate)| candidate.as_ref())
-            .max_by(|a, b| a.net_return_pct.cmp(&b.net_return_pct)).cloned()
+        cache
+            .values()
+            .filter_map(|(_, candidate)| candidate.as_ref())
+            .max_by(|a, b| a.net_return_pct.cmp(&b.net_return_pct))
+            .cloned()
     });
     match best {
         Some(best) => print!(
@@ -776,141 +1208,281 @@ fn append_direct_opportunities(
     scan_cycles: bool,
     scan_transfers: bool,
 ) -> Result<()> {
-    let base_id = assets.canonical_crypto(&changed.market.venue, &changed.market.base).map(str::to_owned);
-    let quote_id = assets.canonical_crypto(&changed.market.venue, &changed.market.quote).map(str::to_owned);
-    let blocked = blocked_markets.read().map(|set| set.clone()).unwrap_or_default();
+    let base_id = assets
+        .canonical_crypto(&changed.market.venue, &changed.market.base)
+        .map(str::to_owned);
+    let quote_id = assets
+        .canonical_crypto(&changed.market.venue, &changed.market.quote)
+        .map(str::to_owned);
+    let blocked = blocked_markets
+        .read()
+        .map(|set| set.clone())
+        .unwrap_or_default();
     // A fee fault blocks that venue/market conservatively across accounts until
     // an explicit operator reset is implemented.
-    let all: Vec<Book> = store.all().into_iter().filter(|book| {
-        !blocked.contains(&(book.market.venue.to_ascii_lowercase(), book.market.native_symbol.to_ascii_uppercase()))
-    }).collect();
+    let all: Vec<Book> = store
+        .all()
+        .into_iter()
+        .filter(|book| {
+            !blocked.contains(&(
+                book.market.venue.to_ascii_lowercase(),
+                book.market.native_symbol.to_ascii_uppercase(),
+            ))
+        })
+        .collect();
 
     // Cross-exchange comparisons require verified canonical identities. Same-venue
     // cycles below may still be analysed using exchange-local asset codes.
     if run_direct_scan {
-    if let (Some(base_id), Some(quote_id)) = (base_id, quote_id) {
-    // Only compare books whose base and quote have verified canonical identities.
-    // This prevents a coincidentally matching ticker from being treated as one asset.
-    let relevant: Vec<Book> = all.iter().filter(|b| {
-        assets.canonical_crypto(&b.market.venue, &b.market.base) == Some(base_id.as_str())
-            && assets.canonical_crypto(&b.market.venue, &b.market.quote) == Some(quote_id.as_str())
-    }).cloned().collect();
+        if let (Some(base_id), Some(quote_id)) = (base_id, quote_id) {
+            // Only compare books whose base and quote have verified canonical identities.
+            // This prevents a coincidentally matching ticker from being treated as one asset.
+            let relevant: Vec<Book> = all
+                .iter()
+                .filter(|b| {
+                    assets.canonical_crypto(&b.market.venue, &b.market.base)
+                        == Some(base_id.as_str())
+                        && assets.canonical_crypto(&b.market.venue, &b.market.quote)
+                            == Some(quote_id.as_str())
+                })
+                .cloned()
+                .collect();
 
-    let mut policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
-    for b in &relevant {
-        let token_balance = fee_token_balance(fees, treasury, &b.market.venue);
-        if let Some(policy) = fees.resolve_taker_research(&b.market.venue, &b.market.native_symbol, now_ms, token_balance) {
-            policies.insert((b.market.venue.clone(), b.market.native_symbol.clone()), policy);
-        }
-    }
-
-    if !policies.is_empty() {
-        let opportunities = scan_direct(
-            &relevant, &policies, rules, assets, treasury,
-            risk_config.max_book_age_ms, now_ms, risk_config.min_net_return_pct,
-        );
-        let pair_best = opportunities.first().cloned();
-        update_and_print_best(pair_best, &base_id, &quote_id, now_ms, risk_config.max_book_age_ms);
-
-        for opportunity in opportunities {
-            let id = format!("{}|{}|{}|{}", opportunity.base, opportunity.quote,
-                opportunity.buy_venue, opportunity.sell_venue);
-            if let Some(event) = tracker.observe(id, opportunity.net_return_pct, now_ms) {
-                append_jsonl(out_path, &json!({"event": event, "opportunity": opportunity}))?;
+            let mut policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
+            for b in &relevant {
+                let token_balance = fee_token_balance(fees, treasury, &b.market.venue);
+                if let Some(policy) = fees.resolve_taker_research(
+                    &b.market.venue,
+                    &b.market.native_symbol,
+                    now_ms,
+                    token_balance,
+                ) {
+                    policies.insert(
+                        (b.market.venue.clone(), b.market.native_symbol.clone()),
+                        policy,
+                    );
+                }
             }
 
-            // Estimated fees may rank research candidates, but paper execution
-            // requires verified rates and fee currencies on both venues.
-            let buy_fee_verified = policies.get(&(opportunity.buy_venue.clone(), opportunity.buy.symbol.clone()))
-                .is_some_and(|policy| policy.verified);
-            let sell_fee_verified = policies.get(&(opportunity.sell_venue.clone(), opportunity.sell.symbol.clone()))
-                .is_some_and(|policy| policy.verified);
-            if control.mode == ExecutionMode::Paper && !control.stop_new_trades {
-                if let (Some(buy_book), Some(sell_book)) = (
-                    relevant.iter().find(|b| b.market.venue == opportunity.buy_venue && b.market.native_symbol == opportunity.buy.symbol),
-                    relevant.iter().find(|b| b.market.venue == opportunity.sell_venue && b.market.native_symbol == opportunity.sell.symbol),
-                ) {
-                    let buy_gate = risk::assess(
-                        &[buy_book], treasury, &opportunity.buy_venue, &opportunity.buy.input_asset,
-                        opportunity.buy.input_amount, buy_fee_verified, opportunity.net_return_pct,
-                        opportunity.quote_cost, risk_config, now_ms,
+            if !policies.is_empty() {
+                let opportunities = scan_direct(
+                    &relevant,
+                    &policies,
+                    rules,
+                    assets,
+                    treasury,
+                    risk_config.max_book_age_ms,
+                    now_ms,
+                    risk_config.min_net_return_pct,
+                );
+                let pair_best = opportunities.first().cloned();
+                update_and_print_best(
+                    pair_best,
+                    &base_id,
+                    &quote_id,
+                    now_ms,
+                    risk_config.max_book_age_ms,
+                );
+
+                for opportunity in opportunities {
+                    let id = format!(
+                        "{}|{}|{}|{}",
+                        opportunity.base,
+                        opportunity.quote,
+                        opportunity.buy_venue,
+                        opportunity.sell_venue
                     );
-                    let sell_gate = risk::assess(
-                        &[sell_book], treasury, &opportunity.sell_venue, &opportunity.sell.input_asset,
-                        opportunity.sell.input_amount, sell_fee_verified, opportunity.net_return_pct,
-                        opportunity.quote_cost, risk_config, now_ms,
-                    );
-                    if buy_gate.approved && sell_gate.approved {
-                        let n = EVENT_ID.fetch_add(1, Ordering::Relaxed);
-                        let buy = order_ledger.paper_order(format!("paper-{now_ms}-{n}-buy"), &opportunity.buy, &buy_gate, now_ms);
-                        let sell = order_ledger.paper_order(format!("paper-{now_ms}-{n}-sell"), &opportunity.sell, &sell_gate, now_ms);
-                        if let (Ok(buy), Ok(sell)) = (buy, sell) {
-                            append_jsonl(order_path, &json!({"buy": buy, "sell": sell, "opportunity": opportunity}))?;
+                    if let Some(event) = tracker.observe(id, opportunity.net_return_pct, now_ms) {
+                        append_jsonl(
+                            out_path,
+                            &json!({"event": event, "opportunity": opportunity}),
+                        )?;
+                    }
+
+                    // Estimated fees may rank research candidates, but paper execution
+                    // requires verified rates and fee currencies on both venues.
+                    let buy_fee_verified = policies
+                        .get(&(
+                            opportunity.buy_venue.clone(),
+                            opportunity.buy.symbol.clone(),
+                        ))
+                        .is_some_and(|policy| policy.verified);
+                    let sell_fee_verified = policies
+                        .get(&(
+                            opportunity.sell_venue.clone(),
+                            opportunity.sell.symbol.clone(),
+                        ))
+                        .is_some_and(|policy| policy.verified);
+                    if control.mode == ExecutionMode::Paper && !control.stop_new_trades {
+                        if let (Some(buy_book), Some(sell_book)) = (
+                            relevant.iter().find(|b| {
+                                b.market.venue == opportunity.buy_venue
+                                    && b.market.native_symbol == opportunity.buy.symbol
+                            }),
+                            relevant.iter().find(|b| {
+                                b.market.venue == opportunity.sell_venue
+                                    && b.market.native_symbol == opportunity.sell.symbol
+                            }),
+                        ) {
+                            let buy_gate = risk::assess(
+                                &[buy_book],
+                                treasury,
+                                &opportunity.buy_venue,
+                                &opportunity.buy.input_asset,
+                                opportunity.buy.input_amount,
+                                buy_fee_verified,
+                                opportunity.net_return_pct,
+                                opportunity.quote_cost,
+                                risk_config,
+                                now_ms,
+                            );
+                            let sell_gate = risk::assess(
+                                &[sell_book],
+                                treasury,
+                                &opportunity.sell_venue,
+                                &opportunity.sell.input_asset,
+                                opportunity.sell.input_amount,
+                                sell_fee_verified,
+                                opportunity.net_return_pct,
+                                opportunity.quote_cost,
+                                risk_config,
+                                now_ms,
+                            );
+                            if buy_gate.approved && sell_gate.approved {
+                                let n = EVENT_ID.fetch_add(1, Ordering::Relaxed);
+                                let buy = order_ledger.paper_order(
+                                    format!("paper-{now_ms}-{n}-buy"),
+                                    &opportunity.buy,
+                                    &buy_gate,
+                                    now_ms,
+                                );
+                                let sell = order_ledger.paper_order(
+                                    format!("paper-{now_ms}-{n}-sell"),
+                                    &opportunity.sell,
+                                    &sell_gate,
+                                    now_ms,
+                                );
+                                if let (Ok(buy), Ok(sell)) = (buy, sell) {
+                                    append_jsonl(
+                                        order_path,
+                                        &json!({"buy": buy, "sell": sell, "opportunity": opportunity}),
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Research-only sizing assumes inventory is already pre-positioned on
+                // both venues, but limits every leg to a fraction of observed depth.
+                // These candidates are never sent to the paper-order ledger.
+                let fractions = env::var("ARB_DEPTH_FRACTIONS")
+                    .unwrap_or_else(|_| "0.01,0.05,0.10,0.25,0.50,1.00".into());
+                for raw_fraction in fractions.split(',') {
+                    let Ok(fraction) = Decimal::from_str(raw_fraction.trim()) else {
+                        continue;
+                    };
+                    if fraction <= Decimal::ZERO || fraction > Decimal::ONE {
+                        continue;
+                    }
+                    let research_treasury = depth_research_treasury(&relevant, fraction, now_ms);
+                    for opportunity in scan_direct(
+                        &relevant,
+                        &policies,
+                        rules,
+                        assets,
+                        &research_treasury,
+                        risk_config.max_book_age_ms,
+                        now_ms,
+                        risk_config.min_net_return_pct,
+                    ) {
+                        let id = format!(
+                            "{}|{}|{}|{}|depth:{}",
+                            opportunity.base,
+                            opportunity.quote,
+                            opportunity.buy_venue,
+                            opportunity.sell_venue,
+                            fraction
+                        );
+                        if let Some(event) =
+                            research_tracker.observe(id, opportunity.net_return_pct, now_ms)
+                        {
+                            append_jsonl(
+                                research_path,
+                                &json!({
+                                    "event": event,
+                                    "opportunity": opportunity,
+                                    "inventory_assumption": "prepositioned_visible_depth_only",
+                                    "depth_fraction": fraction,
+                                }),
+                            )?;
                         }
                     }
                 }
             }
-        }
-
-        // Research-only sizing assumes inventory is already pre-positioned on
-        // both venues, but limits every leg to a fraction of observed depth.
-        // These candidates are never sent to the paper-order ledger.
-        let fractions = env::var("ARB_DEPTH_FRACTIONS")
-            .unwrap_or_else(|_| "0.01,0.05,0.10,0.25,0.50,1.00".into());
-        for raw_fraction in fractions.split(',') {
-            let Ok(fraction) = Decimal::from_str(raw_fraction.trim()) else { continue; };
-            if fraction <= Decimal::ZERO || fraction > Decimal::ONE { continue; }
-            let research_treasury = depth_research_treasury(&relevant, fraction, now_ms);
-            for opportunity in scan_direct(
-                &relevant, &policies, rules, assets, &research_treasury,
-                risk_config.max_book_age_ms, now_ms, risk_config.min_net_return_pct,
-            ) {
-                let id = format!("{}|{}|{}|{}|depth:{}", opportunity.base, opportunity.quote,
-                    opportunity.buy_venue, opportunity.sell_venue, fraction);
-                if let Some(event) = research_tracker.observe(id, opportunity.net_return_pct, now_ms) {
-                    append_jsonl(research_path, &json!({
-                        "event": event,
-                        "opportunity": opportunity,
-                        "inventory_assumption": "prepositioned_visible_depth_only",
-                        "depth_fraction": fraction,
-                    }))?;
-                }
+            for closed in
+                research_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3))
+            {
+                append_jsonl::<OpportunityEvent>(research_path, &closed)?;
             }
         }
-    }
-    for closed in research_tracker.expire(now_ms, risk_config.max_book_age_ms.saturating_mul(3)) {
-        append_jsonl::<OpportunityEvent>(research_path, &closed)?;
-    }
-    }
-
     }
 
     // Same-venue, depth-aware multi-leg cycles are available as a separate,
     // opt-in workload. It is intentionally isolated from the direct scanner so
     // graph expansion cannot delay market-data ingestion.
     if scan_cycles && env::var("ARB_ENABLE_CYCLE_SCAN").ok().as_deref() == Some("1") {
-        let venue_books: Vec<Book> = all.iter().filter(|b| {
-            b.market.venue == changed.market.venue
-                && !assets.is_fiat(&b.market.venue, &b.market.base)
-                && !assets.is_fiat(&b.market.venue, &b.market.quote)
-        }).cloned().collect();
+        let venue_books: Vec<Book> = all
+            .iter()
+            .filter(|b| {
+                b.market.venue == changed.market.venue
+                    && !assets.is_fiat(&b.market.venue, &b.market.base)
+                    && !assets.is_fiat(&b.market.venue, &b.market.quote)
+            })
+            .cloned()
+            .collect();
         let mut venue_fees = BTreeMap::new();
         for b in &venue_books {
             let token_balance = fee_token_balance(fees, treasury, &b.market.venue);
-            if let Some(policy) = fees.resolve_taker_research(&b.market.venue, &b.market.native_symbol, now_ms, token_balance) {
-                venue_fees.insert((b.market.venue.clone(), b.market.native_symbol.clone()), policy);
+            if let Some(policy) = fees.resolve_taker_research(
+                &b.market.venue,
+                &b.market.native_symbol,
+                now_ms,
+                token_balance,
+            ) {
+                venue_fees.insert(
+                    (b.market.venue.clone(), b.market.native_symbol.clone()),
+                    policy,
+                );
             }
         }
         if !venue_fees.is_empty() {
             for cycle in find_cycles(
-                &venue_books, &venue_fees, rules, treasury,
-                risk_config.max_book_age_ms, now_ms, 5, Decimal::ONE,
+                &venue_books,
+                &venue_fees,
+                rules,
+                treasury,
+                risk_config.max_book_age_ms,
+                now_ms,
+                5,
+                Decimal::ONE,
                 risk_config.min_net_return_pct,
             ) {
-                let signature = cycle.conversions.iter().map(|conversion|
-                    format!("{}:{}:{:?}:{}>{}", conversion.venue, conversion.symbol,
-                        conversion.side, conversion.input_asset, conversion.output_asset)
-                ).collect::<Vec<_>>().join("|");
+                let signature = cycle
+                    .conversions
+                    .iter()
+                    .map(|conversion| {
+                        format!(
+                            "{}:{}:{:?}:{}>{}",
+                            conversion.venue,
+                            conversion.symbol,
+                            conversion.side,
+                            conversion.input_asset,
+                            conversion.output_asset
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|");
                 let id = format!("{}|{}|{}", cycle.venue, cycle.start_asset, signature);
                 if let Some(event) = cycle_tracker.observe(id, cycle.net_return_pct, now_ms) {
                     append_jsonl(cycle_path, &json!({"event": event, "route": cycle}))?;
@@ -919,28 +1491,62 @@ fn append_direct_opportunities(
         }
     }
 
-    if scan_transfers && env::var("ARB_ENABLE_TRANSFER_SCAN").ok().as_deref() == Some("1") && !transfer_routes.is_empty() {
+    if scan_transfers
+        && env::var("ARB_ENABLE_TRANSFER_SCAN").ok().as_deref() == Some("1")
+        && !transfer_routes.is_empty()
+    {
         let mut all_policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
         for book in &all {
             let token_balance = fee_token_balance(fees, treasury, &book.market.venue);
-            if let Some(policy) = fees.resolve_taker_research(&book.market.venue, &book.market.native_symbol, now_ms, token_balance) {
-                all_policies.insert((book.market.venue.clone(), book.market.native_symbol.clone()), policy);
+            if let Some(policy) = fees.resolve_taker_research(
+                &book.market.venue,
+                &book.market.native_symbol,
+                now_ms,
+                token_balance,
+            ) {
+                all_policies.insert(
+                    (book.market.venue.clone(), book.market.native_symbol.clone()),
+                    policy,
+                );
             }
         }
         let routes = find_multi_venue_routes(
-            &all, &all_policies, rules, assets, transfer_routes, treasury,
-            risk_config.max_book_age_ms, now_ms, 5, decimal_env("ARB_ROUTE_SEED", "1"),
+            &all,
+            &all_policies,
+            rules,
+            assets,
+            transfer_routes,
+            treasury,
+            risk_config.max_book_age_ms,
+            now_ms,
+            5,
+            decimal_env("ARB_ROUTE_SEED", "1"),
             risk_config.min_net_return_pct,
         );
         for route in routes {
-            let signature = route.steps.iter().map(|step| match step {
-                arb14_exchange_sweep::engine::route::MultiVenueRouteStep::Trade {
-                    venue, market, from_asset, to_asset, ..
-                } => format!("T:{venue}:{market}:{from_asset}>{to_asset}"),
-                arb14_exchange_sweep::engine::route::MultiVenueRouteStep::Transfer { transfer } =>
-                    format!("X:{}>{}:{}:{}", transfer.source_venue, transfer.destination_venue,
-                        transfer.asset, transfer.network),
-            }).collect::<Vec<_>>().join("|");
+            let signature = route
+                .steps
+                .iter()
+                .map(|step| match step {
+                    arb14_exchange_sweep::engine::route::MultiVenueRouteStep::Trade {
+                        venue,
+                        market,
+                        from_asset,
+                        to_asset,
+                        ..
+                    } => format!("T:{venue}:{market}:{from_asset}>{to_asset}"),
+                    arb14_exchange_sweep::engine::route::MultiVenueRouteStep::Transfer {
+                        transfer,
+                    } => format!(
+                        "X:{}>{}:{}:{}",
+                        transfer.source_venue,
+                        transfer.destination_venue,
+                        transfer.asset,
+                        transfer.network
+                    ),
+                })
+                .collect::<Vec<_>>()
+                .join("|");
             let id = format!("{}|{}|{}", route.start_venue, route.start_asset, signature);
             if let Some(event) = multi_tracker.observe(id, route.net_return_pct, now_ms) {
                 append_jsonl(multi_venue_path, &json!({"event": event, "route": route}))?;
@@ -967,8 +1573,12 @@ fn process_ripple(
     response_path: &Path,
     now_ms: i64,
 ) -> Result<()> {
-    let base = assets.canonical_crypto(&book.market.venue, &book.market.base).map(str::to_owned);
-    let quote = assets.canonical_crypto(&book.market.venue, &book.market.quote).map(str::to_owned);
+    let base = assets
+        .canonical_crypto(&book.market.venue, &book.market.base)
+        .map(str::to_owned);
+    let quote = assets
+        .canonical_crypto(&book.market.venue, &book.market.quote)
+        .map(str::to_owned);
     let cfg = arb14_exchange_sweep::engine::ripple::RippleConfig {
         shock_threshold_pct: decimal_env("ARB_SHOCK_THRESHOLD_PCT", "0.35"),
         max_book_age_ms: 2_000,
@@ -979,9 +1589,19 @@ fn process_ripple(
         // is complete. Cross-market propagation is stricter and requires both
         // asset identities to be verified.
         if let (Some(base), Some(quote)) = (base, quote) {
-            let fee_rate = fees.resolve_taker_research(&book.market.venue, &book.market.native_symbol, now_ms, None).map(|p| p.rate);
-            let responses: Vec<RippleResponse> = study.ingest(shock, &base, &quote, fee_rate, 60_000);
-            for response in responses { append_jsonl(response_path, &response)?; }
+            let fee_rate = fees
+                .resolve_taker_research(
+                    &book.market.venue,
+                    &book.market.native_symbol,
+                    now_ms,
+                    None,
+                )
+                .map(|p| p.rate);
+            let responses: Vec<RippleResponse> =
+                study.ingest(shock, &base, &quote, fee_rate, 60_000);
+            for response in responses {
+                append_jsonl(response_path, &response)?;
+            }
         }
     }
     Ok(())
@@ -1007,7 +1627,11 @@ async fn main() -> Result<()> {
     let feed_asset_path = root.join("normalized_market_data/exchange_asset_registry.jsonl");
     let generated_asset_path = root.join("normalized_market_data/verified_asset_registry.jsonl");
     let legacy_asset_path = root.join("asset_registry.jsonl");
-    let asset_path = if generated_asset_path.exists() { generated_asset_path } else { legacy_asset_path };
+    let asset_path = if generated_asset_path.exists() {
+        generated_asset_path
+    } else {
+        legacy_asset_path
+    };
     let fee_path = root.join("config/fees.json");
     let assessed_treasury_path = root.join("data/inventory/treasury.json");
     let treasury_path = if assessed_treasury_path.exists() {
@@ -1019,11 +1643,19 @@ async fn main() -> Result<()> {
 
     let markets = MarketRegistry::load_jsonl(&market_path)
         .with_context(|| format!("market catalogue unavailable at {}; retain the existing normalized JSONL data beside the project", market_path.display()))?;
-    let feed_assets = AssetRegistry::load_jsonl(&feed_asset_path)
-        .with_context(|| format!("exchange asset inventory unavailable at {}", feed_asset_path.display()))?;
+    let feed_assets = AssetRegistry::load_jsonl(&feed_asset_path).with_context(|| {
+        format!(
+            "exchange asset inventory unavailable at {}",
+            feed_asset_path.display()
+        )
+    })?;
     let assets = if asset_path.exists() {
-        AssetRegistry::load_jsonl(&asset_path)
-            .with_context(|| format!("curated identity registry invalid at {}", asset_path.display()))?
+        AssetRegistry::load_jsonl(&asset_path).with_context(|| {
+            format!(
+                "curated identity registry invalid at {}",
+                asset_path.display()
+            )
+        })?
     } else {
         eprintln!("WARNING: no curated asset_registry.jsonl found. Per-market monitoring continues, but cross-exchange identity joins and transfer routes remain disabled until mappings are reviewed.");
         AssetRegistry::default()
@@ -1031,23 +1663,42 @@ async fn main() -> Result<()> {
     if assets.verified_crypto_count() == 0 {
         eprintln!("WARNING: no verified crypto asset identities are available. Cross-exchange arbitrage routes will be disabled until reviewed mappings or exact contract matches are generated.");
     }
-    let fees = if fee_path.exists() { FeeRegistry::load(&fee_path)? } else { FeeRegistry::default() };
+    let fees = if fee_path.exists() {
+        FeeRegistry::load(&fee_path)?
+    } else {
+        FeeRegistry::default()
+    };
 
     // Network metadata is deliberately separate from trading asset identity.
     // It can describe withdrawal/deposit paths, but only a separately verified
     // canonical identity plus matching chain/contract enables a transfer edge.
     let default_metadata = root.join("asset_metadata_20261214_033555.jsonl");
     let nested_metadata = root.join("asset_metadata/asset_metadata_20261214_033555.jsonl");
-    let metadata_path = env::var_os("ARB_ASSET_METADATA").map(PathBuf::from)
-        .unwrap_or_else(|| if default_metadata.exists() { default_metadata } else { nested_metadata });
+    let metadata_path = env::var_os("ARB_ASSET_METADATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if default_metadata.exists() {
+                default_metadata
+            } else {
+                nested_metadata
+            }
+        });
     let transfer_routes = if metadata_path.exists() {
         let network_registry = AssetNetworkRegistry::load_jsonl(&metadata_path)?;
         let routes = network_registry.verified_transfer_routes(&assets);
-        replace_jsonl(&root.join("data/transfer/asset_network_inventory.jsonl"), &network_registry.records)?;
-        replace_jsonl(&root.join("data/transfer/verified_transfer_routes.jsonl"), &routes)?;
+        replace_jsonl(
+            &root.join("data/transfer/asset_network_inventory.jsonl"),
+            &network_registry.records,
+        )?;
+        replace_jsonl(
+            &root.join("data/transfer/verified_transfer_routes.jsonl"),
+            &routes,
+        )?;
         eprintln!(
             "Asset network metadata loaded: {} records; {} verified transfer routes. Source: {}",
-            network_registry.records.len(), routes.len(), metadata_path.display()
+            network_registry.records.len(),
+            routes.len(),
+            metadata_path.display()
         );
         routes
     } else {
@@ -1081,20 +1732,31 @@ async fn main() -> Result<()> {
     // direct-arbitrage simulator and ripple detector used by live mode.
     let args: Vec<String> = env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--replay") {
-        let replay_name = args.get(1).context("usage: cargo run --release --bin arb_engine -- --replay /path/to/orderbooks.jsonl")?;
+        let replay_name = args.get(1).context(
+            "usage: cargo run --release --bin arb_engine -- --replay /path/to/orderbooks.jsonl",
+        )?;
         let replay_path = PathBuf::from(replay_name);
-        let replay_path = if replay_path.is_absolute() { replay_path } else { root.join(replay_path) };
+        let replay_path = if replay_path.is_absolute() {
+            replay_path
+        } else {
+            root.join(replay_path)
+        };
         let mut records: Vec<(Book, Value)> = Vec::new();
-        let file = File::open(&replay_path).with_context(|| format!("open replay file {}", replay_path.display()))?;
+        let file = File::open(&replay_path)
+            .with_context(|| format!("open replay file {}", replay_path.display()))?;
         for (line_no, line) in BufReader::new(file).lines().enumerate() {
             let line = line?;
-            if line.trim().is_empty() { continue; }
-            let value: Value = serde_json::from_str(&line).with_context(|| format!("decode replay line {}", line_no + 1))?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let value: Value = serde_json::from_str(&line)
+                .with_context(|| format!("decode replay line {}", line_no + 1))?;
             let book = if value.get("market").is_some() {
                 parse_snapshot_record(&value)
             } else {
                 parse_legacy_sweep_record(&value, &markets)
-            }.with_context(|| format!("parse replay line {}", line_no + 1))?;
+            }
+            .with_context(|| format!("parse replay line {}", line_no + 1))?;
             records.push((book, value));
         }
         records.sort_by_key(|(book, _)| book.received_at_ms);
@@ -1106,30 +1768,76 @@ async fn main() -> Result<()> {
         let mut replay_ripple = RippleEngine::default();
         let mut replay_study = RippleStudy::default();
         let mut replay_orders = OrderLedger::default();
-        let replay_blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>> = Arc::new(RwLock::new(BTreeSet::new()));
+        let replay_blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>> =
+            Arc::new(RwLock::new(BTreeSet::new()));
         let mut accepted = 0usize;
         for (book, value) in records {
-            if book.health != BookHealth::Online { continue; }
-            if !markets.eligible(&book.market.venue, &book.market.native_symbol) { continue; }
+            if book.health != BookHealth::Online {
+                continue;
+            }
+            if !markets.eligible(&book.market.venue, &book.market.native_symbol) {
+                continue;
+            }
             if feed_assets.is_fiat(&book.market.venue, &book.market.base)
-                || feed_assets.is_fiat(&book.market.venue, &book.market.quote) { continue; }
+                || feed_assets.is_fiat(&book.market.venue, &book.market.quote)
+            {
+                continue;
+            }
             let event = MarketEvent::Snapshot {
                 book: book.clone(),
-                exchange_ts_ms: timestamp_value(value.get("exchange_timestamp_raw").unwrap_or(&Value::Null)),
+                exchange_ts_ms: timestamp_value(
+                    value.get("exchange_timestamp_raw").unwrap_or(&Value::Null),
+                ),
                 complete: true,
                 checksum_valid: true,
                 raw_payload: Some(value.clone()),
             };
             let record = journal_event(&event, monotonic_ns())?;
             journal.append(&record)?;
-            if replay_books.snapshot(book.clone(), None, true, true).is_err() { continue; }
+            if replay_books
+                .snapshot(book.clone(), None, true, true)
+                .is_err()
+            {
+                continue;
+            }
             accepted += 1;
             let now = book.received_at_ms;
-            process_ripple(&book, &assets, &fees, &mut replay_ripple, &mut replay_study,
-                &shock_path, &response_path, now)?;
-            append_direct_opportunities(&book, &replay_books, &assets, &fees, &rules, &treasury,
-                &mut replay_tracker, &mut replay_research_tracker, &mut replay_cycle_tracker, &mut replay_multi_tracker, &control, &risk_config, &mut replay_orders,
-                &opportunity_path, &direct_research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &replay_blocked_markets, now, true, true, true)?;
+            process_ripple(
+                &book,
+                &assets,
+                &fees,
+                &mut replay_ripple,
+                &mut replay_study,
+                &shock_path,
+                &response_path,
+                now,
+            )?;
+            append_direct_opportunities(
+                &book,
+                &replay_books,
+                &assets,
+                &fees,
+                &rules,
+                &treasury,
+                &mut replay_tracker,
+                &mut replay_research_tracker,
+                &mut replay_cycle_tracker,
+                &mut replay_multi_tracker,
+                &control,
+                &risk_config,
+                &mut replay_orders,
+                &opportunity_path,
+                &direct_research_path,
+                &cycle_path,
+                &order_path,
+                &multi_venue_path,
+                &transfer_routes,
+                &replay_blocked_markets,
+                now,
+                true,
+                true,
+                true,
+            )?;
         }
         eprintln!("Replay complete: {} valid crypto/crypto books accepted from {}; same live calculation path used.", accepted, replay_path.display());
         return Ok(());
@@ -1138,28 +1846,60 @@ async fn main() -> Result<()> {
     let fill_history_path = root.join("data/trade_history/fills.jsonl");
     let fee_variance_path = root.join("data/reconciliation/fee_variances.jsonl");
     let cost_feedback_path = root.join("data/reconciliation/cost_feedback.jsonl");
-    let blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>> = Arc::new(RwLock::new(BTreeSet::new()));
+    let blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>> =
+        Arc::new(RwLock::new(BTreeSet::new()));
     let account_baselines = load_account_baselines(&root)?;
     let max_inventory_age_ms = inventory_max_age_ms();
-    let inventory_valid_until_ms = account_baselines.as_ref().and_then(|baselines|
-        baselines.iter().map(|baseline| baseline.captured_at_ms).min())
+    let inventory_valid_until_ms = account_baselines
+        .as_ref()
+        .and_then(|baselines| {
+            baselines
+                .iter()
+                .map(|baseline| baseline.captured_at_ms)
+                .min()
+        })
         .map(|captured| captured.saturating_add(max_inventory_age_ms));
     if account_baselines.is_none() {
-        eprintln!("WARNING: no account_balances.json found; using legacy venue-level treasury snapshot.");
+        eprintln!(
+            "WARNING: no account_balances.json found; using legacy venue-level treasury snapshot."
+        );
     }
     let shared_treasury = Arc::new(RwLock::new(treasury));
     let _fill_reconciler_task = launch_fill_reconciler(
-        fill_history_path, fee_variance_path, cost_feedback_path, fees.clone(), markets.clone(),
-        blocked_markets.clone(), shared_treasury.clone(), account_baselines, max_inventory_age_ms,
+        fill_history_path,
+        fee_variance_path,
+        cost_feedback_path,
+        fees.clone(),
+        markets.clone(),
+        blocked_markets.clone(),
+        shared_treasury.clone(),
+        account_baselines,
+        max_inventory_age_ms,
     )?;
 
     let _opportunity_monitor_task = launch_opportunity_monitor(
-        journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), shared_treasury.clone(),
-        inventory_valid_until_ms, control.clone(), risk_config.clone(), opportunity_path, direct_research_path, cycle_path, multi_venue_path,
-        transfer_routes.clone(), order_path, blocked_markets.clone(),
+        journal_path.clone(),
+        assets.clone(),
+        fees.clone(),
+        rules.clone(),
+        shared_treasury.clone(),
+        inventory_valid_until_ms,
+        control.clone(),
+        risk_config.clone(),
+        opportunity_path,
+        direct_research_path,
+        cycle_path,
+        multi_venue_path,
+        transfer_routes.clone(),
+        order_path,
+        blocked_markets.clone(),
     )?;
     let _ripple_monitor_task = launch_ripple_monitor(
-        journal_path.clone(), assets.clone(), fees.clone(), shock_path, response_path,
+        journal_path.clone(),
+        assets.clone(),
+        fees.clone(),
+        shock_path,
+        response_path,
     )?;
 
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
@@ -1170,8 +1910,10 @@ async fn main() -> Result<()> {
     let native_tasks = launch_native_feeds(&markets, &feed_assets, tx.clone());
     drop(tx);
 
-    let subscriptions: usize = arb14_exchange_sweep::engine::planned_venues().iter()
-        .map(|v| markets.subscriptions_for_venue(v.id, &feed_assets).len()).sum();
+    let subscriptions: usize = arb14_exchange_sweep::engine::planned_venues()
+        .iter()
+        .map(|v| markets.subscriptions_for_venue(v.id, &feed_assets).len())
+        .sum();
     eprintln!(
         "ARB engine started: {} market records, {} non-fiat crypto/crypto subscriptions, {} venue feed tasks ({} CCXT, {} native). Mode={:?}; live order placement is disabled.",
         markets.len(), subscriptions, ccxt_tasks.len() + native_tasks.len(),
@@ -1183,7 +1925,10 @@ async fn main() -> Result<()> {
     if fees.venues.is_empty() {
         eprintln!("WARNING: fee registry is empty. Unknown fees correctly block profitability calculations.");
     }
-    let working_inventory_empty = shared_treasury.read().map(|value| value.balances.is_empty()).unwrap_or(true);
+    let working_inventory_empty = shared_treasury
+        .read()
+        .map(|value| value.balances.is_empty())
+        .unwrap_or(true);
     if working_inventory_empty {
         eprintln!("INFO: working inventory is empty. Market data and ripple research run; inventory-funded opportunities remain disabled.");
     }
@@ -1202,51 +1947,88 @@ async fn main() -> Result<()> {
                 Err(_) => break,
             }
         }
-        let journal_events = batch.iter()
+        let journal_events = batch
+            .iter()
             .map(|(event, ingest_ns)| journal_event(event, *ingest_ns))
             .collect::<Result<Vec<_>>>()?;
         journal.append_batch(&journal_events)?;
         for (event, _) in batch {
-        match event {
-            MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid, .. } => {
-                let venue = book.market.venue.clone();
-                if let Err(error) = feed_books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid) {
-                    feed_books.mark_venue(&venue, BookHealth::Recovering);
-                    eprintln!("Feed rejected snapshot {venue} {}: {error}", book.market.native_symbol);
+            match event {
+                MarketEvent::Snapshot {
+                    book,
+                    exchange_ts_ms,
+                    complete,
+                    checksum_valid,
+                    ..
+                } => {
+                    let venue = book.market.venue.clone();
+                    if let Err(error) =
+                        feed_books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid)
+                    {
+                        feed_books.mark_venue(&venue, BookHealth::Recovering);
+                        eprintln!(
+                            "Feed rejected snapshot {venue} {}: {error}",
+                            book.market.native_symbol
+                        );
+                    }
                 }
-            }
-            MarketEvent::Delta { market, exchange_ts_ms, received_at_ms, sequence, previous_sequence, bids, asks, checksum_valid, .. } => {
-                if let Err(error) = feed_books.delta(&market, received_at_ms, exchange_ts_ms,
-                    sequence, previous_sequence, &bids, &asks, checksum_valid) {
-                    feed_books.mark_venue(&market.venue, BookHealth::Recovering);
-                    eprintln!("Feed book resync required {} {}: {error}", market.venue, market.native_symbol);
+                MarketEvent::Delta {
+                    market,
+                    exchange_ts_ms,
+                    received_at_ms,
+                    sequence,
+                    previous_sequence,
+                    bids,
+                    asks,
+                    checksum_valid,
+                    ..
+                } => {
+                    if let Err(error) = feed_books.delta(
+                        &market,
+                        received_at_ms,
+                        exchange_ts_ms,
+                        sequence,
+                        previous_sequence,
+                        &bids,
+                        &asks,
+                        checksum_valid,
+                    ) {
+                        feed_books.mark_venue(&market.venue, BookHealth::Recovering);
+                        eprintln!(
+                            "Feed book resync required {} {}: {error}",
+                            market.venue, market.native_symbol
+                        );
+                    }
                 }
+                MarketEvent::Fault {
+                    venue,
+                    category,
+                    detail,
+                    ..
+                } => {
+                    feed_books.mark_venue(&venue, BookHealth::Degraded);
+                    eprintln!("Feed venue fault {venue} [{category}]: {detail}");
+                }
+                MarketEvent::Heartbeat { .. } => {}
             }
-            MarketEvent::Fault { venue, category, detail, .. } => {
-                feed_books.mark_venue(&venue, BookHealth::Degraded);
-                eprintln!("Feed venue fault {venue} [{category}]: {detail}");
-            }
-            MarketEvent::Heartbeat { .. } => {}
-        }
         }
     }
 
     Ok(())
 }
 
-
 #[cfg(test)]
 mod replay_timestamp_tests {
     use super::*;
     #[test]
     fn probe_capture_time_is_advanced_by_request_duration() {
-        let value=json!({
+        let value = json!({
             "exchange":"Binance","market":"BTCUSDT","base":"BTC","quote":"USDT",
             "captured_at_utc":"2026-12-12T08:10:16.420620Z","request_elapsed_ms":898,
             "http_status":200,"valid_shape":true,
             "raw_payload":{"bids":[["100","1"]],"asks":[["101","1"]]}
         });
-        let book=parse_snapshot_record(&value).unwrap();
-        assert_eq!(book.received_at_ms,1_797_063_017_318);
+        let book = parse_snapshot_record(&value).unwrap();
+        assert_eq!(book.received_at_ms, 1_797_063_017_318);
     }
 }
