@@ -128,7 +128,10 @@ Outputs:
 - `data/inventory/inventory_report.json`
 
 Available balances are used as trading inventory. Exchange-reported used
-balances are retained as reserved. Assets listed in `reserved_assets` or
+balances are retained as reserved. Verified identity mappings translate CCXT
+unified currency codes back to the exchange-native market codes used by the
+market catalogue (for example, a Kraken BTC balance can map to its native XBT
+market code). Unverified assets are not silently remapped. Assets listed in `reserved_assets` or
 `excluded_assets`, or accounts classified as `reserved` or `excluded`, are not
 made available to the arbitrage engine. Use `reserved_assets` for individual
 holdings you want tracked but not deployed; use `excluded_assets` for holdings
