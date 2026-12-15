@@ -15,10 +15,10 @@ This branch extends the existing project and preserves the successful REST colle
 
 ### market_collector
 
-The target remains 13 venues, but the current adapter coverage is 12:
+The target and implemented adapter registry contain 13 venues:
 - CCXT Pro multi-symbol: Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com.
+- CCXT Pro single-symbol: MEXC, using one supervised stream per selected market. This is a provisional compatibility path; connection count and repeated market bootstrap make broad-universe scaling a known outstanding item.
 - Native multiplexed WebSocket: Coinbase Exchange level2_batch, Kraken v2, Gate.io, Bitstamp, CoinJar and BTC Markets.
-- Not yet started: MEXC, which emits an explicit capability fault until its dedicated multiplexed adapter is implemented.
 
 The collector writes:
 - data/live_events.jsonl — append-only raw normalised event journal, including separate exchange and local receive timestamps.
@@ -101,10 +101,10 @@ The first route search is same-venue only; transfer edges are modelled but not y
 
 ## Feed capability audit — 14 December 2026
 
-The previous collector launched `watch_order_book_for_symbols` against every CCXT Pro connector. That was not a valid assumption: CCXT documents this method only for a subset of connectors. The current adapter coverage is 12 of the 13 target venues:
+The previous collector launched `watch_order_book_for_symbols` against every CCXT Pro connector. That was not a valid assumption: CCXT implements this method only for a subset of connectors. The current adapter coverage is all 13 target venues, with MEXC on a provisional per-market single-symbol path:
 - CCXT Pro multi-symbol: Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX.
 - Native multiplexed WebSocket: Coinbase Exchange level2, Kraken v2, Gate.io, Bitstamp, CoinJar and BTC Markets.
-- Not yet started: MEXC.
+- MEXC: single-symbol CCXT Pro stream per selected market; multiplexing remains a performance improvement.
 
 The initial multiplexed batch size is 20 markets per connection. It can be changed independently per venue with `ARB_FEED_CHUNK_<VENUE>` for the CCXT venues and the native Kraken, Coinbase, Bitstamp and Gate.io adapters (valid range 1–100). These are conservative starting values, not claimed exchange limits. The event channel capacity is configurable with `ARB_EVENT_CHANNEL_CAPACITY` (1,000–500,000; default 50,000).
 
