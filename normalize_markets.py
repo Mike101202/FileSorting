@@ -104,7 +104,7 @@ def extract(exchange, method, data):
             if enabled is None:
                 tradable = str(status).lower() in {"listed", "active", "online", "trading", "enabled"}
             else:
-                tradable = bool(enabled)
+                tradable = enabled is True or str(enabled).lower() in {"true", "1", "yes", "enabled"}
             add_market(
                 exchange, x.get("id"), base, quote,
                 status, tradable, x
