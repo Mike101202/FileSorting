@@ -27,6 +27,7 @@ impl FillLedger{
   Some(FeeVariance{trade_id:fill.trade_id.clone(),venue:fill.venue.clone(),expected:fill.expected_fee,
    actual:fill.actual_fee,difference,currency_match,confidence:fill.expected_fee_confidence.clone(),status:status.into()})
  }
+ pub fn has_seen(&self, fill:&ObservedFill)->bool{self.seen.contains(&(fill.venue.clone(),fill.account.clone(),fill.trade_id.clone()))}
  pub fn unique_fills(&self)->usize{self.seen.len()}
 }
 
@@ -219,6 +220,16 @@ mod cost_feedback_tests {
         let variance = FeeLedgerForTest::variance(&fill);
         let event = engine.observe(&fill, &variance);
         assert_eq!(event.adverse_slippage_pct, Some(Decimal::ONE));
+    }
+
+    #[test]
+    fn excessive_adverse_slippage_latches_circuit_breaker() {
+        let mut engine = CostFeedbackEngine::default();
+        let mut fill = fill(Some("0.1"), "0.1", Some("USDT"), "USDT");
+        fill.price = "101".parse().unwrap();
+        fill.expected_price = Some("100".parse().unwrap());
+        let variance = FeeLedgerForTest::variance(&fill);
+        assert!(engine.observe(&fill, &variance).circuit_open);
     }
 
     #[test]
