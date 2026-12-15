@@ -131,6 +131,7 @@ Outputs:
 
 - `data/inventory/treasury.json`
 - `data/inventory/inventory_report.json`
+- `data/inventory/account_balances.json` (timestamped per-account baseline)
 
 Available balances are used as trading inventory. Exchange-reported used
 balances are retained as reserved. Verified identity mappings translate CCXT
