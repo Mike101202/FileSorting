@@ -16,16 +16,16 @@ pub fn planned_venues() -> Vec<Venue> {
     use AdapterKind::{CcxtProMultiSymbol, CcxtProSingleSymbol, NativeWebSocket};
     vec![
         Venue { id: "binance", display_name: "Binance", adapter: CcxtProMultiSymbol },
-        Venue { id: "bybit", display_name: "Bybit", adapter: CcxtPro },
+        Venue { id: "bybit", display_name: "Bybit", adapter: CcxtProMultiSymbol },
         Venue { id: "bitstamp", display_name: "Bitstamp", adapter: NativeWebSocket },
-        Venue { id: "bitget", display_name: "Bitget", adapter: CcxtPro },
+        Venue { id: "bitget", display_name: "Bitget", adapter: CcxtProMultiSymbol },
         Venue { id: "coinbase", display_name: "Coinbase", adapter: NativeWebSocket },
-        Venue { id: "okx", display_name: "OKX", adapter: CcxtPro },
+        Venue { id: "okx", display_name: "OKX", adapter: CcxtProMultiSymbol },
         Venue { id: "kraken", display_name: "Kraken", adapter: NativeWebSocket },
-        Venue { id: "mexc", display_name: "MEXC", adapter: CcxtPro },
+        Venue { id: "mexc", display_name: "MEXC", adapter: CcxtProSingleSymbol },
         Venue { id: "gate", display_name: "Gate.io", adapter: NativeWebSocket },
-        Venue { id: "kucoin", display_name: "KuCoin", adapter: CcxtPro },
-        Venue { id: "cryptocom", display_name: "Crypto.com", adapter: CcxtPro },
+        Venue { id: "kucoin", display_name: "KuCoin", adapter: CcxtProMultiSymbol },
+        Venue { id: "cryptocom", display_name: "Crypto.com", adapter: CcxtProMultiSymbol },
         Venue { id: "coinjar", display_name: "CoinJar", adapter: NativeWebSocket },
         Venue { id: "btcmarkets", display_name: "BTC Markets", adapter: NativeWebSocket },
             ]
