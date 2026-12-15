@@ -111,9 +111,9 @@ fn sources() -> Vec<Source> {
         },
         Source {
             exchange: "Crypto.com",
-            endpoint: None,
-            access: "endpoint_review",
-            note: "Public instrument metadata exists; dedicated currency identity endpoint needs verification.",
+            endpoint: Some("https://api.crypto.com/exchange/v1/public/get-instruments"),
+            access: "public",
+            note: "Public instrument catalogue; normalizer extracts spot base/quote currencies only. Wallet network and deposit/withdraw metadata remain private.",
         },
         Source {
             exchange: "BTC Markets",
