@@ -148,4 +148,50 @@ mod tests{
   assert_eq!(result.input_amount,d("1"));
   assert_eq!(result.output_amount,d("98.01"));
  }
+
+ #[test]
+ fn buy_uses_multiple_ask_levels_and_reports_depth_vwap(){
+  let (mut book,rules,mut fee)=fixture();
+  book.asks=vec![
+   Level{price:d("100"),amount:d("5")},
+   Level{price:d("110"),amount:d("10")},
+  ];
+  fee.rate=Decimal::ZERO;fee.fee_currency="output".into();fee.third_token=None;
+  fee.third_token_per_quote=None;fee.available_fee_token=None;
+  let result=simulate(&book,Side::BuyBase,d("1000"),&fee,&rules,2_000,1).unwrap();
+  let expected_filled=d("5")+d("500")/d("110");
+  assert_eq!(result.filled_base,expected_filled);
+  assert_eq!(result.vwap,d("1000")/expected_filled);
+  assert_eq!(result.output_amount,expected_filled);
+  assert_eq!(result.unfilled_input,Decimal::ZERO);
+  assert!(result.slippage_pct>Decimal::ZERO);
+ }
+ #[test]
+ fn sell_walks_multiple_bid_levels_and_reports_partial_input(){
+  let (mut book,rules,mut fee)=fixture();
+  book.bids=vec![
+   Level{price:d("110"),amount:d("5")},
+   Level{price:d("100"),amount:d("5")},
+  ];
+  fee.rate=Decimal::ZERO;fee.fee_currency="output".into();fee.third_token=None;
+  fee.third_token_per_quote=None;fee.available_fee_token=None;
+  let result=simulate(&book,Side::SellBase,d("7"),&fee,&rules,2_000,1).unwrap();
+  assert_eq!(result.filled_base,d("7"));
+  assert_eq!(result.gross_output,d("700"));
+  assert_eq!(result.output_amount,d("700"));
+  assert_eq!(result.vwap,d("100"));
+  assert_eq!(result.unfilled_input,Decimal::ZERO);
+ }
+ #[test]
+ fn insufficient_visible_depth_is_reported_as_unfilled_input(){
+  let (mut book,rules,mut fee)=fixture();
+  book.asks=vec![Level{price:d("100"),amount:d("1")}];
+  fee.rate=Decimal::ZERO;fee.fee_currency="output".into();fee.third_token=None;
+  fee.third_token_per_quote=None;fee.available_fee_token=None;
+  let result=simulate(&book,Side::BuyBase,d("500"),&fee,&rules,2_000,1).unwrap();
+  assert_eq!(result.filled_base,d("1"));
+  assert_eq!(result.input_amount,d("100"));
+  assert_eq!(result.unfilled_input,d("400"));
+ }
+
 }
