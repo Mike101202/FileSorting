@@ -103,8 +103,19 @@ fn parse_mexc_wrapper(data:&[u8])->Option<MexcDepthDelta>{
  }
  parse_mexc_depth(&depth?,symbol?,send_time)
 }
+fn apply_mexc_levels(levels:&mut Vec<Level>,changes:&[LevelUpdate],descending:bool){
+ for change in changes{
+  if let Some(index)=levels.iter().position(|level|level.price==change.price){
+   if change.amount<=Decimal::ZERO{levels.remove(index);}else{levels[index].amount=change.amount;}
+  }else if change.amount>Decimal::ZERO{
+   levels.push(Level{price:change.price,amount:change.amount});
+  }
+ }
+ levels.sort_by(|a,b|if descending{b.price.cmp(&a.price)}else{a.price.cmp(&b.price)});
+}
 fn apply_mexc_delta(book:&mut Book,delta:&MexcDepthDelta){
- apply(&mut book.bids,&delta.bids,true);apply(&mut book.asks,&delta.asks,false);
+ apply_mexc_levels(&mut book.bids,&delta.bids,true);
+ apply_mexc_levels(&mut book.asks,&delta.asks,false);
 }
 fn sync_mexc_buffer(book:&mut Book,version:&mut u64,buffer:&mut Vec<MexcDepthDelta>)->Result<(),String>{
  buffer.sort_by_key(|d|d.from_version);
