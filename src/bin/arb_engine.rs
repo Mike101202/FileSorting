@@ -72,7 +72,7 @@ fn replace_jsonl<T: Serialize>(path: &Path, values: &[T]) -> Result<()> {
     Ok(())
 }
 
-fn journal_event(journal: &mut EventJournal, event: &MarketEvent) -> Result<()> {
+fn journal_event(event: &MarketEvent, ingest_monotonic_ns: u64) -> Result<JournalEvent> {
     let (event_type, venue, market, exchange_ts_ms, received_ts_ms, sequence) = match event {
         MarketEvent::Snapshot { book, exchange_ts_ms, .. } =>
             ("snapshot", Some(book.market.venue.clone()), Some(book.market.native_symbol.clone()),
@@ -94,7 +94,7 @@ fn journal_event(journal: &mut EventJournal, event: &MarketEvent) -> Result<()> 
         market,
         exchange_ts_ms,
         received_ts_ms,
-        ingest_monotonic_ns: monotonic_ns(),
+        ingest_monotonic_ns,
         sequence,
         payload: serde_json::to_value(event)?,
     })
@@ -1189,8 +1189,23 @@ async fn main() -> Result<()> {
 
     let mut feed_books = BookStore::default();
 
-    while let Some(event) = rx.recv().await {
-        journal_event(&mut journal, &event)?;
+    while let Some(first) = rx.recv().await {
+        // Drain the already-queued burst before writing. Timestamps are captured
+        // as each event is dequeued, so batching removes per-event disk flushes
+        // without adding an artificial wait to feed-latency measurements.
+        let mut batch = Vec::with_capacity(512);
+        batch.push((first, monotonic_ns()));
+        while batch.len() < 2048 {
+            match rx.try_recv() {
+                Ok(event) => batch.push((event, monotonic_ns())),
+                Err(_) => break,
+            }
+        }
+        let journal_events = batch.iter()
+            .map(|(event, ingest_ns)| journal_event(event, *ingest_ns))
+            .collect::<Result<Vec<_>>>()?;
+        journal.append_batch(&journal_events)?;
+        for (event, _) in batch {
         match event {
             MarketEvent::Snapshot { book, exchange_ts_ms, complete, checksum_valid, .. } => {
                 let venue = book.market.venue.clone();
@@ -1211,6 +1226,7 @@ async fn main() -> Result<()> {
                 eprintln!("Feed venue fault {venue} [{category}]: {detail}");
             }
             MarketEvent::Heartbeat { .. } => {}
+        }
         }
     }
 
