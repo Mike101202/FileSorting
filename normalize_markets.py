@@ -99,9 +99,15 @@ def extract(exchange, method, data):
         for x in rows:
             base = x.get("base_currency", {}).get("iso_code")
             quote = x.get("counter_currency", {}).get("iso_code")
+            status = x.get("status") or x.get("state") or x.get("trading_status") or "listed"
+            enabled = x.get("trading_enabled")
+            if enabled is None:
+                tradable = str(status).lower() in {"listed", "active", "online", "trading", "enabled"}
+            else:
+                tradable = bool(enabled)
             add_market(
                 exchange, x.get("id"), base, quote,
-                "listed", True, x
+                status, tradable, x
             )
         return len(rows)
 
