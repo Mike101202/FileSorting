@@ -205,6 +205,33 @@ mod cost_feedback_tests {
     }
 
     #[test]
+    fn adverse_buy_slippage_is_positive() {
+        let mut engine = CostFeedbackEngine::default();
+        let mut fill = fill(Some("0.1"), "0.1", Some("USDT"), "USDT");
+        fill.expected_price = Some("100".parse().unwrap());
+        fill.price = "101".parse().unwrap();
+        let variance = FeeLedgerForTest::variance(&fill);
+        let event = engine.observe(&fill, &variance);
+        assert_eq!(event.adverse_slippage_pct, Some(Decimal::ONE));
+    }
+
+    #[test]
+    fn operator_reset_requires_reason_and_must_follow_last_fill() {
+        let mut engine = CostFeedbackEngine::default();
+        let fill = fill(Some("0.1"), "0.2", Some("USDT"), "USDT");
+        let variance = FeeLedgerForTest::variance(&fill);
+        engine.observe(&fill, &variance);
+        let mut reset = CircuitResetEvent {
+            venue: "bitstamp".into(), account: "primary".into(), market: "BTC/USDT".into(),
+            operator: "operator".into(), reason: "fee tier verified".into(), approved_at_ms: 999,
+        };
+        assert!(!engine.reset(&reset).unwrap());
+        reset.approved_at_ms = 1001;
+        assert!(engine.reset(&reset).unwrap());
+        assert!(!engine.is_blocked("bitstamp", "primary", "BTC/USDT"));
+    }
+
+    #[test]
     fn missing_expected_fee_is_recorded_but_does_not_trip_breaker() {
         let mut engine = CostFeedbackEngine::default();
         let fill = fill(None, "0.1", None, "USDT");
