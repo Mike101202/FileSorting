@@ -10,7 +10,7 @@ enum ResponseShape { RootArray, KeyArray(&'static str), NestedArray(&'static str
 struct Source { id: &'static str, file: &'static str, url: &'static str, pagination: Pagination, shape: ResponseShape }
 const SOURCES: &[Source] = &[
  Source{id:"binance",file:"binance.json",url:"https://api.binance.com/api/v3/exchangeInfo",pagination:Pagination::None,shape:ResponseShape::KeyArray("symbols")},
- Source{id:"bybit",file:"bybit_no_limit.json",url:"https://api.bybit.com/v5/market/instruments-info?category=spot&limit=1000",pagination:Pagination::BybitCursor,shape:ResponseShape::NestedArray("result","list")},
+ Source{id:"bybit",file:"bybit_no_limit.json",url:"https://api.bybit.com/v5/market/instruments-info?category=spot",pagination:Pagination::None,shape:ResponseShape::NestedArray("result","list")},
  Source{id:"bitstamp",file:"bitstamp.json",url:"https://www.bitstamp.net/api/v2/trading-pairs-info/",pagination:Pagination::None,shape:ResponseShape::RootArray},
  Source{id:"coinjar",file:"coinjar.json",url:"https://api.exchange.coinjar.com/products",pagination:Pagination::None,shape:ResponseShape::RootArray},
  Source{id:"bitget",file:"bitget.json",url:"https://api.bitget.com/api/v2/spot/public/symbols",pagination:Pagination::None,shape:ResponseShape::KeyArray("data")},
@@ -70,7 +70,7 @@ fn api_error(body: &Value) -> bool {
  if let Some(code)=body.get("retCode").and_then(Value::as_i64) { if code!=0 {return true;} }
  if let Some(code)=body.get("code") {
   if let Some(n)=code.as_i64() { if n!=0 && n!=200 {return true;} }
-  if let Some(s)=code.as_str() { if !matches!(s,"0"|"00000"|"200"|"") {return true;} }
+  if let Some(s)=code.as_str() { if !matches!(s,"0"|"00000"|"200"|"200000"|"") {return true;} }
  }
  body.get("error").and_then(Value::as_array).is_some_and(|a|!a.is_empty())
 }
@@ -93,11 +93,15 @@ async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize,
  let mut body: Option<Value>=None;
  let mut seen=HashSet::<String>::new();
  let mut cursor: Option<String>=None;
+ let mut cursors_seen=HashSet::<String>::new();
  let mut page_count=0usize;
  let mut total_rows=0usize;
  loop {
+  if let Some(current)=cursor.as_ref() {
+   if !cursors_seen.insert(current.clone()) { bail!("{} pagination cursor repeated: {}",source.id,current); }
+  }
   page_count+=1;
-  if page_count>100 {bail!("{} pagination exceeded 100 pages",source.id);}
+  if page_count>100 {bail!("{} pagination exceeded 100 pages (last cursor: {})",source.id,cursor.as_deref().unwrap_or("<none>"));}
   let url=match (source.pagination,cursor.as_deref()) {
    (Pagination::BybitCursor,Some(c))=>next_url(source.url,"cursor",c)?,
    (Pagination::OkxAfter,Some(c))=>next_url(source.url,"after",c)?,
@@ -222,5 +226,6 @@ mod tests {
         assert!(api_error(&json!({"retCode":10001,"retMsg":"bad request"})));
         assert!(api_error(&json!({"error":["EAPI:Invalid key"]})));
         assert!(!api_error(&json!({"code":"0","data":[]})));
+        assert!(!api_error(&json!({"code":"200000","msg":"success","data":[]})));
     }
 }
