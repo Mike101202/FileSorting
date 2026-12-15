@@ -5,7 +5,7 @@ This repository contains the market-data collector and the event-driven arbitrag
 ## Operating model
 
 - 13 exchange venues: Binance, Bybit, Bitstamp, Bitget, Coinbase, OKX, Kraken, MEXC, Gate.io, KuCoin, Crypto.com Exchange, CoinJar and BTC Markets.
-- CCXT Pro WebSocket adapters for 11 venues; native WebSocket adapters for CoinJar and BTC Markets.
+- CCXT Pro multiplexed WebSocket adapters for Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com; MEXC currently uses one CCXT Pro single-symbol stream per market. Native multiplexed WebSocket adapters cover Coinbase Exchange, Kraken, Gate.io, Bitstamp, CoinJar and BTC Markets. MEXC's per-market connection model is functional but remains a scalability item to resolve before broad-universe operation.
 - All eligible spot crypto/crypto markets are loaded from the existing normalized catalogue. Stablecoins remain eligible; fiat quote and base currencies are excluded. No fixed coin or quote whitelist is applied by the engine.
 - Per-venue feeds are independent and reconnect independently. The market-data event loop journals snapshots, deltas and adapter faults.
 - Books are sequence/checksum gated where the venue adapter supplies those controls. Invalid or incomplete books are rejected; a sequence gap moves the book to recovery rather than silently accepting corrupted depth.
