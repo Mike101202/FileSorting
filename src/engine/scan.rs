@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use rust_decimal::Decimal;
 
-use super::model::{Book, BookHealth, FeeRate, Opportunity, RouteLeg, VenueFee};
+use super::model::{Book, FeeRate, Opportunity, RouteLeg, VenueFee};
 
 fn fee(fees: &BTreeMap<String, VenueFee>, venue: &str) -> Option<Decimal> {
     fees.get(venue)?.verified_taker()
