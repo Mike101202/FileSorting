@@ -44,71 +44,6 @@ macro_rules! ccxt_streamer{
  }
 }
 
-/// MEXC exposes a working single-symbol order-book stream through CCXT Pro,
-/// but its connector does not implement watch_order_book_for_symbols.
-/// Run one independent CCXT stream per market; CCXT owns protobuf decoding,
-/// REST snapshot alignment, incremental updates and resynchronisation.
-async fn stream_mexc_market(
- sub: MarketSubscription,
- tx: mpsc::Sender<MarketEvent>,
-) -> std::result::Result<(), AdapterFault> {
- let venue = "mexc";
- let symbol = sub.ccxt_symbol.clone();
- let market = sub.market.clone();
- let mut exchange = ccxt_pro::Mexc::new(None);
- exchange.load_markets(false, ()).await.map_err(|e| AdapterFault {
-  venue: venue.into(), category: "market_bootstrap".into(), detail: e.to_string()
- })?;
- loop {
-  let ob = exchange.watch_order_book(&symbol, Some(100), Params::none()).await
-   .map_err(|e| AdapterFault {
-    venue: venue.into(), category: "websocket_orderbook".into(), detail: e.to_string()
-   })?;
-  let bids: Vec<Level> = ob.bids.iter().filter_map(|[p,q]| level(*p,*q)).collect();
-  let asks: Vec<Level> = ob.asks.iter().filter_map(|[p,q]| level(*p,*q)).collect();
-  let received = Utc::now().timestamp_millis();
-  let book = Book {
-   market: market.clone(), bids, asks, received_at_ms: received,
-   sequence: ob.nonce.and_then(|n| u64::try_from(n).ok()), health: BookHealth::Online,
-  };
-  let complete = !book.bids.is_empty() && !book.asks.is_empty();
-  let raw_payload = Some(serde_json::json!({
-   "symbol": symbol, "timestamp": ob.timestamp, "nonce": ob.nonce,
-   "bids": book.bids.clone(), "asks": book.asks.clone()
-  }));
-  tx.send(MarketEvent::Snapshot {
-   book, exchange_ts_ms: ob.timestamp, complete, checksum_valid: true, raw_payload
-  }).await.map_err(|e| AdapterFault {
-   venue: venue.into(), category: "event_channel_closed".into(), detail: e.to_string()
-  })?;
- }
-}
-
-async fn supervise_mexc_market(sub: MarketSubscription, tx: mpsc::Sender<MarketEvent>) {
- let venue = "mexc".to_string();
- let mut delay = Duration::from_millis(500);
- loop {
-  let started = Instant::now();
-  match stream_mexc_market(sub.clone(), tx.clone()).await {
-   Ok(()) => {
-    let _ = tx.send(MarketEvent::Fault {
-     venue: venue.clone(), category: "stream_ended".into(),
-     detail: format!("MEXC stream ended for {}", sub.market.native_symbol),
-     received_at_ms: Utc::now().timestamp_millis()
-    }).await;
-   }
-   Err(e) => {
-    let _ = tx.send(MarketEvent::Fault {
-     venue: venue.clone(), category: e.category, detail: e.detail,
-     received_at_ms: Utc::now().timestamp_millis()
-    }).await;
-   }
-  }
-  if started.elapsed() >= Duration::from_secs(60) { delay = Duration::from_millis(500); }
-  tokio::time::sleep(delay).await;
-  delay = (delay * 2).min(Duration::from_secs(30));
- }
-}
 
 ccxt_streamer!(stream_binance,ccxt_pro::Binance,"binance");
 ccxt_streamer!(stream_bybit,ccxt_pro::Bybit,"bybit");
@@ -187,16 +122,6 @@ pub fn launch_ccxt_feeds(markets:&MarketRegistry,assets:&AssetRegistry,tx:mpsc::
  launch!("cryptocom",stream_cryptocom);
  launch!("kucoin",stream_kucoin);
  launch!("okx",stream_okx);
- // MEXC's CCXT Pro adapter supports watch_order_book for individual
- // symbols, but not the multiplexed watch_order_book_for_symbols method.
- // Keep this explicit and independent per market rather than silently
- // leaving a planned venue without live books.
- let mexc_subscriptions = markets.subscriptions_for_venue("mexc", assets);
- for sub in mexc_subscriptions.iter().cloned() {
-  handles.push(tokio::spawn(supervise_mexc_market(sub, tx.clone())));
- }
- eprintln!("FEED_PLAN venue=mexc markets={} mode=ccxt_single_symbol connections={}",
-  mexc_subscriptions.len(), mexc_subscriptions.len());
  handles
 }
 
