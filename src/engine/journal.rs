@@ -50,9 +50,18 @@ impl EventJournal {
         Ok(Self { file })
     }
     pub fn append(&mut self, event: &JournalEvent) -> Result<()> {
-        serde_json::to_writer(&mut self.file, event)?;
-        self.file.write_all(b"\n")?;
-        self.file.flush()?;
+        self.append_batch(std::slice::from_ref(event))
+    }
+    pub fn append_batch(&mut self, events: &[JournalEvent]) -> Result<()> {
+        let mut buffer = Vec::new();
+        for event in events {
+            serde_json::to_writer(&mut buffer, event)?;
+            buffer.push(b'\n');
+        }
+        if !buffer.is_empty() {
+            self.file.write_all(&buffer)?;
+            self.file.flush()?;
+        }
         Ok(())
     }
 }
