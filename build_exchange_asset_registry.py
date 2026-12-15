@@ -143,7 +143,22 @@ def main():
     metadata = {}
     for row in read_jsonl(asset_file):
         key = (venue_id(row.get("exchange")), str(row.get("asset_code") or "").upper())
-        metadata.setdefault(key, row)
+        current = metadata.get(key)
+        # Prefer a record with an exchange-supplied name over an empty duplicate.
+        if current is None or (not current.get("name") and row.get("name")):
+            metadata[key] = row
+
+    # External ticker references may fill a missing display name only. They are
+    # deliberately excluded from canonical identity and verification decisions.
+    name_candidates = {}
+    name_candidate_file = ASSET_METADATA / "coinpaprika_name_candidates.jsonl"
+    for row in read_jsonl(name_candidate_file):
+        if row.get("reference_status") != "unique_candidate":
+            continue
+        if row.get("identity_verified") is not False:
+            continue
+        key = (venue_id(row.get("exchange")), str(row.get("asset_code") or "").upper())
+        name_candidates[key] = row
 
     # A contract-derived identity is only auto-verified when the exchange asset
     # has exactly one observed chain/contract pair and that exact pair appears
@@ -187,8 +202,17 @@ def main():
     records = []
     unresolved = []
     for (venue, code), counts in sorted(market_assets.items()):
-        meta = metadata.get((venue, code), {})
-        name = str(meta.get("name") or "")
+        key = (venue, code)
+        meta = metadata.get(key, {})
+        reference = name_candidates.get(key, {})
+        exchange_name = str(meta.get("name") or "").strip()
+        reference_name = str(reference.get("candidate_name") or "").strip()
+        name = exchange_name or reference_name
+        name_source = (
+            "exchange_metadata" if exchange_name
+            else "coinpaprika_unique_ticker_candidate_display_only" if reference_name
+            else None
+        )
         if code in FIAT or (venue == "kraken" and code in KRAKEN_FIAT):
             defaults = {
                 "canonical_asset_id": f"fiat:{KRAKEN_FIAT.get(code, code).lower()}",
@@ -221,6 +245,8 @@ def main():
             "exchange": venue,
             "exchange_asset_code": code,
             "name": name,
+            "name_source": name_source,
+            "reference_coinpaprika_id": reference.get("coinpaprika_id"),
             "canonical_asset_id": defaults["canonical_asset_id"],
             "canonical_asset": defaults["canonical_asset"],
             "asset_class": defaults["asset_class"],
@@ -239,6 +265,7 @@ def main():
         if not verified and row["asset_class"] != "fiat":
             unresolved.append({
                 "venue": venue, "exchange_asset_code": code, "name": name,
+                "name_source": name_source,
                 "asset_class": row["asset_class"],
                 "contract_candidates": sorted({
                     f"{chain}:{contract}" for chain, contract in contracts_by_asset.get((venue, code), set())
@@ -272,8 +299,13 @@ def main():
         "curated_override_records_including_kraken_aliases": len(overrides),
         "asset_metadata_source": str(asset_file) if asset_file else None,
         "network_metadata_source": str(network_file) if network_file else None,
+        "name_reference_source": str(name_candidate_file) if name_candidate_file.exists() else None,
+        "records_with_exchange_names": sum(1 for row in records if row["name_source"] == "exchange_metadata"),
+        "records_with_reference_display_names": sum(1 for row in records if row["name_source"] == "coinpaprika_unique_ticker_candidate_display_only"),
+        "records_still_without_names": sum(1 for row in records if not row["name"]),
         "override_source": str(OVERRIDES),
         "ticker_equality_used_as_identity_proof": False,
+        "external_ticker_reference_used_as_identity_proof": False,
     }
     (OUT / "asset_identity_audit.json").write_text(json.dumps(audit, indent=2) + "\n")
     print("VERIFIED EXCHANGE ASSET REGISTRY CREATED")
