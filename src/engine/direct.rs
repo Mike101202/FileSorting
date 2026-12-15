@@ -109,12 +109,15 @@ mod tests {
   assert!(scan_direct(&books,&fees,&rules,&unverified,&treasury,2_000,10_000,d("0")).is_empty());
  }
  #[test]
- fn direct_scan_rejects_stale_books_and_unverified_fees(){
+ fn direct_scan_rejects_stale_books_but_keeps_estimated_fee_research_candidates(){
   let (mut books,mut fees,rules,assets,treasury)=fixture();
   books[0].received_at_ms=1;
   assert!(scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,10_000,d("0")).is_empty());
   books[0].received_at_ms=10_000;
   fees.get_mut(&("sell".into(),"BTC/USDT".into())).unwrap().verified=false;
-  assert!(scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,10_000,d("0")).is_empty());
+  let research=scan_direct(&books,&fees,&rules,&assets,&treasury,2_000,10_000,d("0"));
+  assert_eq!(research.len(),1,"estimated fee schedules remain visible in research mode");
+  assert!(!fees.get(&("sell".into(),"BTC/USDT".into())).unwrap().verified,
+   "the separate paper risk gate must not treat this fee as verified");
  }
 }
