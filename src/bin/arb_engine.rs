@@ -231,37 +231,42 @@ struct AccountInventoryFile {
 /// baselines plus the fill movements replayed from immutable trade history.
 /// A legacy venue-level treasury remains a compatibility fallback only when
 /// no account baseline file exists.
-fn load_reconciled_inventory(root: &Path) -> Result<Option<Treasury>> {
+fn load_account_baselines(root: &Path) -> Result<Option<Vec<AccountBalanceBaseline>>> {
     let baseline_path = root.join("data/inventory/account_balances.json");
-    if !baseline_path.exists() {
-        return Ok(None);
-    }
+    if !baseline_path.exists() { return Ok(None); }
     let file: AccountInventoryFile = serde_json::from_slice(&fs::read(&baseline_path)?)
         .with_context(|| format!("decode account inventory baseline {}", baseline_path.display()))?;
     if file.schema_version != 1 {
         anyhow::bail!("unsupported account inventory baseline schema version {}", file.schema_version);
     }
-
-    let movements_path = root.join("data/reconciliation/inventory_movements.jsonl");
-    let mut movements = Vec::new();
-    if movements_path.exists() {
-        let input = File::open(&movements_path)?;
-        for (line_no, line) in BufReader::new(input).lines().enumerate() {
-            let line = line?;
-            if line.trim().is_empty() { continue; }
-            movements.push(serde_json::from_str::<InventoryMovement>(&line)
-                .with_context(|| format!("decode inventory movement line {}", line_no + 1))?);
-        }
-    }
-
-    let now_ms = Utc::now().timestamp_millis();
-    let max_age_ms = env::var("ARB_INVENTORY_MAX_AGE_MS")
-        .ok().and_then(|value| value.parse::<i64>().ok()).unwrap_or(86_400_000);
-    let treasury = reconcile_account_inventory(&file.accounts, &movements, now_ms, max_age_ms)
-        .map_err(anyhow::Error::msg)
-        .context("account inventory reconciliation failed; refusing to fund opportunities")?;
-    Ok(Some(treasury))
+    Ok(Some(file.accounts))
 }
+
+fn inventory_max_age_ms() -> i64 {
+    env::var("ARB_INVENTORY_MAX_AGE_MS").ok()
+        .and_then(|value| value.parse::<i64>().ok()).filter(|value| *value > 0)
+        .unwrap_or(86_400_000)
+}
+
+fn rebuild_account_treasury(
+    baselines: &[AccountBalanceBaseline],
+    movements: &[InventoryMovement],
+    max_age_ms: i64,
+) -> Result<Treasury> {
+    reconcile_account_inventory(baselines, movements, Utc::now().timestamp_millis(), max_age_ms)
+        .map_err(anyhow::Error::msg)
+        .context("account inventory reconciliation failed; refusing to fund opportunities")
+}
+
+fn publish_account_treasury(
+    baselines: &[AccountBalanceBaseline],
+    movements: &[InventoryMovement],
+    max_age_ms: i64,
+    shared: &Arc<RwLock<Treasury>>,
+) -> Result<()> {
+    let rebuilt = rebuild_account_treasury(baselines, movements, max_age_ms)?;
+    *shared.write().map_err(|_| anyhow::anyhow!("working treasury lock poisoned"))? = rebuilt;
+    Ok(())
 
 fn load_treasury(path: &Path) -> Result<Treasury> {
     if !path.exists() { return Ok(Treasury::default()); }
@@ -279,7 +284,8 @@ fn launch_opportunity_monitor(
     assets: AssetRegistry,
     fees: FeeRegistry,
     rules: BTreeMap<(String, String), MarketRules>,
-    treasury: Treasury,
+    treasury: Arc<RwLock<Treasury>>,
+    inventory_valid_until_ms: Option<i64>,
     control: TradeControl,
     risk_config: RiskConfig,
     opportunity_path: PathBuf,
@@ -325,8 +331,13 @@ fn launch_opportunity_monitor(
                             eprintln!("Monitor rejected snapshot {venue} {}: {error}", book.market.native_symbol);
                             continue;
                         }
+                        let treasury_snapshot = if inventory_valid_until_ms.is_some_and(|until| received_at_ms > until) {
+                            Treasury::default()
+                        } else {
+                            treasury.read().map(|value| value.clone()).unwrap_or_default()
+                        };
                         if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
-                            &rules, &treasury, &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
+                            &rules, &treasury_snapshot, &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
                             &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &blocked_markets, received_at_ms) {
                             eprintln!("Opportunity scan error: {error}");
                         }
@@ -340,8 +351,13 @@ fn launch_opportunity_monitor(
                             continue;
                         }
                         if let Some(book) = books.get(&market).cloned() {
+                            let treasury_snapshot = if inventory_valid_until_ms.is_some_and(|until| received_at_ms > until) {
+                                Treasury::default()
+                            } else {
+                                treasury.read().map(|value| value.clone()).unwrap_or_default()
+                            };
                             if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
-                                &rules, &treasury, &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
+                                &rules, &treasury_snapshot, &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
                                 &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &blocked_markets, received_at_ms) {
                                 eprintln!("Opportunity scan error: {error}");
                             }
@@ -512,6 +528,7 @@ fn process_observed_fills(
     feedback_path: &Path,
     blocked_markets: &Arc<RwLock<BTreeSet<(String, String)>>>,
     inventory: &mut InventoryDeltaLedger,
+    movements: &mut Vec<InventoryMovement>,
     inventory_movements_path: &Path,
     inventory_snapshot_path: &Path,
 ) -> Result<()> {
@@ -529,6 +546,7 @@ fn process_observed_fills(
                 fill.actual_fee, &fill.actual_fee_currency, fill.received_at_ms,
             ).map_err(anyhow::Error::msg)?;
             append_jsonl(inventory_movements_path, &movement)?;
+            movements.push(movement);
             fs::write(inventory_snapshot_path, serde_json::to_vec_pretty(inventory)?)?;
         } else {
             eprintln!("INVENTORY WARNING: no market metadata for {} {}; fill {} not applied to inventory deltas",
@@ -561,6 +579,9 @@ fn launch_fill_reconciler(
     fees: FeeRegistry,
     markets: MarketRegistry,
     blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>>,
+    shared_treasury: Arc<RwLock<Treasury>>,
+    account_baselines: Option<Vec<AccountBalanceBaseline>>,
+    max_inventory_age_ms: i64,
 ) -> Result<tokio::task::JoinHandle<()>> {
     if let Some(parent) = input_path.parent() { fs::create_dir_all(parent)?; }
     OpenOptions::new().create(true).append(true).open(&input_path)?;
@@ -582,6 +603,7 @@ fn launch_fill_reconciler(
     let mut ledger = FillLedger::default();
     let mut feedback = arb14_exchange_sweep::engine::reconcile::CostFeedbackEngine::default();
     let mut inventory = InventoryDeltaLedger::default();
+    let mut movements = Vec::<InventoryMovement>::new();
 
     // Complete historical replay synchronously before the opportunity scanner
     // starts. This prevents a brief startup window in which known-bad markets
@@ -590,8 +612,11 @@ fn launch_fill_reconciler(
     process_observed_fills(
         historical_fills, &mut ledger, &mut feedback, &fees, &markets,
         &output_path, &feedback_path, &blocked_markets,
-        &mut inventory, &inventory_movements_path, &inventory_snapshot_path,
+        &mut inventory, &mut movements, &inventory_movements_path, &inventory_snapshot_path,
     )?;
+    if let Some(ref baselines) = account_baselines {
+        publish_account_treasury(baselines, &movements, max_inventory_age_ms, &shared_treasury)?;
+    }
     let historical_resets = reset_tail.read_new::<CircuitResetEvent>()?;
     apply_circuit_resets(historical_resets, &mut feedback, &blocked_markets, &reset_audit_path)?;
 
@@ -612,9 +637,14 @@ fn launch_fill_reconciler(
                     if let Err(error) = process_observed_fills(
                         fills, &mut ledger, &mut feedback, &fees, &markets,
                         &output_path, &feedback_path, &blocked_markets,
-                        &mut inventory, &inventory_movements_path, &inventory_snapshot_path,
+                        &mut inventory, &mut movements, &inventory_movements_path, &inventory_snapshot_path,
                     ) {
                         eprintln!("Trade-history reconciliation failed: {error}");
+                    } else if let Some(ref baselines) = account_baselines {
+                        if let Err(error) = publish_account_treasury(baselines, &movements, max_inventory_age_ms, &shared_treasury) {
+                            if let Ok(mut current) = shared_treasury.write() { *current = Treasury::default(); }
+                            eprintln!("WORKING INVENTORY DISABLED: {error}");
+                        }
                     }
                 }
                 Err(error) => eprintln!("Trade-history monitor read failed: {error}"),
@@ -1075,25 +1105,23 @@ async fn main() -> Result<()> {
     let fee_variance_path = root.join("data/reconciliation/fee_variances.jsonl");
     let cost_feedback_path = root.join("data/reconciliation/cost_feedback.jsonl");
     let blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>> = Arc::new(RwLock::new(BTreeSet::new()));
-    let _fill_reconciler_task = launch_fill_reconciler(
-        fill_history_path, fee_variance_path, cost_feedback_path, fees.clone(), markets.clone(),
-        blocked_markets.clone(),
-    )?;
-
-    // Historical fills have now been replayed into inventory_movements.jsonl.
-    // Prefer the validated account-level reconstruction over the legacy
-    // venue-level treasury before the scanner starts.
-    if let Some(reconciled) = load_reconciled_inventory(&root)? {
-        treasury = reconciled;
-        eprintln!("Working inventory loaded from account baselines plus post-baseline fills: {} venue/asset balances.",
-            treasury.balances.len());
-    } else {
+    let account_baselines = load_account_baselines(&root)?;
+    let max_inventory_age_ms = inventory_max_age_ms();
+    let inventory_valid_until_ms = account_baselines.as_ref().and_then(|baselines|
+        baselines.iter().map(|baseline| baseline.captured_at_ms).min())
+        .map(|captured| captured.saturating_add(max_inventory_age_ms));
+    if account_baselines.is_none() {
         eprintln!("WARNING: no account_balances.json found; using legacy venue-level treasury snapshot.");
     }
+    let shared_treasury = Arc::new(RwLock::new(treasury));
+    let _fill_reconciler_task = launch_fill_reconciler(
+        fill_history_path, fee_variance_path, cost_feedback_path, fees.clone(), markets.clone(),
+        blocked_markets.clone(), shared_treasury.clone(), account_baselines, max_inventory_age_ms,
+    )?;
 
     let _opportunity_monitor_task = launch_opportunity_monitor(
-        journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), treasury.clone(),
-        control.clone(), risk_config.clone(), opportunity_path, direct_research_path, cycle_path, multi_venue_path,
+        journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), shared_treasury.clone(),
+        inventory_valid_until_ms, control.clone(), risk_config.clone(), opportunity_path, direct_research_path, cycle_path, multi_venue_path,
         transfer_routes.clone(), order_path, blocked_markets.clone(),
     )?;
     let _ripple_monitor_task = launch_ripple_monitor(
