@@ -112,13 +112,8 @@ async fn supervise_mexc_market(sub: MarketSubscription, tx: mpsc::Sender<MarketE
 
 ccxt_streamer!(stream_binance,ccxt_pro::Binance,"binance");
 ccxt_streamer!(stream_bybit,ccxt_pro::Bybit,"bybit");
-ccxt_streamer!(stream_bitstamp,ccxt_pro::Bitstamp,"bitstamp");
 ccxt_streamer!(stream_bitget,ccxt_pro::Bitget,"bitget");
-ccxt_streamer!(stream_coinbase,ccxt_pro::Coinbase,"coinbase");
 ccxt_streamer!(stream_okx,ccxt_pro::Okx,"okx");
-ccxt_streamer!(stream_kraken,ccxt_pro::Kraken,"kraken");
-ccxt_streamer!(stream_mexc,ccxt_pro::Mexc,"mexc");
-ccxt_streamer!(stream_gate,ccxt_pro::Gate,"gate");
 ccxt_streamer!(stream_kucoin,ccxt_pro::Kucoin,"kucoin");
 ccxt_streamer!(stream_cryptocom,ccxt_pro::Cryptocom,"cryptocom");
 
