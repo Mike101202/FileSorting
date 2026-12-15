@@ -36,7 +36,7 @@ struct MexcDepthDelta{
  bids:Vec<LevelUpdate>,asks:Vec<LevelUpdate>,
 }
 #[derive(Clone,Debug)]
-struct MexcBookState{book:Book,version:u64}
+struct MexcBookState{book:Book,version:u64,awaiting_first_update:bool}
 static MEXC_SNAPSHOT_LIMIT:std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>=
  std::sync::OnceLock::new();
 
@@ -117,18 +117,21 @@ fn apply_mexc_delta(book:&mut Book,delta:&MexcDepthDelta){
  apply_mexc_levels(&mut book.bids,&delta.bids,true);
  apply_mexc_levels(&mut book.asks,&delta.asks,false);
 }
-fn sync_mexc_buffer(book:&mut Book,version:&mut u64,buffer:&mut Vec<MexcDepthDelta>)->Result<(),String>{
+fn sync_mexc_buffer(book:&mut Book,version:&mut u64,buffer:&mut Vec<MexcDepthDelta>)->Result<bool,String>{
  buffer.sort_by_key(|d|d.from_version);
+ let mut awaiting_first_update=true;
  for delta in buffer.iter(){
   if delta.to_version<=*version{continue;}
-  if delta.from_version>version.saturating_add(1){
-   return Err(format!("MEXC sequence gap: snapshot/current={} next fromVersion={}",*version,delta.from_version));
-  }
-  apply_mexc_delta(book,delta);*version=delta.to_version;
-  if let Some(ts)=delta.send_time_ms{let _=ts;}
+  let discontinuous=if awaiting_first_update{
+   delta.from_version>version.saturating_add(1)
+  }else{
+   delta.from_version!=version.saturating_add(1)
+  };
+  if discontinuous{return Err(format!("MEXC sequence gap: current={} next fromVersion={} toVersion={}",*version,delta.from_version,delta.to_version));}
+  apply_mexc_delta(book,delta);*version=delta.to_version;awaiting_first_update=false;
  }
  book.sequence=Some(*version);
- Ok(())
+ Ok(awaiting_first_update)
 }
 async fn fetch_mexc_snapshot(
  client:reqwest::Client,symbol:String,market:MarketKey,
@@ -189,13 +192,13 @@ async fn mexc_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>)
     let (symbol,mut book,mut version)=snapshot.map_err(|e|fault(venue,"snapshot_task",e))?
      .map_err(|e|e)?;
     let mut buffered=pending.remove(&symbol).unwrap_or_default();
-    sync_mexc_buffer(&mut book,&mut version,&mut buffered).map_err(|e|fault(venue,"snapshot_sync",e))?;
+    let awaiting_first_update=sync_mexc_buffer(&mut book,&mut version,&mut buffered).map_err(|e|fault(venue,"snapshot_sync",e))?;
     let received=Utc::now().timestamp_millis();book.received_at_ms=received;
     let complete=!book.bids.is_empty()&&!book.asks.is_empty();
     tx.send(MarketEvent::Snapshot{book:book.clone(),exchange_ts_ms:buffered.iter().filter_map(|d|d.send_time_ms).max(),
      complete,checksum_valid:true,raw_payload:Some(json!({"symbol":symbol,"snapshot_version":version,"buffered_updates":buffered.len()}))})
      .await.map_err(|e|fault(venue,"event_channel",e))?;
-    states.insert(symbol,MexcBookState{book,version});
+    states.insert(symbol,MexcBookState{book,version,awaiting_first_update});
    }
    message=read.next()=>{
     let Some(message)=message else{return Err(fault(venue,"disconnect","socket closed"));};
@@ -205,10 +208,13 @@ async fn mexc_stream(subs:Vec<MarketSubscription>,tx:mpsc::Sender<MarketEvent>)
       if !lookup.contains_key(&delta.symbol){continue;}
       if let Some(state)=states.get_mut(&delta.symbol){
        if delta.to_version<=state.version{continue;}
-       if delta.from_version>state.version.saturating_add(1){
-        return Err(fault(venue,"sequence_gap",format!("{} current={} from={} to={}",delta.symbol,state.version,delta.from_version,delta.to_version)));
-       }
-       let previous=state.version;apply_mexc_delta(&mut state.book,&delta);state.version=delta.to_version;
+       let discontinuous=if state.awaiting_first_update{
+        delta.from_version>state.version.saturating_add(1)
+       }else{
+        delta.from_version!=state.version.saturating_add(1)
+       };
+       if discontinuous{return Err(fault(venue,"sequence_gap",format!("{} current={} from={} to={}",delta.symbol,state.version,delta.from_version,delta.to_version)));}
+       let previous=state.version;apply_mexc_delta(&mut state.book,&delta);state.version=delta.to_version;state.awaiting_first_update=false;
        state.book.sequence=Some(state.version);state.book.received_at_ms=Utc::now().timestamp_millis();
        state.book.validate(2_000,state.book.received_at_ms).map_err(|e|fault(venue,"invalid_delta",e))?;
        tx.send(MarketEvent::Delta{market:state.book.market.clone(),exchange_ts_ms:delta.send_time_ms,
