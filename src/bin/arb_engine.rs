@@ -86,7 +86,7 @@ fn journal_event(event: &MarketEvent, ingest_monotonic_ns: u64) -> Result<Journa
             ("fault", Some(venue.clone()), None, None, *received_at_ms, None),
     };
     let n = EVENT_ID.fetch_add(1, Ordering::Relaxed);
-    journal.append(&JournalEvent {
+    Ok(JournalEvent {
         schema: 2,
         event_id: format!("{received_ts_ms}-{n}"),
         event_type: event_type.into(),
