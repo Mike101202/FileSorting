@@ -104,7 +104,7 @@ fn decimal_f64(value: f64) -> Result<Decimal> {
     if !value.is_finite() || value < 0.0 { bail!("exchange returned an invalid balance amount"); }
     Decimal::from_str(&value.to_string()).context("convert CCXT balance number to decimal")
 }
-fn balance_rows(exchange: &str, balance: ccxt::types::Balances, classification: &str, reserved_assets: &BTreeSet<String>, excluded: &BTreeSet<String>) -> Result<Vec<BalanceRow>> {
+fn balance_rows(exchange: &str, balance: ccxt::types::Balances, classification: &str, reserved_assets: &BTreeSet<String>, excluded: &BTreeSet<String>, identities: &AssetRegistry) -> Result<Vec<BalanceRow>> {
     let mut codes = BTreeSet::new();
     codes.extend(balance.total.keys().cloned());
     codes.extend(balance.free.keys().cloned());
@@ -123,9 +123,11 @@ fn balance_rows(exchange: &str, balance: ccxt::types::Balances, classification: 
         if total < available + reserved { total = available + reserved; }
         if total <= Decimal::ZERO && available <= Decimal::ZERO && reserved <= Decimal::ZERO { continue; }
         let code = asset.to_ascii_uppercase();
-        let class = if excluded.contains(&code) { "excluded" } else if reserved_assets.contains(&code) { "reserved" } else { classification };
+        let identity_label = identities.canonical_label(exchange, &asset).unwrap_or(&asset);
+        let market_asset = identities.native_code_for_label(exchange, identity_label).unwrap_or(&asset).to_ascii_uppercase();
+        let class = if excluded.contains(&code) { "excluded" } else if reserved_assets.contains(&code) || reserved_assets.contains(&market_asset) { "reserved" } else if excluded.contains(&market_asset) { "excluded" } else { classification };
         out.push(BalanceRow {
-            exchange: venue_id(exchange), asset: asset.to_ascii_uppercase(), total,
+            exchange: venue_id(exchange), asset: market_asset, total,
             available: if class == "trading" { available } else { Decimal::ZERO },
             reserved, in_flight: Decimal::ZERO, classification: class.into(),
         });
@@ -139,6 +141,7 @@ struct ReadOnlyBalanceVisitor {
     classification: String,
     reserved_assets: BTreeSet<String>,
     excluded: BTreeSet<String>,
+    identities: AssetRegistry,
 }
 impl ExchangeVisitor for ReadOnlyBalanceVisitor {
     type Output = Result<Vec<BalanceRow>>;
@@ -146,7 +149,7 @@ impl ExchangeVisitor for ReadOnlyBalanceVisitor {
         // This process only calls fetch_balance. It has no order, transfer or withdrawal path.
         let result = exchange.fetch_balance(Params::new().with_str("type", "spot")).await
             .with_context(|| format!("{} read-only spot balance request failed", self.venue))?;
-        balance_rows(&self.venue, result, &self.classification, &self.reserved_assets, &self.excluded)
+        balance_rows(&self.venue, result, &self.classification, &self.reserved_assets, &self.excluded, &self.identities)
     }
 }
 
@@ -159,7 +162,7 @@ fn json_decimal(row: &Value, keys: &[&str]) -> Option<Decimal> {
         Decimal::from_str(&text).ok()
     })
 }
-async fn fetch_coinjar_exchange(account: &AccountConfig) -> Result<Vec<BalanceRow>> {
+async fn fetch_coinjar_exchange(account: &AccountConfig, identities: &AssetRegistry) -> Result<Vec<BalanceRow>> {
     if account.account_scope != "spot" { bail!("CoinJar Exchange supports only spot inventory in this collector"); }
     if !matches!(account.classification.as_str(), "trading" | "reserved" | "excluded") {
         bail!("CoinJar: invalid classification {}", account.classification);
@@ -210,8 +213,10 @@ async fn fetch_coinjar_exchange(account: &AccountConfig) -> Result<Vec<BalanceRo
         }
         if total == Decimal::ZERO && available == Decimal::ZERO && reserved == Decimal::ZERO { continue; }
         let class = if excluded.contains(&asset) { "excluded" } else if reserved_assets.contains(&asset) { "reserved" } else { account.classification.as_str() };
+        let identity_label = identities.canonical_label("coinjar", &asset).unwrap_or(&asset);
+        let market_asset = identities.native_code_for_label("coinjar", identity_label).unwrap_or(&asset).to_ascii_uppercase();
         rows.push(BalanceRow {
-            exchange: "coinjar".into(), asset, total,
+            exchange: "coinjar".into(), asset: market_asset, total,
             available: if class == "trading" { available } else { Decimal::ZERO },
             reserved, in_flight: Decimal::ZERO, classification: class.into(),
         });
@@ -220,8 +225,8 @@ async fn fetch_coinjar_exchange(account: &AccountConfig) -> Result<Vec<BalanceRo
     Ok(rows)
 }
 
-async fn fetch_account(account: &AccountConfig) -> Result<Vec<BalanceRow>> {
-    if venue_id(&account.exchange) == "coinjar" { return fetch_coinjar_exchange(account).await; }
+async fn fetch_account(account: &AccountConfig, identities: &AssetRegistry) -> Result<Vec<BalanceRow>> {
+    if venue_id(&account.exchange) == "coinjar" { return fetch_coinjar_exchange(account, identities).await; }
     if account.account_scope != "spot" { bail!("{}: only account_scope=spot is supported; refusing to mix margin/derivatives inventory", account.exchange); }
     if !matches!(account.classification.as_str(), "trading" | "reserved" | "excluded") {
         bail!("{}: invalid classification {}", account.exchange, account.classification);
@@ -233,7 +238,7 @@ async fn fetch_account(account: &AccountConfig) -> Result<Vec<BalanceRow>> {
     if let Some(uid) = optional_secret(account, "uid") { config = config.uid(&uid); }
     let reserved_assets = account.reserved_assets.iter().map(|s| s.to_ascii_uppercase()).collect();
     let excluded = account.excluded_assets.iter().map(|s| s.to_ascii_uppercase()).collect();
-    let visitor = ReadOnlyBalanceVisitor { venue: account.exchange.clone(), classification: account.classification.clone(), reserved_assets, excluded };
+    let visitor = ReadOnlyBalanceVisitor { venue: account.exchange.clone(), classification: account.classification.clone(), reserved_assets, excluded, identities: identities.clone() };
     let result = ccxt::exchanges::with_exchange_config(&venue_id(&account.exchange), config, visitor).await;
     match result {
         Some(result) => result,
@@ -249,13 +254,16 @@ async fn main() -> Result<()> {
         .with_context(|| format!("read {}", config_path.display()))?)?;
     if config.schema_version != 1 || config.accounts.is_empty() { bail!("account_connections.json must have schema_version=1 and at least one account"); }
 
+    let identity_path = root.join("normalized_market_data/exchange_asset_registry.jsonl");
+    let identities = AssetRegistry::load_jsonl(&identity_path)
+        .with_context(|| format!("load exchange asset identities from {}", identity_path.display()))?;
     let mut rows = Vec::new();
     let mut account_reports = Vec::new();
     let mut seen = BTreeSet::new();
     for account in &config.accounts {
         let venue = venue_id(&account.exchange);
         if !seen.insert(venue.clone()) { bail!("duplicate account configuration for {venue}"); }
-        let fetched = fetch_account(account).await
+        let fetched = fetch_account(account, &identities).await
             .with_context(|| format!("account initialisation failed for {venue}; no new treasury snapshot was installed"))?;
         let count = fetched.len();
         rows.extend(fetched);
@@ -311,7 +319,7 @@ mod tests {
         balance.total.insert("BTC".into(), 1.25);
         balance.free.insert("BTC".into(), 1.0);
         balance.used.insert("BTC".into(), 0.25);
-        let rows = balance_rows("bitstamp", balance, "trading", &BTreeSet::new(), &BTreeSet::new()).unwrap();
+        let rows = balance_rows("bitstamp", balance, "trading", &BTreeSet::new(), &BTreeSet::new(), &AssetRegistry::default()).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].total, Decimal::from_str("1.25").unwrap());
         assert_eq!(rows[0].available, Decimal::ONE);
@@ -323,7 +331,7 @@ mod tests {
         balance.total.insert("USDT".into(), 100.0);
         balance.free.insert("USDT".into(), 100.0);
         let excluded = BTreeSet::from(["USDT".to_string()]);
-        let rows = balance_rows("bitstamp", balance, "trading", &BTreeSet::new(), &excluded).unwrap();
+        let rows = balance_rows("bitstamp", balance, "trading", &BTreeSet::new(), &excluded, &AssetRegistry::default()).unwrap();
         assert_eq!(rows[0].available, Decimal::ZERO);
         assert_eq!(rows[0].classification, "excluded");
     }
