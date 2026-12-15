@@ -1,7 +1,7 @@
 use anyhow::Result;
 use chrono::Utc;
 use rust_decimal::Decimal;
-use std::{collections::BTreeMap,str::FromStr,time::Duration,future::Future};
+use std::{collections::BTreeMap,str::FromStr,time::{Duration,Instant},future::Future};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use ccxt_pro::{ExchangeRuntime, ExchangeBase, Params};
@@ -88,6 +88,7 @@ async fn supervise_mexc_market(sub: MarketSubscription, tx: mpsc::Sender<MarketE
  let venue = "mexc".to_string();
  let mut delay = Duration::from_millis(500);
  loop {
+  let started = Instant::now();
   match stream_mexc_market(sub.clone(), tx.clone()).await {
    Ok(()) => {
     let _ = tx.send(MarketEvent::Fault {
@@ -103,6 +104,7 @@ async fn supervise_mexc_market(sub: MarketSubscription, tx: mpsc::Sender<MarketE
     }).await;
    }
   }
+  if started.elapsed() >= Duration::from_secs(60) { delay = Duration::from_millis(500); }
   tokio::time::sleep(delay).await;
   delay = (delay * 2).min(Duration::from_secs(30));
  }
@@ -125,6 +127,7 @@ where F:Fn(Vec<MarketSubscription>,mpsc::Sender<MarketEvent>)->Fut+Copy+Send+'st
  Fut:Future<Output=std::result::Result<(),AdapterFault>>+Send+'static{
  let mut delay=Duration::from_millis(500);
  loop{
+  let started=Instant::now();
   let run=runner(subs.clone(),tx.clone());
   tokio::pin!(run);
   let mut heartbeat=tokio::time::interval(Duration::from_secs(10));
@@ -144,6 +147,7 @@ where F:Fn(Vec<MarketSubscription>,mpsc::Sender<MarketEvent>)->Fut+Copy+Send+'st
   };
   let _=tx.send(MarketEvent::Fault{venue:venue.clone(),category:fault.category,detail:fault.detail,
    received_at_ms:Utc::now().timestamp_millis()}).await;
+  if started.elapsed()>=Duration::from_secs(60){delay=Duration::from_millis(500);}
   tokio::time::sleep(delay).await;delay=(delay*2).min(Duration::from_secs(30));
  }
 }
