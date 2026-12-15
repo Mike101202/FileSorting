@@ -379,6 +379,7 @@ mod account_reconciliation_tests {
     fn applies_only_movements_after_baseline_and_keeps_accounts_separate_until_aggregation() {
         let baselines = vec![
             baseline("bitstamp", "primary", 1_000, "USDT", "1000", "900"),
+            baseline("bitstamp", "primary", 1_000, "BNB", "0.1", "0.1"),
             baseline("bitstamp", "secondary", 1_000, "USDT", "500", "500"),
         ];
         let movements = vec![
@@ -398,7 +399,7 @@ mod account_reconciliation_tests {
         let treasury = reconcile_account_inventory(&baselines, &movements, 1_200, 10_000).unwrap();
         assert_eq!(treasury.available("bitstamp", "USDT"), d("1300"));
         assert_eq!(treasury.available("bitstamp", "BTC"), d("1"));
-        assert_eq!(treasury.available("bitstamp", "BNB"), d("0"));
+        assert_eq!(treasury.available("bitstamp", "BNB"), d("0.09"));
     }
     #[test]
     fn refuses_stale_baselines_and_movements_without_matching_account() {
