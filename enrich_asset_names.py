@@ -59,14 +59,26 @@ def main():
     latest_assets = asset_files[-1]
     assets = read_jsonl(latest_assets)
 
-    request = urllib.request.Request(
-        API_URL,
-        headers={"User-Agent": "arb14-asset-name-enrichment/1.0", "Accept": "application/json"},
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        if response.status != 200:
-            raise RuntimeError(f"CoinPaprika returned HTTP {response.status}")
-        coins = json.loads(response.read().decode("utf-8"))
+    # Reuse a previously collected full CoinPaprika snapshot when available;
+    # otherwise fetch the public API list (no API key required).
+    local_snapshots = sorted((ROOT / "market_catalogues" / "external").glob("coinpaprika_coins_*.json"))
+    if local_snapshots:
+        reference_source = str(local_snapshots[-1])
+        with local_snapshots[-1].open(encoding="utf-8") as handle:
+            coins = json.load(handle)
+    else:
+        request = urllib.request.Request(
+            API_URL,
+            headers={"User-Agent": "arb14-asset-name-enrichment/1.0", "Accept": "application/json"},
+        )
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if response.status != 200:
+                raise RuntimeError(f"CoinPaprika returned HTTP {response.status}")
+            coins = json.loads(response.read().decode("utf-8"))
+        reference_source = API_URL
+
+    if not isinstance(coins, list):
+        raise ValueError("CoinPaprika coin reference must be a JSON array")
 
     by_symbol = reference_index(coins)
     output = ASSET_METADATA / "coinpaprika_name_candidates.jsonl"
@@ -89,7 +101,7 @@ def main():
                 "candidate_count": candidate_count,
                 "identity_verified": False,
                 "identity_evidence": None,
-                "source": "CoinPaprika /v1/coins; unique active ticker candidate for display enrichment only",
+                "source": reference_source + "; unique active ticker candidate for display enrichment only",
             }
             handle.write(json.dumps(record, separators=(",", ":")) + "\n")
 
