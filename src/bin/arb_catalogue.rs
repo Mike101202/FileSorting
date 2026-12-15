@@ -115,7 +115,6 @@ async fn fetch_source(client: &Client, source: &Source) -> Result<(Value, usize,
   if page_rows.is_empty(){
    bail!("{} returned an empty page",source.id);
   }
-  let page_len=page_rows.len();
   for row in page_rows {
    let identity=match source.pagination {
     Pagination::CoinbaseAfter=>row.get("id").and_then(Value::as_str),
