@@ -4,14 +4,14 @@ use rust_decimal::Decimal;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Write},
     str::FromStr,
     path::{Path, PathBuf},
     time::{Duration, Instant},
-    sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}},
+    sync::{Arc, RwLock, Mutex, OnceLock, atomic::{AtomicU64, Ordering}},
 };
 use tokio::sync::mpsc;
 
@@ -246,6 +246,7 @@ fn launch_opportunity_monitor(
     multi_venue_path: PathBuf,
     transfer_routes: Vec<TransferRoute>,
     order_path: PathBuf,
+    blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>>,
 ) -> Result<tokio::task::JoinHandle<()>> {
     let mut tail = JsonlTail::open_from_end(&journal_path)?;
     let handle = tokio::spawn(async move {
@@ -284,7 +285,7 @@ fn launch_opportunity_monitor(
                         }
                         if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
                             &rules, &treasury, &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
-                            &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
+                            &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &blocked_markets, received_at_ms) {
                             eprintln!("Opportunity scan error: {error}");
                         }
                     }
@@ -299,7 +300,7 @@ fn launch_opportunity_monitor(
                         if let Some(book) = books.get(&market).cloned() {
                             if let Err(error) = append_direct_opportunities(&book, &books, &assets, &fees,
                                 &rules, &treasury, &mut tracker, &mut research_tracker, &mut cycle_tracker, &mut multi_tracker, &control, &risk_config, &mut order_ledger,
-                                &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, received_at_ms) {
+                                &opportunity_path, &research_path, &cycle_path, &order_path, &multi_venue_path, &transfer_routes, &blocked_markets, received_at_ms) {
                                 eprintln!("Opportunity scan error: {error}");
                             }
                         }
@@ -448,6 +449,7 @@ fn launch_fill_reconciler(
     feedback_path: PathBuf,
     fees: FeeRegistry,
     markets: MarketRegistry,
+    blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>>,
 ) -> Result<tokio::task::JoinHandle<()>> {
     if let Some(parent) = input_path.parent() { fs::create_dir_all(parent)?; }
     OpenOptions::new().create(true).append(true).open(&input_path)?;
@@ -473,6 +475,11 @@ fn launch_fill_reconciler(
                                 eprintln!("Fee reconciliation write failed: {error}");
                             }
                             let event = feedback.observe(&fill, &variance);
+                            if event.circuit_open {
+                                if let Ok(mut blocked) = blocked_markets.write() {
+                                    blocked.insert((event.venue.to_ascii_lowercase(), event.market.to_ascii_uppercase()));
+                                }
+                            }
                             if let Err(error) = append_jsonl(&feedback_path, &event) {
                                 eprintln!("Cost feedback write failed: {error}");
                             }
@@ -582,11 +589,17 @@ fn append_direct_opportunities(
     order_path: &Path,
     multi_venue_path: &Path,
     transfer_routes: &[TransferRoute],
+    blocked_markets: &Arc<RwLock<BTreeSet<(String, String)>>>,
     now_ms: i64,
 ) -> Result<()> {
     let base_id = assets.canonical_crypto(&changed.market.venue, &changed.market.base).map(str::to_owned);
     let quote_id = assets.canonical_crypto(&changed.market.venue, &changed.market.quote).map(str::to_owned);
-    let all = store.all();
+    let blocked = blocked_markets.read().map(|set| set.clone()).unwrap_or_default();
+    // A fee fault blocks that venue/market conservatively across accounts until
+    // an explicit operator reset is implemented.
+    let all: Vec<Book> = store.all().into_iter().filter(|book| {
+        !blocked.contains(&(book.market.venue.to_ascii_lowercase(), book.market.native_symbol.to_ascii_uppercase()))
+    }).collect();
 
     // Cross-exchange comparisons require verified canonical identities. Same-venue
     // cycles below may still be analysed using exchange-local asset codes.
@@ -936,14 +949,16 @@ async fn main() -> Result<()> {
     let fill_history_path = root.join("data/trade_history/fills.jsonl");
     let fee_variance_path = root.join("data/reconciliation/fee_variances.jsonl");
     let cost_feedback_path = root.join("data/reconciliation/cost_feedback.jsonl");
+    let blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>> = Arc::new(RwLock::new(BTreeSet::new()));
     let _fill_reconciler_task = launch_fill_reconciler(
         fill_history_path, fee_variance_path, cost_feedback_path, fees.clone(), markets.clone(),
+        blocked_markets.clone(),
     )?;
 
     let _opportunity_monitor_task = launch_opportunity_monitor(
         journal_path.clone(), assets.clone(), fees.clone(), rules.clone(), treasury.clone(),
         control.clone(), risk_config.clone(), opportunity_path, direct_research_path, cycle_path, multi_venue_path,
-        transfer_routes.clone(), order_path,
+        transfer_routes.clone(), order_path, blocked_markets.clone(),
     )?;
     let _ripple_monitor_task = launch_ripple_monitor(
         journal_path.clone(), assets.clone(), fees.clone(), shock_path, response_path,
