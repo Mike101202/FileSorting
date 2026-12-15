@@ -173,6 +173,10 @@ mod tests{
    Level{price:d("110"),amount:d("5")},
    Level{price:d("100"),amount:d("5")},
   ];
+  book.asks=vec![
+   Level{price:d("120"),amount:d("5")},
+   Level{price:d("121"),amount:d("5")},
+  ];
   fee.rate=Decimal::ZERO;fee.fee_currency="output".into();fee.third_token=None;
   fee.third_token_per_quote=None;fee.available_fee_token=None;
   let result=simulate(&book,Side::SellBase,d("7"),&fee,&rules,2_000,1).unwrap();
