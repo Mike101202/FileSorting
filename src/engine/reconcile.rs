@@ -113,13 +113,13 @@ impl CostFeedbackEngine {
             account: fill.account.clone(),
             market: fill.market.clone(),
             trade_id: fill.trade_id.clone(),
-            status: if state.circuit_open { "circuit_open" } else if fill.expected_fee.is_none() {
+            status: (if state.circuit_open { "circuit_open" } else if fill.expected_fee.is_none() {
                 "unpriced_observation"
-            } else if relative.is_some() { "observed" } else { "insufficient_data" }.into(),
+            } else if relative.is_some() { "observed" } else { "insufficient_data" }).into(),
             expected_fee: fill.expected_fee,
             actual_fee: fill.actual_fee,
             fee_currency: fill.actual_fee_currency.clone(),
-            variance_pct: relative.map(|r| r * Decimal::ONE_HUNDRED),
+            variance_pct: relative.map(|r| r * Decimal::from(100)),
             sample_count: state.samples,
             circuit_open: state.circuit_open,
             reason,
