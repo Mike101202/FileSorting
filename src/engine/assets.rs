@@ -10,7 +10,7 @@ pub enum AssetClass{Crypto,Stablecoin,Fiat,Tokenized,Unknown}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct AssetMapping{
  pub venue:String,pub exchange_asset_code:String,pub canonical_asset:String,pub canonical_asset_id:String,
- pub asset_class:AssetClass,pub identity_verified:bool,
+ pub asset_class:AssetClass,pub identity_verified:bool,\n #[serde(default)] pub market_count:usize,
  #[serde(default="one")] pub unit_scale:Decimal,
  pub contract_address:Option<String>,pub chain:Option<String>,
 }
@@ -40,7 +40,7 @@ impl AssetRegistry{
    let verified=v.get("identity_verified").or_else(||v.get("verified")).and_then(Value::as_bool).unwrap_or(false);
    let scale=v.get("unit_scale").and_then(|x|x.as_str().map(str::to_owned).or_else(||x.as_number().map(|n|n.to_string()))).and_then(|s|s.parse().ok()).unwrap_or(Decimal::ONE);
    let m=AssetMapping{venue:venue_id(venue),exchange_asset_code:code.into(),canonical_asset:canonical.into(),canonical_asset_id:canonical_id.into(),
-    asset_class:class,identity_verified:verified,unit_scale:scale,
+    asset_class:class,identity_verified:verified,market_count:v.get("total_market_count").and_then(Value::as_u64).unwrap_or(0) as usize,unit_scale:scale,
     contract_address:v.get("contract_address").and_then(Value::as_str).map(str::to_owned),
     chain:v.get("chain").and_then(Value::as_str).map(str::to_owned)};
    out.mappings.insert((m.venue.clone(),m.exchange_asset_code.clone()),m);
@@ -54,6 +54,11 @@ impl AssetRegistry{
   // They remain distinct from the underlying asset unless the curated registry explicitly maps them together.
   if !m.identity_verified||!matches!(m.asset_class,AssetClass::Crypto|AssetClass::Stablecoin|AssetClass::Tokenized){return None;}
   Some(&m.canonical_asset_id)
+ }
+ pub fn native_code_for_label(&self,venue:&str,label:&str)->Option<&str>{
+  let venue=venue_id(venue);
+  self.mappings.values().filter(|m|m.venue==venue&&m.identity_verified&&m.canonical_asset==label)
+   .max_by_key(|m|m.market_count).map(|m|m.exchange_asset_code.as_str())
  }
  pub fn canonical_label(&self,venue:&str,code:&str)->Option<&str>{
   let m=self.get(venue,code)?;
@@ -86,7 +91,7 @@ mod tests {
     use super::*;
     fn mapping(code:&str,class:AssetClass,verified:bool)->AssetMapping {
         AssetMapping{venue:"kraken".into(),exchange_asset_code:code.into(),canonical_asset:code.into(),canonical_asset_id:code.into(),
-            asset_class:class,identity_verified:verified,unit_scale:Decimal::ONE,
+            asset_class:class,identity_verified:verified,market_count:0,unit_scale:Decimal::ONE,
             contract_address:None,chain:None}
     }
     #[test]
