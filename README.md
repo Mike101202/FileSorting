@@ -60,7 +60,7 @@ python3 enrich_asset_names.py
 python3 build_exchange_asset_registry.py
 ```
 
-The display-name enrichment compares exchange metadata with CoinPaprika and CoinLore catalogues. A unique symbol/name candidate may fill a missing display label, but it never verifies an asset identity or creates a canonical cross-exchange mapping. Ambiguous symbols remain unassigned. CoinLore reference data is provided by [CoinLore](https://www.coinlore.com/); retain this attribution when redistributing derived catalogue data.
+The collector also retrieves Crypto.com public instrument metadata and extracts spot base/quote currencies; it does not infer wallet networks from trading instruments. Binance capital configuration, Bybit coin/network information, OKX currency configuration and Crypto.com wallet network data require authenticated access. The display-name enrichment compares exchange metadata with CoinPaprika and CoinLore catalogues. A unique symbol/name candidate may fill a missing display label, but it never verifies an asset identity or creates a canonical cross-exchange mapping. Ambiguous symbols remain unassigned. CoinLore reference data is provided by [CoinLore](https://www.coinlore.com/); retain this attribution when redistributing derived catalogue data.
 
 ## Fee registry
 
