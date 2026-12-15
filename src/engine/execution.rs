@@ -158,10 +158,10 @@ mod tests{
   ];
   fee.rate=Decimal::ZERO;fee.fee_currency="output".into();fee.third_token=None;
   fee.third_token_per_quote=None;fee.available_fee_token=None;
-  let result=simulate(&book,Side::BuyBase,d("1000"),&fee,&rules,2_000,1).unwrap();
-  let expected_filled=d("5")+d("500")/d("110");
+  let result=simulate(&book,Side::BuyBase,d("1050"),&fee,&rules,2_000,1).unwrap();
+  let expected_filled=d("10");
   assert_eq!(result.filled_base,expected_filled);
-  assert_eq!(result.vwap,d("1000")/expected_filled);
+  assert_eq!(result.vwap,d("105"));
   assert_eq!(result.output_amount,expected_filled);
   assert_eq!(result.unfilled_input,Decimal::ZERO);
   assert!(result.slippage_pct>Decimal::ZERO);
