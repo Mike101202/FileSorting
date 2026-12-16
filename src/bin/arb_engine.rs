@@ -80,6 +80,21 @@ fn append_jsonl<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     Ok(())
 }
 
+/// Append a critical paper-ledger record and request stable storage before
+/// allowing the in-memory paper portfolio to advance. This is intentionally
+/// separate from high-volume market-data journaling.
+fn append_jsonl_durable<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    serde_json::to_writer(&mut file, value)?;
+    file.write_all(b"\\n")?;
+    file.flush()?;
+    file.sync_data()?;
+    Ok(())
+}
+
 fn replace_jsonl<T: Serialize>(path: &Path, values: &[T]) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -505,7 +520,7 @@ fn load_paper_order_ids(path: &Path, ledger: &mut OrderLedger) -> Result<()> {
 
 fn load_paper_treasury(path: &Path, seed: &Treasury) -> Result<Treasury> {
     if env::var("ARB_PAPER_RESET").ok().as_deref() == Some("1") || !path.exists() {
-        append_jsonl(
+        append_jsonl_durable(
             path,
             &json!({
                 "paper_inventory_reset": true,
@@ -1550,7 +1565,7 @@ fn append_direct_opportunities(
                                             // inventory before publishing that inventory in
                                             // memory. If the journal write fails, the running
                                             // treasury must not advance ahead of recoverable state.
-                                            append_jsonl(
+                                            append_jsonl_durable(
                                                 order_path,
                                                 &json!({
                                                     "buy": buy,
