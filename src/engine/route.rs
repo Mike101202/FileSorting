@@ -529,7 +529,9 @@ mod multi_venue_tests {
     }
     #[test]
     fn same_venue_cycle_rejects_partial_intermediate_fill() {
-        let books = vec![book("a", "99", "100")];
+        let mut shallow = book("a", "99", "100");
+        shallow.bids[0].amount = d("0.1");
+        let books = vec![shallow];
         let mut fees = BTreeMap::new();
         fees.insert(("a".into(), "BTC/USDT".into()), policy());
         let mut treasury = Treasury::default();
