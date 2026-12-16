@@ -16,9 +16,13 @@ macro_rules! probe {
                 let book = exchange
                     .watch_order_book($symbol, Some(10), Params::none())
                     .await
-                    .map_err(|e| format!("watch_order_book: {e}"))?;
-                let bid = book.bids.first().ok_or("empty bid side")?;
-                let ask = book.asks.first().ok_or("empty ask side")?;
+                    .map_err(|e| format!("first watch_order_book update: {e}"))?;
+                let next_book = exchange
+                    .watch_order_book($symbol, Some(10), Params::none())
+                    .await
+                    .map_err(|e| format!("second watch_order_book update: {e}"))?;
+                let bid = next_book.bids.first().ok_or("empty bid side on second update")?;
+                let ask = next_book.asks.first().ok_or("empty ask side on second update")?;
                 if !bid[0].is_finite()
                     || !ask[0].is_finite()
                     || !bid[1].is_finite()
@@ -31,13 +35,13 @@ macro_rules! probe {
                 {
                     return Err("invalid/crossed top of book".to_string());
                 }
-                Ok::<_, String>((book.timestamp, book.nonce, bid[0], ask[0]))
+                Ok::<_, String>((next_book.timestamp, next_book.nonce, bid[0], ask[0], book.timestamp))
             })
             .await
             .map_err(|_| "20-second WebSocket probe timed out".to_string())??;
             println!(
-                "WS_SMOKE venue={} symbol={} timestamp={:?} nonce={:?} bid={} ask={} status=PASS",
-                $name, $symbol, result.0, result.1, result.2, result.3
+                "WS_SMOKE venue={} symbol={} updates=2 first_timestamp={:?} latest_timestamp={:?} nonce={:?} bid={} ask={} status=PASS",
+                $name, $symbol, result.4, result.0, result.1, result.2, result.3
             );
             Ok(())
         }
