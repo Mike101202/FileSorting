@@ -2,6 +2,7 @@ pub mod asset_networks;
 pub mod assets;
 pub mod ccxt_feed;
 pub mod ccxt_rest_feed;
+pub mod ccxt_pro_single_feed;
 pub mod direct;
 pub mod execution;
 pub mod feed;
