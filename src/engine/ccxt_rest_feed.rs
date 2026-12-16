@@ -157,7 +157,6 @@ rest_poller!(poll_poloniex, ccxt::Poloniex, "poloniex");
 rest_poller!(poll_toobit, ccxt::Toobit, "toobit");
 rest_poller!(poll_upbit, ccxt::Upbit, "upbit");
 rest_poller!(poll_whitebit, ccxt::Whitebit, "whitebit");
-rest_poller!(poll_woo, ccxt::Woo, "woo");
 
 async fn supervise<F, Fut>(
     venue: String,
@@ -230,6 +229,5 @@ pub fn launch_ccxt_rest_feeds(
     launch!("toobit", poll_toobit);
     launch!("upbit", poll_upbit);
     launch!("whitebit", poll_whitebit);
-    launch!("woo", poll_woo);
     handles
 }
