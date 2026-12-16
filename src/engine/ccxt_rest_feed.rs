@@ -10,6 +10,7 @@ use crate::engine::{
 };
 use ccxt::{ExchangeRuntime, Params};
 use chrono::Utc;
+use futures_util::FutureExt;
 use rust_decimal::Decimal;
 use std::{
     future::Future,
@@ -17,7 +18,6 @@ use std::{
     str::FromStr,
     time::{Duration, Instant},
 };
-use futures_util::FutureExt;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
