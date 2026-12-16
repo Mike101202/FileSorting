@@ -1,7 +1,96 @@
 use crate::engine::{
     execution::{Conversion, Side},
     treasury::Treasury,
+    Book,
 };
+use rust_decimal::Decimal;
+use std::collections::{BTreeMap, BTreeSet};
+
+
+/// Tracks quantities already consumed by the paper simulator at each visible
+/// price level. Consumption survives ordinary book refreshes and deltas; it is
+/// cleared only after that price level disappears from the venue's book. This
+/// deliberately undercounts replenished liquidity at an unchanged price rather
+/// than repeatedly treating the same displayed size as fresh executable depth.
+#[derive(Clone, Debug, Default)]
+pub struct PaperLiquidityLedger {
+    consumed_bids: BTreeMap<(String, String, Decimal), Decimal>,
+    consumed_asks: BTreeMap<(String, String, Decimal), Decimal>,
+}
+
+impl PaperLiquidityLedger {
+    pub fn clear(&mut self) {
+        self.consumed_bids.clear();
+        self.consumed_asks.clear();
+    }
+
+    pub fn record_conversion(&mut self, conversion: &Conversion) {
+        for fill in &conversion.fills {
+            self.record_fill(
+                &conversion.venue,
+                &conversion.symbol,
+                conversion.side,
+                fill.price,
+                fill.quantity,
+            );
+        }
+    }
+
+    pub fn record_fill(
+        &mut self,
+        venue: &str,
+        symbol: &str,
+        side: Side,
+        price: Decimal,
+        quantity: Decimal,
+    ) {
+        if quantity <= Decimal::ZERO || price <= Decimal::ZERO {
+            return;
+        }
+        let levels = match side {
+            Side::BuyBase => &mut self.consumed_asks,
+            Side::SellBase => &mut self.consumed_bids,
+        };
+        *levels
+            .entry((venue.to_string(), symbol.to_string(), price))
+            .or_insert(Decimal::ZERO) += quantity;
+    }
+
+    /// Return a scan-only book with previously simulated fills removed.
+    /// The source BookStore remains untouched.
+    pub fn apply_book(&mut self, book: &mut Book) {
+        let venue = book.market.venue.as_str();
+        let symbol = book.market.native_symbol.as_str();
+        let bid_prices: BTreeSet<_> = book.bids.iter().map(|level| level.price).collect();
+        let ask_prices: BTreeSet<_> = book.asks.iter().map(|level| level.price).collect();
+
+        self.consumed_bids.retain(|(v, s, price), _| {
+            v != venue || s != symbol || bid_prices.contains(price)
+        });
+        self.consumed_asks.retain(|(v, s, price), _| {
+            v != venue || s != symbol || ask_prices.contains(price)
+        });
+
+        for level in &mut book.bids {
+            if let Some(consumed) =
+                self.consumed_bids
+                    .get(&(venue.to_string(), symbol.to_string(), level.price))
+            {
+                level.amount = (level.amount - *consumed).max(Decimal::ZERO);
+            }
+        }
+        for level in &mut book.asks {
+            if let Some(consumed) =
+                self.consumed_asks
+                    .get(&(venue.to_string(), symbol.to_string(), level.price))
+            {
+                level.amount = (level.amount - *consumed).max(Decimal::ZERO);
+            }
+        }
+        book.bids.retain(|level| level.amount > Decimal::ZERO);
+        book.asks.retain(|level| level.amount > Decimal::ZERO);
+    }
+}
 
 fn apply_conversion(
     treasury: &mut Treasury,
@@ -192,6 +281,60 @@ mod tests {
         let mut balances = treasury("1");
         assert!(apply_pair(&mut balances, &buy, &sell, 2).is_err());
         assert_eq!(balances.available("buy", "USDT"), d("1000"));
+    }
+
+    #[test]
+    fn consumed_ask_depth_is_not_reused_after_a_refresh() {
+        let mut book = Book {
+            market: crate::engine::MarketKey {
+                venue: "buy".into(),
+                native_symbol: "BTC/USDT".into(),
+                base: "BTC".into(),
+                quote: "USDT".into(),
+            },
+            bids: vec![crate::engine::Level { price: d("99"), amount: d("2") }],
+            asks: vec![crate::engine::Level { price: d("100"), amount: d("2") }],
+            received_at_ms: 1,
+            sequence: Some(1),
+            health: crate::engine::BookHealth::Online,
+        };
+        let mut ledger = PaperLiquidityLedger::default();
+        ledger.record_fill("buy", "BTC/USDT", Side::BuyBase, d("100"), d("1.25"));
+        ledger.apply_book(&mut book);
+        assert_eq!(book.asks[0].amount, d("0.75"));
+
+        // A refresh with the same displayed amount does not restore consumed size.
+        book.asks[0].amount = d("2");
+        book.sequence = Some(2);
+        ledger.apply_book(&mut book);
+        assert_eq!(book.asks[0].amount, d("0.75"));
+    }
+
+    #[test]
+    fn disappeared_price_level_releases_old_consumption() {
+        let mut book = Book {
+            market: crate::engine::MarketKey {
+                venue: "sell".into(),
+                native_symbol: "BTC/USDT".into(),
+                base: "BTC".into(),
+                quote: "USDT".into(),
+            },
+            bids: vec![crate::engine::Level { price: d("100"), amount: d("2") }],
+            asks: vec![crate::engine::Level { price: d("101"), amount: d("2") }],
+            received_at_ms: 1,
+            sequence: Some(1),
+            health: crate::engine::BookHealth::Online,
+        };
+        let mut ledger = PaperLiquidityLedger::default();
+        ledger.record_fill("sell", "BTC/USDT", Side::SellBase, d("100"), d("1.5"));
+        ledger.apply_book(&mut book);
+        assert_eq!(book.bids[0].amount, d("0.5"));
+
+        book.bids.clear();
+        ledger.apply_book(&mut book);
+        book.bids.push(crate::engine::Level { price: d("100"), amount: d("2") });
+        ledger.apply_book(&mut book);
+        assert_eq!(book.bids[0].amount, d("2"));
     }
 
     #[test]
