@@ -127,6 +127,12 @@ fn walk(
         let Ok(c) = simulate(e.book, e.side, amount, fee, &rule, age, now) else {
             continue;
         };
+        // A route is executable only when every intermediate leg consumes the
+        // complete output of the previous leg. Carrying a partial fill forward
+        // would silently strand inventory in an intermediate asset.
+        if !c.unfilled_input.is_zero() {
+            continue;
+        }
         let next = c.output_amount;
         path.push(c);
         if closes {
@@ -521,6 +527,39 @@ mod multi_venue_tests {
             verified: true,
         }
     }
+    #[test]
+    fn same_venue_cycle_rejects_partial_intermediate_fill() {
+        let books = vec![book("a", "99", "100")];
+        let mut fees = BTreeMap::new();
+        fees.insert(("a".into(), "BTC/USDT".into()), policy());
+        let mut treasury = Treasury::default();
+        treasury.balances.insert(
+            "a|USDT".into(),
+            Balance {
+                total: d("1000"),
+                available: d("1000"),
+                reserved: Decimal::ZERO,
+                in_flight: Decimal::ZERO,
+                updated_at_ms: 10_000,
+            },
+        );
+        let found = find_cycles(
+            &books,
+            &fees,
+            &BTreeMap::new(),
+            &treasury,
+            2_000,
+            10_000,
+            5,
+            d("1000"),
+            d("-100"),
+        );
+        assert!(
+            found.is_empty(),
+            "a buy leg must not be followed by a sell that can consume only a fraction of its BTC"
+        );
+    }
+
     #[test]
     fn cross_venue_cycle_requires_and_prices_verified_transfers() {
         let books = vec![book("a", "99", "100"), book("b", "105", "106")];
