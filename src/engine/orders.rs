@@ -81,6 +81,7 @@ impl TradeControl {
 pub struct OrderLedger {
     pub orders: BTreeMap<String, OrderRecord>,
     seen_trade_ids: BTreeSet<(String, String)>,
+    seen_order_ids: BTreeSet<String>,
 }
 impl OrderLedger {
     pub fn paper_order(
@@ -93,7 +94,7 @@ impl OrderLedger {
         if !gate.approved {
             return Err(format!("risk gate rejected: {}", gate.reasons.join("; ")));
         }
-        if self.orders.contains_key(&id) {
+        if self.seen_order_ids.contains(&id) || self.orders.contains_key(&id) {
             return Err("duplicate local order id".into());
         }
         let status = if c.unfilled_input > Decimal::ZERO {
@@ -115,9 +116,20 @@ impl OrderLedger {
             reason: None,
             fills: c.fills.clone(),
         };
+        self.seen_order_ids.insert(id.clone());
         self.orders.insert(id, o.clone());
         Ok(o)
     }
+    /// Restore a paper order identifier from the append-only journal so the
+    /// same unchanged public book cannot be simulated twice after a restart.
+    pub fn remember_order_id(&mut self, id: impl Into<String>) {
+        self.seen_order_ids.insert(id.into());
+    }
+
+    pub fn has_order_id(&self, id: &str) -> bool {
+        self.seen_order_ids.contains(id) || self.orders.contains_key(id)
+    }
+
     pub fn record_trade_id(&mut self, venue: &str, trade_id: &str) -> bool {
         self.seen_trade_ids.insert((venue.into(), trade_id.into()))
     }
@@ -163,5 +175,16 @@ impl OrderLedger {
         o.status = next;
         o.updated_at_ms = now_ms;
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_paper_order_id_is_rejected_as_duplicate() {
+        let mut ledger = OrderLedger::default();
+        ledger.remember_order_id("paper-book-fingerprint");
+        assert!(ledger.has_order_id("paper-book-fingerprint"));
     }
 }

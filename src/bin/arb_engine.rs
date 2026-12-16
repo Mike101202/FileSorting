@@ -4,7 +4,8 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet},
+    hash::{Hash, Hasher},
     env,
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Write},
@@ -449,6 +450,50 @@ fn load_treasury(path: &Path) -> Result<Treasury> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
+fn paper_book_fingerprint(book: &Book) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    book.market.venue.hash(&mut hasher);
+    book.market.native_symbol.hash(&mut hasher);
+    for level in book.bids.iter().chain(book.asks.iter()) {
+        level.price.normalize().to_string().hash(&mut hasher);
+        level.amount.normalize().to_string().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn load_paper_order_ids(path: &Path, ledger: &mut OrderLedger) -> Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let file = File::open(path).with_context(|| format!("open paper order journal {}", path.display()))?;
+    let mut reader = BufReader::new(file);
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        if reader.read_until(b'\\n', &mut bytes)? == 0 {
+            break;
+        }
+        if bytes.last() != Some(&b'\\n') {
+            break;
+        }
+        let line = std::str::from_utf8(&bytes).context("paper order journal is not UTF-8")?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let record: Value = serde_json::from_str(line).context("decode paper order journal record")?;
+        for side in ["buy", "sell"] {
+            if let Some(id) = record
+                .get(side)
+                .and_then(|order| order.get("order_id"))
+                .and_then(Value::as_str)
+            {
+                ledger.remember_order_id(id.to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn load_paper_treasury(path: &Path, seed: &Treasury) -> Result<Treasury> {
     if env::var("ARB_PAPER_RESET").ok().as_deref() == Some("1") || !path.exists() {
         append_jsonl(
@@ -518,6 +563,12 @@ fn launch_opportunity_monitor(
         let mut cycle_tracker = OpportunityTracker::default();
         let mut multi_tracker = OpportunityTracker::default();
         let mut order_ledger = OrderLedger::default();
+        if control.mode == ExecutionMode::Paper {
+            if let Err(error) = load_paper_order_ids(&order_path, &mut order_ledger) {
+                eprintln!("Paper order recovery failed; paper execution disabled: {error}");
+                order_ledger = OrderLedger::default();
+            }
+        }
         // Paper balances are isolated from live inventory and resume from the
         // latest snapshot recorded with a successful paper order.
         let seed_treasury = treasury.read().map(|value| value.clone()).unwrap_or_default();
@@ -1407,6 +1458,24 @@ fn append_direct_opportunities(
                                 now_ms,
                             );
                             if buy_gate.approved && sell_gate.approved {
+                                let buy_id = format!(
+                                    "paper-{}-{}-{:016x}-buy",
+                                    opportunity.buy_venue,
+                                    opportunity.buy.symbol,
+                                    paper_book_fingerprint(buy_book)
+                                );
+                                let sell_id = format!(
+                                    "paper-{}-{}-{:016x}-sell",
+                                    opportunity.sell_venue,
+                                    opportunity.sell.symbol,
+                                    paper_book_fingerprint(sell_book)
+                                );
+                                // Do not count the same unchanged displayed depth twice.
+                                if order_ledger.has_order_id(&buy_id)
+                                    || order_ledger.has_order_id(&sell_id)
+                                {
+                                    continue;
+                                }
                                 // Simulate both legs against a private copy first. Neither
                                 // inventory movement is committed unless both legs are fundable.
                                 let mut next_treasury = treasury.clone();
@@ -1417,15 +1486,14 @@ fn append_direct_opportunities(
                                     now_ms,
                                 ) {
                                     Ok(()) => {
-                                        let n = EVENT_ID.fetch_add(1, Ordering::Relaxed);
                                         let buy = order_ledger.paper_order(
-                                            format!("paper-{now_ms}-{n}-buy"),
+                                            buy_id,
                                             &opportunity.buy,
                                             &buy_gate,
                                             now_ms,
                                         );
                                         let sell = order_ledger.paper_order(
-                                            format!("paper-{now_ms}-{n}-sell"),
+                                            sell_id,
                                             &opportunity.sell,
                                             &sell_gate,
                                             now_ms,
@@ -1854,6 +1922,9 @@ async fn main() -> Result<()> {
         let mut replay_ripple = RippleEngine::default();
         let mut replay_study = RippleStudy::default();
         let mut replay_orders = OrderLedger::default();
+        if control.mode == ExecutionMode::Paper {
+            load_paper_order_ids(&order_path, &mut replay_orders)?;
+        }
         let mut replay_treasury = if control.mode == ExecutionMode::Paper {
             load_paper_treasury(&order_path, &treasury)?
         } else {
