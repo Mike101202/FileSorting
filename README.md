@@ -27,7 +27,7 @@ The collector reconnects each stream independently with exponential backoff and 
 cargo run --release --bin exchange_ws_smoke
 ```
 
-This validates connectivity and basic top-of-book sanity; it does not prove checksum verification, full-depth correctness, sustained uptime, fee eligibility or executable liquidity. The normal CI job runs this probe against all eleven venues.
+This validates connectivity and basic top-of-book sanity; it does not prove checksum verification, full-depth correctness, sustained uptime, fee eligibility or executable liquidity. The normal CI job runs this probe against all ten venues.
 
 ## Public feed smoke test
 
