@@ -52,13 +52,13 @@ pub fn select_paper_candidates(
     let mut selected: BTreeMap<Pair, (usize, Decimal, Decimal)> = BTreeMap::new();
     for (index, opportunity) in opportunities.iter().enumerate() {
         let scale = assets
-            .get(&opportunity.buy_venue, &opportunity.quote)
+            .get(&opportunity.buy_venue, &opportunity.buy.input_asset)
             .map(|mapping| mapping.unit_scale)
             .unwrap_or(Decimal::ONE);
         if scale <= Decimal::ZERO {
             continue;
         }
-        let available = treasury.available(&opportunity.buy_venue, &opportunity.quote) * scale;
+        let available = treasury.available(&opportunity.buy_venue, &opportunity.buy.input_asset) * scale;
         if available <= Decimal::ZERO || opportunity.quote_cost <= Decimal::ZERO {
             continue;
         }
@@ -162,7 +162,7 @@ mod tests {
         let opportunities = vec![
             opportunity("10", "0.2"),
             opportunity("250", "1.0"),
-            opportunity("50", "0.55"),
+            opportunity("132.5", "0.55"),
         ];
         let mut treasury = Treasury::default();
         treasury.balances.insert(
