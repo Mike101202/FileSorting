@@ -75,7 +75,12 @@ pub fn assess(
                 b.market.venue, b.market.native_symbol
             ));
         }
-        if now_ms.saturating_sub(b.received_at_ms) > cfg.max_book_age_ms {
+        if b.received_at_ms > now_ms {
+            reasons.push(format!(
+                "{} {} has a future receive timestamp",
+                b.market.venue, b.market.native_symbol
+            ));
+        } else if now_ms.saturating_sub(b.received_at_ms) > cfg.max_book_age_ms {
             reasons.push(format!(
                 "{} {} is stale",
                 b.market.venue, b.market.native_symbol
@@ -89,4 +94,52 @@ pub fn assess(
         }
     }
     GateDecision { approved: reasons.is_empty(), reasons }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{Level, MarketKey};
+
+    fn d(value: &str) -> Decimal {
+        value.parse().unwrap()
+    }
+
+    #[test]
+    fn future_dated_book_fails_the_risk_gate() {
+        let book = Book {
+            market: MarketKey {
+                venue: "venue".into(),
+                native_symbol: "BTC/USDT".into(),
+                base: "BTC".into(),
+                quote: "USDT".into(),
+            },
+            bids: vec![Level { price: d("99"), amount: d("1") }],
+            asks: vec![Level { price: d("100"), amount: d("1") }],
+            received_at_ms: 1_001,
+            sequence: Some(1),
+            health: BookHealth::Online,
+        };
+        let config = RiskConfig {
+            stop_new_trades: false,
+            max_book_age_ms: 1_000,
+            min_net_return_pct: Decimal::ZERO,
+            max_route_notional: d("1000"),
+            max_single_venue_exposure: d("1000"),
+        };
+        let decision = assess(
+            &[&book],
+            &Treasury::default(),
+            "venue",
+            "USDT",
+            Decimal::ZERO,
+            true,
+            Decimal::ONE,
+            d("100"),
+            &config,
+            1_000,
+        );
+        assert!(!decision.approved);
+        assert!(decision.reasons.iter().any(|reason| reason.contains("future receive timestamp")));
+    }
 }

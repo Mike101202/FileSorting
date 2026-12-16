@@ -41,6 +41,9 @@ impl Book {
         if self.health != BookHealth::Online {
             return Err(format!("book health is {:?}", self.health));
         }
+        if self.received_at_ms > now_ms {
+            return Err("book receive timestamp is in the future".into());
+        }
         if now_ms.saturating_sub(self.received_at_ms) > max_age_ms {
             return Err("book is stale".into());
         }

@@ -449,6 +449,46 @@ fn load_treasury(path: &Path) -> Result<Treasury> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
+fn load_paper_treasury(path: &Path, seed: &Treasury) -> Result<Treasury> {
+    if env::var("ARB_PAPER_RESET").ok().as_deref() == Some("1") || !path.exists() {
+        append_jsonl(
+            path,
+            &json!({
+                "paper_inventory_reset": true,
+                "paper_inventory_after": seed,
+                "timestamp_ms": Utc::now().timestamp_millis()
+            }),
+        )?;
+        return Ok(seed.clone());
+    }
+
+    let file = File::open(path).with_context(|| format!("open paper order journal {}", path.display()))?;
+    let mut reader = BufReader::new(file);
+    let mut bytes = Vec::new();
+    let mut latest: Option<Treasury> = None;
+    loop {
+        bytes.clear();
+        if reader.read_until(b'\\n', &mut bytes)? == 0 {
+            break;
+        }
+        if bytes.last() != Some(&b'\\n') {
+            break;
+        }
+        let line = std::str::from_utf8(&bytes).context("paper order journal is not UTF-8")?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let record: Value = serde_json::from_str(line).context("decode paper order journal record")?;
+        if let Some(snapshot) = record.get("paper_inventory_after") {
+            latest = Some(
+                serde_json::from_value(snapshot.clone())
+                    .context("decode paper inventory snapshot")?,
+            );
+        }
+    }
+    Ok(latest.unwrap_or_else(|| seed.clone()))
+}
+
 fn load_trade_control(path: &Path) -> TradeControl {
     TradeControl::load(path)
 }
@@ -478,9 +518,16 @@ fn launch_opportunity_monitor(
         let mut cycle_tracker = OpportunityTracker::default();
         let mut multi_tracker = OpportunityTracker::default();
         let mut order_ledger = OrderLedger::default();
-        // Paper balances are isolated from the read-only exchange inventory and
-        // persist for this engine session only.
-        let mut paper_treasury = treasury.read().map(|value| value.clone()).unwrap_or_default();
+        // Paper balances are isolated from live inventory and resume from the
+        // latest snapshot recorded with a successful paper order.
+        let seed_treasury = treasury.read().map(|value| value.clone()).unwrap_or_default();
+        let mut paper_treasury = match load_paper_treasury(&order_path, &seed_treasury) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("Paper inventory recovery failed; paper execution disabled: {error}");
+                Treasury::default()
+            }
+        };
         let mut interval = tokio::time::interval(Duration::from_millis(100));
         loop {
             interval.tick().await;
@@ -1803,7 +1850,11 @@ async fn main() -> Result<()> {
         let mut replay_ripple = RippleEngine::default();
         let mut replay_study = RippleStudy::default();
         let mut replay_orders = OrderLedger::default();
-        let mut replay_treasury = treasury.clone();
+        let mut replay_treasury = if control.mode == ExecutionMode::Paper {
+            load_paper_treasury(&order_path, &treasury)?
+        } else {
+            treasury.clone()
+        };
         let replay_blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>> =
             Arc::new(RwLock::new(BTreeSet::new()));
         let mut accepted = 0usize;

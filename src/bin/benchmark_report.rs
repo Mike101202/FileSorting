@@ -31,12 +31,14 @@ struct VenueStats {
     latency_p50_ms: Option<i64>,
     latency_p95_ms: Option<i64>,
     latency_p99_ms: Option<i64>,
+    latency_quantile_sample_count: usize,
     last_event_ms: Option<i64>,
     first_book_ms: Option<i64>,
     last_book_ms: Option<i64>,
     book_intervals: u64,
     mean_book_interval_ms: Option<f64>,
     max_book_gap_ms: Option<i64>,
+    interval_quantile_sample_count: usize,
     #[serde(skip)]
     latency_values: Vec<i64>,
     #[serde(skip)]
@@ -90,6 +92,8 @@ fn finish(stats: &mut VenueStats) {
     stats.latency_p50_ms = percentile(&stats.latency_values, 0.50);
     stats.latency_p95_ms = percentile(&stats.latency_values, 0.95);
     stats.latency_p99_ms = percentile(&stats.latency_values, 0.99);
+    stats.latency_quantile_sample_count = stats.latency_values.len();
+    stats.interval_quantile_sample_count = stats.interval_values.len();
     if stats.book_intervals > 0 {
         stats.mean_book_interval_ms = Some(stats.interval_sum as f64 / stats.book_intervals as f64);
     }
@@ -124,23 +128,19 @@ fn main() -> Result<()> {
             break;
         }
         line_number += 1;
-        let complete_record = bytes.last() == Some(&b'\n');
+        let complete_record = bytes.last() == Some(&b'\\n');
+        if !complete_record {
+            malformed_lines += 1;
+            continue;
+        }
         let line = std::str::from_utf8(&bytes)
             .context("journal line is not UTF-8")?
             .trim();
         if line.is_empty() {
             continue;
         }
-        let event: Event = match serde_json::from_str(line) {
-            Ok(event) => event,
-            Err(_error) if !complete_record => {
-                malformed_lines += 1;
-                continue;
-            }
-            Err(error) => {
-                return Err(error).with_context(|| format!("decode journal line {line_number}"))
-            }
-        };
+        let event: Event = serde_json::from_str(line)
+            .with_context(|| format!("decode journal line {line_number}"))?;
         total_events += 1;
         first_event_ms =
             Some(first_event_ms.map_or(event.received_ts_ms, |v| v.min(event.received_ts_ms)));
@@ -248,12 +248,23 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::percentile;
+    use super::{percentile, reservoir_push, MAX_QUANTILE_SAMPLES_PER_VENUE};
 
     #[test]
     fn percentile_uses_nearest_rank_ceiling() {
         assert_eq!(percentile(&[1, 2, 3, 4, 5], 0.50), Some(3));
         assert_eq!(percentile(&[1, 2, 3, 4, 5], 0.95), Some(5));
         assert_eq!(percentile(&[], 0.95), None);
+    }
+
+    #[test]
+    fn percentile_reservoir_is_bounded_and_counts_all_observations() {
+        let mut values = Vec::new();
+        let mut seen = 0;
+        for value in 0..(MAX_QUANTILE_SAMPLES_PER_VENUE as u64 + 5_000) {
+            reservoir_push(&mut values, &mut seen, value as i64);
+        }
+        assert_eq!(values.len(), MAX_QUANTILE_SAMPLES_PER_VENUE);
+        assert_eq!(seen, MAX_QUANTILE_SAMPLES_PER_VENUE as u64 + 5_000);
     }
 }

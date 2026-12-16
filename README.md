@@ -62,7 +62,7 @@ cargo run --release --bin benchmark_report -- \
   data/benchmark_report.json
 ```
 
-The report includes event counts, feed faults, observed run span, exchange-timestamp-to-local-receipt latency percentiles (p50/p95/p99), negative clock-skew samples, and per-market update interval statistics. It deliberately does not label exchange timestamp latency as pure network latency: exchange clock synchronisation and feed publication delay are included. Periodic status records in `data/feed_health/status.jsonl` provide the live operational view while the collector is running.
+The report includes event counts, feed faults, observed run span, exchange-timestamp-to-local-receipt latency percentiles (p50/p95/p99), negative clock-skew samples, and per-market update interval statistics. Quantiles use a deterministic reservoir capped at 100,000 samples per venue; sample counts are included in the report, while counts, means and extrema use every valid observation. An unterminated final journal record is ignored. It deliberately does not label exchange timestamp latency as pure network latency: exchange clock synchronisation and feed publication delay are included. Periodic status records in `data/feed_health/status.jsonl` provide the live operational view while the collector is running.
 
 The benchmark report is descriptive, not proof of executable profit. Profitability testing must additionally use simultaneous valid order books, full available depth, market rules, conservative fee scenarios and inventory/rebalancing assumptions. Public data alone cannot verify account-specific fees or available balances.
 
@@ -153,7 +153,7 @@ Output is appended beneath `data/`:
 - `trade_history/fills.jsonl` — append-only normalized fills imported from exchange trade history (venue, account, trade/order IDs, market, side, liquidity, quantity, price, actual fee amount/currency, and optional expected fee).
 - `reconciliation/fee_variances.jsonl` — rebuilt from the fill history at startup and updated as new fills arrive; duplicate venue/trade IDs are ignored.
 
-The market event journal is append-only and suitable for independent monitoring, replay and later research. The arbitrage monitor and ripple monitor independently tail only new complete records from the current session; replay is explicit and uses the same calculation functions. Exchange timestamps, local receive timestamps and monotonic ingest time are stored separately.
+The market event journal is append-only and suitable for independent monitoring, replay and later research. The arbitrage monitor and ripple monitor independently tail only new complete records from the current session; replay is explicit and uses the same calculation functions. Paper-mode balances are isolated from live inventory and resume from the latest successful paper-order snapshot in `data/orders/paper_orders.jsonl`. Set `ARB_PAPER_RESET=1` for one startup to seed a fresh paper portfolio from the current treasury; unset it afterwards. Exchange timestamps, local receive timestamps and monotonic ingest time are stored separately.
 
 
 ## Actual fills and fee reconciliation
