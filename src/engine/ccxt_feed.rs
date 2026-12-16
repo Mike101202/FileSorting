@@ -1,15 +1,17 @@
 use crate::engine::{
     assets::AssetRegistry,
-    feed::{AdapterFault, MarketEvent},
+    feed::{acquire_market_bootstrap, AdapterFault, MarketEvent},
     market_registry::{MarketRegistry, MarketSubscription},
     Book, BookHealth, Level, MarketKey,
 };
 use ccxt_pro::{ExchangeRuntime, Params};
 use chrono::Utc;
+use futures_util::FutureExt;
 use rust_decimal::Decimal;
 use std::{
     collections::BTreeMap,
     future::Future,
+    panic::AssertUnwindSafe,
     str::FromStr,
     time::{Duration, Instant},
 };
@@ -31,6 +33,7 @@ macro_rules! ccxt_streamer{
    let symbols:Vec<String>=lookup.keys().cloned().collect();
    if symbols.is_empty(){return Ok(());}
    let mut exchange=<$exchange>::new(None);
+   let _bootstrap_permit = acquire_market_bootstrap().await;
    exchange.load_markets(false,()).await.map_err(|e|AdapterFault{venue:venue.into(),category:"market_bootstrap".into(),detail:e.to_string()})?;
    loop{
     let ob=exchange.watch_order_book_for_symbols(symbols.clone(),None,Params::none()).await
@@ -47,7 +50,8 @@ macro_rules! ccxt_streamer{
      "bids":bids.clone(),"asks":asks.clone()
     }));
     let book=Book{market:market.clone(),bids,asks,received_at_ms:received,
-     sequence:ob.nonce.and_then(|n|u64::try_from(n).ok()),health:BookHealth::Online};
+     // CCXT Pro exposes an exchange-specific nonce, not a portable monotonic snapshot sequence.
+     sequence:None,health:BookHealth::Online};
     let complete=!book.bids.is_empty()&&!book.asks.is_empty();
     tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:ob.timestamp,complete,checksum_valid:true,raw_payload}).await
      .map_err(|e|AdapterFault{venue:venue.into(),category:"event_channel_closed".into(),detail:e.to_string()})?;
@@ -63,6 +67,16 @@ ccxt_streamer!(stream_okx, ccxt_pro::Okx, "okx");
 ccxt_streamer!(stream_kucoin, ccxt_pro::Kucoin, "kucoin");
 ccxt_streamer!(stream_cryptocom, ccxt_pro::Cryptocom, "cryptocom");
 
+fn panic_detail(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "CCXT task panicked with a non-string payload".into()
+    }
+}
+
 async fn supervise_chunk<F, Fut>(
     venue: String,
     subs: Vec<MarketSubscription>,
@@ -75,7 +89,7 @@ async fn supervise_chunk<F, Fut>(
     let mut delay = Duration::from_millis(500);
     loop {
         let started = Instant::now();
-        let run = runner(subs.clone(), tx.clone());
+        let run = AssertUnwindSafe(runner(subs.clone(), tx.clone())).catch_unwind();
         tokio::pin!(run);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -83,8 +97,9 @@ async fn supervise_chunk<F, Fut>(
             tokio::select! {
              result=&mut run=>{
               break match result{
-               Ok(())=>AdapterFault{venue:venue.clone(),category:"stream_ended".into(),detail:"CCXT stream ended unexpectedly".into()},
-               Err(e)=>e,
+               Ok(Ok(()))=>AdapterFault{venue:venue.clone(),category:"stream_ended".into(),detail:"CCXT stream ended unexpectedly".into()},
+               Ok(Err(e))=>e,
+               Err(payload)=>AdapterFault{venue:venue.clone(),category:"task_panic".into(),detail:panic_detail(payload)},
               };
              }
              _=heartbeat.tick()=>{
@@ -100,7 +115,9 @@ async fn supervise_chunk<F, Fut>(
                 received_at_ms: Utc::now().timestamp_millis(),
             })
             .await;
-        if started.elapsed() >= Duration::from_secs(60) {
+        if fault.category == "market_bootstrap" && fault.detail.contains("429") {
+            delay = Duration::from_secs(30);
+        } else if started.elapsed() >= Duration::from_secs(60) {
             delay = Duration::from_millis(500);
         }
         tokio::time::sleep(delay).await;
