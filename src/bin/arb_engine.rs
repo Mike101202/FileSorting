@@ -2340,6 +2340,39 @@ mod replay_timestamp_tests {
     }
 
     #[test]
+    fn paper_liquidity_recovery_restores_only_fills_after_latest_reset() {
+        let path = std::env::temp_dir().join(format!(
+            "arb14-paper-liquidity-{}.jsonl",
+            std::process::id()
+        ));
+        let contents = concat!(
+            "{\\"buy\\":{\\"venue\\":\\"buy\\",\\"symbol\\":\\"BTC/USDT\\",\\"side\\":\\"buy_base\\",\\"fills\\":[{\\"price\\":\\"100\\",\\"quantity\\":\\"1\\"}]}}\\n",
+            "{\\"paper_inventory_reset\\":true}\\n",
+            "{\\"buy\\":{\\"venue\\":\\"buy\\",\\"symbol\\":\\"BTC/USDT\\",\\"side\\":\\"buy_base\\",\\"fills\\":[{\\"price\\":\\"100\\",\\"quantity\\":\\"0.5\\"}]}}\\n"
+        );
+        std::fs::write(&path, contents).unwrap();
+        let mut ledger = PaperLiquidityLedger::default();
+        load_paper_liquidity(&path, &mut ledger).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        let mut book = Book {
+            market: MarketKey {
+                venue: "buy".into(),
+                native_symbol: "BTC/USDT".into(),
+                base: "BTC".into(),
+                quote: "USDT".into(),
+            },
+            bids: vec![Level { price: Decimal::new(99, 0), amount: Decimal::ONE }],
+            asks: vec![Level { price: Decimal::new(100, 0), amount: Decimal::new(2, 0) }],
+            received_at_ms: 1,
+            sequence: Some(1),
+            health: BookHealth::Online,
+        };
+        ledger.apply_book(&mut book);
+        assert_eq!(book.asks[0].amount, Decimal::new(15, 1));
+    }
+
+    #[test]
     fn paper_order_recovery_discards_identifiers_from_before_latest_reset() {
         let path = std::env::temp_dir().join(format!(
             "arb14-paper-reset-{}.jsonl",
