@@ -15,6 +15,12 @@ This repository contains the market-data collector and the event-driven arbitrag
 - Append-only JSONL journals preserve market events (including adapter payloads), exchange and local receive timestamps, sequence context and a monotonic ingest clock. A byte-offset monitor reads complete new events independently; the journal repairs only an incomplete trailing line after a crash.
 - Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged.
 
+## Additional venue feeds
+
+The collector now also launches CCXT REST order-book pollers for BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit, WhiteBIT and WOO. These are deliberately identified as **REST snapshot pollers**, not WebSocket feeds: each venue has one round-robin worker, CCXT rate limiting remains in force, and the default inter-request delay is 1,000 ms (override per venue with `ARB_REST_POLL_INTERVAL_MS_VENUE`, with a 250 ms minimum). REST snapshots do not claim sequence continuity; each is independently validated and journalled. They are useful for coverage, slower research and catalogue/API smoke testing, but are not suitable as a substitute for low-latency streaming execution data.
+
+The venue must have eligible spot rows in `normalized_market_data/markets.jsonl` and non-fiat asset filtering in the exchange asset registry. A feed-plan line showing markets=0 means the catalogue contains no eligible rows for that venue; it is not evidence that the exchange endpoint is unavailable. A running task with repeated `rest_order_book` faults indicates symbol/API compatibility or venue availability must be investigated.
+
 ## Public feed smoke test
 
 Before running the full engine, validate the exchange feeds without account credentials or trading. Use the selected market list so the collector does not subscribe to the entire catalogue:
