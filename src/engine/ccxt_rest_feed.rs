@@ -8,7 +8,7 @@ use crate::engine::{
     market_registry::MarketSubscription,
     Book, BookHealth, Level, MarketKey,
 };
-use ccxt::{ExchangeRuntime, Params};
+use ccxt::{ExchangeBase, ExchangeRuntime, Params};
 use chrono::Utc;
 use rust_decimal::Decimal;
 use std::{
@@ -51,8 +51,9 @@ macro_rules! rest_poller {
         ) -> std::result::Result<(), AdapterFault> {
             let venue = $venue;
             let mut exchange = <$exchange>::new(None);
-            let loaded = exchange.load_markets(false, ()).await
+            exchange.load_markets(false, ()).await
                 .map_err(|e| fault(venue, "market_bootstrap", e))?;
+            let loaded = exchange.markets().await;
 
             let mut subs: Vec<MarketSubscription> = loaded.values()
                 .filter(|m| m.spot && m.active)
