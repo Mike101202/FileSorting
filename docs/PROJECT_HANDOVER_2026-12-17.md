@@ -744,3 +744,26 @@ This project has not been a waste. It has accumulated reusable catalogue, asset 
 The recovery path is not to throw everything away or to continue adding exchanges blindly. It is to establish one truthful baseline, preserve what works, repair the capability records, and build the discovery/observation/ranking stage that was the original first objective.
 
 **The next deliverable should be a working discovery report based on measured exchange data — not another list of claimed integrations.**
+
+
+---
+
+## Addendum — 17 December 2026: discovery collector implementation and CI
+
+The branch now includes a runnable monitor-only discovery collector path:
+
+- market_collector supports Unix SIGINT/SIGTERM handling, a bounded run duration through ARB_RUN_FOR_SECS, clean task cancellation/join and output flush.
+- The ten CCXT REST snapshot pollers are wired behind ARB_ENABLE_REST_DISCOVERY=1. They are mutually exclusive with the ten single-symbol CCXT Pro WebSocket feeds, preventing duplicate book writes for the same venues.
+- The REST pollers share the process-wide CCXT market-bootstrap gate and their supervisors catch panics.
+- scripts/run_discovery.sh builds the release collector with bounded Cargo build resources and starts it in monitor-only mode. The script enables REST discovery by default.
+- scripts/discovery_report.py produces per-market observation summaries and gross cross-venue top-of-book candidates. It parses the actual serialized Rust Level objects. The report is explicitly gross-only, not a net arbitrage signal.
+- docs/RUN_DISCOVERY.md contains the local preparation and run instructions.
+
+Validation from GitHub Actions on the pull-request merge commit:
+- Rust formatting check: passed.
+- cargo check --locked --all-targets: passed.
+- cargo test --locked --all-targets: passed.
+- The external WebSocket smoke probe returned valid two-update books for nine additional venues. LBank timed out twice and failed that probe. This is not treated as adapter acceptance; it remains unverified from the runner's network.
+- The workflow's external exchange smoke probe has been changed to best-effort/non-blocking so an exchange/network timeout does not prevent Clippy and Python validation from running. The failure remains visible in the job log.
+
+This addendum does not claim that the full arbitrage trading system is complete. The runnable milestone is public-data discovery/monitoring only. Live order placement remains unimplemented and disabled.
