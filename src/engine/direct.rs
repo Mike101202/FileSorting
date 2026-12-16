@@ -106,11 +106,67 @@ pub fn scan_direct(
                         buy_fee, &buy_rule, max_age_ms, now_ms) else { continue; };
                     buy = adjusted;
                 }
-                let sell_qty = (buy.output_amount * buy_base_scale / sell_base_scale)
-                    .min(base_available);
-                if sell_qty <= Decimal::ZERO { continue; }
-                let Ok(sell) = simulate(sell_book, Side::SellBase, sell_qty, sell_fee,
-                    &sell_rule, max_age_ms, now_ms) else { continue; };
+                // Match both legs to actual executable depth. If the sell book
+                // cannot absorb the full buy output, reduce and re-simulate the buy
+                // rather than reporting a spread with stranded base inventory.
+                let mut matched_sell = None;
+                for _ in 0..6 {
+                    let sell_qty = (buy.output_amount * buy_base_scale / sell_base_scale)
+                        .min(base_available);
+                    if sell_qty <= Decimal::ZERO {
+                        break;
+                    }
+                    let Ok(sell) = simulate(
+                        sell_book,
+                        Side::SellBase,
+                        sell_qty,
+                        sell_fee,
+                        &sell_rule,
+                        max_age_ms,
+                        now_ms,
+                    ) else {
+                        break;
+                    };
+                    let buy_base_canonical = buy.output_amount * buy_base_scale;
+                    let sell_base_canonical = sell.input_amount * sell_base_scale;
+                    let dust_tolerance = sell_rule.amount_step.unwrap_or(Decimal::ZERO)
+                        * sell_base_scale
+                        + buy_rule.amount_step.unwrap_or(Decimal::ZERO) * buy_base_scale;
+                    if sell.unfilled_input.is_zero()
+                        && buy_base_canonical >= sell_base_canonical
+                        && buy_base_canonical - sell_base_canonical <= dust_tolerance
+                    {
+                        matched_sell = Some(sell);
+                        break;
+                    }
+                    if sell.input_amount <= Decimal::ZERO
+                        || buy_base_canonical <= Decimal::ZERO
+                        || sell_base_canonical >= buy_base_canonical
+                    {
+                        break;
+                    }
+                    let adjusted_budget = buy.requested_input
+                        * sell_base_canonical
+                        / buy_base_canonical;
+                    let Ok(adjusted_buy) = simulate(
+                        buy_book,
+                        Side::BuyBase,
+                        adjusted_budget,
+                        buy_fee,
+                        &buy_rule,
+                        max_age_ms,
+                        now_ms,
+                    ) else {
+                        break;
+                    };
+                    if adjusted_buy.output_amount >= buy.output_amount {
+                        break;
+                    }
+                    buy = adjusted_buy;
+                }
+                let Some(sell) = matched_sell else {
+                    continue;
+                };
                 let cost = buy.input_amount * buy_quote_scale;
                 let proceeds = sell.output_amount * sell_quote_scale;
                 if cost <= Decimal::ZERO || sell.filled_base <= Decimal::ZERO { continue; }
@@ -285,6 +341,32 @@ mod tests {
         )
         .is_empty());
     }
+    #[test]
+    fn shallow_sell_depth_reduces_the_buy_leg_instead_of_counting_unmatched_base() {
+        let (mut books, fees, rules, assets, treasury) = fixture();
+        books[1].bids[0].amount = d("0.25");
+        let found = scan_direct(
+            &books,
+            &fees,
+            &rules,
+            &assets,
+            &treasury,
+            2_000,
+            10_000,
+            d("0"),
+        );
+        assert!(!found.is_empty());
+        for opportunity in found {
+            assert!(opportunity.base_quantity <= d("0.25"));
+            let buy_base = opportunity.buy.output_amount;
+            let sell_input = opportunity.sell.input_amount;
+            assert!(
+                buy_base >= sell_input && buy_base - sell_input <= d("0.000000000001"),
+                "buy output {buy_base} must be matched to sell input {sell_input}"
+            );
+        }
+    }
+
     #[test]
     fn direct_scan_rejects_stale_books_but_keeps_estimated_fee_research_candidates() {
         let (mut books, mut fees, rules, assets, treasury) = fixture();
