@@ -25,6 +25,7 @@ use arb14_exchange_sweep::engine::{
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
     direct::{scan_direct, DirectOpportunity},
     execution::MarketRules,
+    paper::apply_pair,
     feed::{BookStore, MarketEvent},
     fees::{FeePolicy, FeeRegistry},
     journal::{EventJournal, JournalEvent},
@@ -477,6 +478,9 @@ fn launch_opportunity_monitor(
         let mut cycle_tracker = OpportunityTracker::default();
         let mut multi_tracker = OpportunityTracker::default();
         let mut order_ledger = OrderLedger::default();
+        // Paper balances are isolated from the read-only exchange inventory and
+        // persist for this engine session only.
+        let mut paper_treasury = treasury.read().map(|value| value.clone()).unwrap_or_default();
         let mut interval = tokio::time::interval(Duration::from_millis(100));
         loop {
             interval.tick().await;
@@ -568,15 +572,14 @@ fn launch_opportunity_monitor(
                 }
             }
             if !pending_books.is_empty() {
-                let treasury_snapshot = if inventory_valid_until_ms
-                    .is_some_and(|until| Utc::now().timestamp_millis() > until)
-                {
+                let inventory_stale = inventory_valid_until_ms
+                    .is_some_and(|until| Utc::now().timestamp_millis() > until);
+                let mut treasury_snapshot = if inventory_stale {
                     Treasury::default()
+                } else if control.mode == ExecutionMode::Paper {
+                    paper_treasury.clone()
                 } else {
-                    treasury
-                        .read()
-                        .map(|value| value.clone())
-                        .unwrap_or_default()
+                    treasury.read().map(|value| value.clone()).unwrap_or_default()
                 };
                 let mut scanned_pairs = BTreeSet::new();
                 let mut scanned_venues = BTreeSet::new();
@@ -596,7 +599,7 @@ fn launch_opportunity_monitor(
                         &assets,
                         &fees,
                         &rules,
-                        &treasury_snapshot,
+                        &mut treasury_snapshot,
                         &mut tracker,
                         &mut research_tracker,
                         &mut cycle_tracker,
@@ -618,6 +621,9 @@ fn launch_opportunity_monitor(
                     ) {
                         eprintln!("Opportunity scan error: {error}");
                     }
+                }
+                if control.mode == ExecutionMode::Paper && !inventory_stale {
+                    paper_treasury = treasury_snapshot;
                 }
             }
             let now_ms = Utc::now().timestamp_millis();
@@ -1189,7 +1195,7 @@ fn append_direct_opportunities(
     assets: &AssetRegistry,
     fees: &FeeRegistry,
     rules: &BTreeMap<(String, String), MarketRules>,
-    treasury: &Treasury,
+    treasury: &mut Treasury,
     tracker: &mut OpportunityTracker,
     research_tracker: &mut OpportunityTracker,
     cycle_tracker: &mut OpportunityTracker,
@@ -1350,24 +1356,52 @@ fn append_direct_opportunities(
                                 now_ms,
                             );
                             if buy_gate.approved && sell_gate.approved {
-                                let n = EVENT_ID.fetch_add(1, Ordering::Relaxed);
-                                let buy = order_ledger.paper_order(
-                                    format!("paper-{now_ms}-{n}-buy"),
+                                // Simulate both legs against a private copy first. Neither
+                                // inventory movement is committed unless both legs are fundable.
+                                let mut next_treasury = treasury.clone();
+                                match apply_pair(
+                                    &mut next_treasury,
                                     &opportunity.buy,
-                                    &buy_gate,
-                                    now_ms,
-                                );
-                                let sell = order_ledger.paper_order(
-                                    format!("paper-{now_ms}-{n}-sell"),
                                     &opportunity.sell,
-                                    &sell_gate,
                                     now_ms,
-                                );
-                                if let (Ok(buy), Ok(sell)) = (buy, sell) {
-                                    append_jsonl(
-                                        order_path,
-                                        &json!({"buy": buy, "sell": sell, "opportunity": opportunity}),
-                                    )?;
+                                ) {
+                                    Ok(()) => {
+                                        let n = EVENT_ID.fetch_add(1, Ordering::Relaxed);
+                                        let buy = order_ledger.paper_order(
+                                            format!("paper-{now_ms}-{n}-buy"),
+                                            &opportunity.buy,
+                                            &buy_gate,
+                                            now_ms,
+                                        );
+                                        let sell = order_ledger.paper_order(
+                                            format!("paper-{now_ms}-{n}-sell"),
+                                            &opportunity.sell,
+                                            &sell_gate,
+                                            now_ms,
+                                        );
+                                        if let (Ok(buy), Ok(sell)) = (buy, sell) {
+                                            *treasury = next_treasury;
+                                            append_jsonl(
+                                                order_path,
+                                                &json!({
+                                                    "buy": buy,
+                                                    "sell": sell,
+                                                    "opportunity": opportunity,
+                                                    "paper_inventory_after": treasury
+                                                }),
+                                            )?;
+                                        }
+                                    }
+                                    Err(error) => {
+                                        append_jsonl(
+                                            order_path,
+                                            &json!({
+                                                "paper_rejected": true,
+                                                "reason": error,
+                                                "opportunity": opportunity
+                                            }),
+                                        )?;
+                                    }
                                 }
                             }
                         }
@@ -1769,6 +1803,7 @@ async fn main() -> Result<()> {
         let mut replay_ripple = RippleEngine::default();
         let mut replay_study = RippleStudy::default();
         let mut replay_orders = OrderLedger::default();
+        let mut replay_treasury = treasury.clone();
         let replay_blocked_markets: Arc<RwLock<BTreeSet<(String, String)>>> =
             Arc::new(RwLock::new(BTreeSet::new()));
         let mut accepted = 0usize;
@@ -1819,7 +1854,7 @@ async fn main() -> Result<()> {
                 &assets,
                 &fees,
                 &rules,
-                &treasury,
+                &mut replay_treasury,
                 &mut replay_tracker,
                 &mut replay_research_tracker,
                 &mut replay_cycle_tracker,

@@ -19,6 +19,7 @@ pub mod ripple;
 pub mod risk;
 pub mod route;
 pub mod route_cost;
+pub mod paper;
 mod scan;
 pub mod transfer;
 pub mod treasury;
