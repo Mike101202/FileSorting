@@ -468,10 +468,10 @@ fn load_paper_treasury(path: &Path, seed: &Treasury) -> Result<Treasury> {
     let mut latest: Option<Treasury> = None;
     loop {
         bytes.clear();
-        if reader.read_until(b'\\n', &mut bytes)? == 0 {
+        if reader.read_until(b'\n', &mut bytes)? == 0 {
             break;
         }
-        if bytes.last() != Some(&b'\\n') {
+        if bytes.last() != Some(&b'\n') {
             break;
         }
         let line = std::str::from_utf8(&bytes).context("paper order journal is not UTF-8")?;
@@ -521,12 +521,16 @@ fn launch_opportunity_monitor(
         // Paper balances are isolated from live inventory and resume from the
         // latest snapshot recorded with a successful paper order.
         let seed_treasury = treasury.read().map(|value| value.clone()).unwrap_or_default();
-        let mut paper_treasury = match load_paper_treasury(&order_path, &seed_treasury) {
-            Ok(value) => value,
-            Err(error) => {
-                eprintln!("Paper inventory recovery failed; paper execution disabled: {error}");
-                Treasury::default()
+        let mut paper_treasury = if control.mode == ExecutionMode::Paper {
+            match load_paper_treasury(&order_path, &seed_treasury) {
+                Ok(value) => value,
+                Err(error) => {
+                    eprintln!("Paper inventory recovery failed; paper execution disabled: {error}");
+                    Treasury::default()
+                }
             }
+        } else {
+            seed_treasury
         };
         let mut interval = tokio::time::interval(Duration::from_millis(100));
         loop {

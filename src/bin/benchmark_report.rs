@@ -128,7 +128,7 @@ fn main() -> Result<()> {
             break;
         }
         line_number += 1;
-        let complete_record = bytes.last() == Some(&b'\\n');
+        let complete_record = bytes.last() == Some(&b'\n');
         if !complete_record {
             malformed_lines += 1;
             continue;

@@ -140,6 +140,9 @@ mod tests {
             1_000,
         );
         assert!(!decision.approved);
-        assert!(decision.reasons.iter().any(|reason| reason.contains("future receive timestamp")));
+        assert!(decision
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("future receive timestamp")));
     }
 }

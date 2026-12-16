@@ -71,6 +71,7 @@ mod tests {
         value.parse().unwrap()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn conversion(
         venue: &str,
         side: Side,
