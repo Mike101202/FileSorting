@@ -23,24 +23,35 @@ The user must be able to configure, without editing or recompiling Rust:
 
 **Default-deny rule:** an exchange or market not explicitly selected is inactive. A market selected for monitoring is not thereby approved for trading.
 
-## 2. Soft-start operation (a core requirement)
+## 2. Discovery-first operation (the original strategy)
 
-The first run is deliberately small. The user selects a few exchanges and a few assets; the system validates what is available and activates only the resulting selected markets. It must not launch every supported venue or every catalogue market by default.
+The first operational stage is broad discovery and observation, not user-selected soft-start monitoring. The purpose is to establish empirically which venues and markets produce worthwhile opportunities and which data feeds are reliable.
 
-Expected workflow:
+### Stage 1 — discovery and observation
+1. Build/refresh broad candidate exchange, spot-market, asset-identity and venue-capability catalogues.
+2. Observe the broad candidate market universe using quota-aware multiplexed WebSockets where available and conservative REST snapshot sampling where a suitable stream adapter is not yet wired.
+3. Record market-level books, exchange/local timestamps, spread, top-of-book and depth, update cadence, data gaps, sequence/checksum faults, reconnects, rate limits and coverage.
+4. Compare cross-venue books only where asset identity is sufficiently verified; report unverified ticker matches separately.
+5. Measure how often gross opportunities occur, how long they persist and whether they survive executable depth, verified fees, slippage and inventory/rebalancing costs.
+6. Rank venues, markets and route families with sample size, data quality and confidence visible. Poor coverage or stale books must not promote a market.
+7. Let the observation window be evidence-led; do not assume a short fixed period is statistically sufficient.
 
-1. Load the complete, passive exchange, asset, market, fee and capability catalogues. Loading a registry does not open exchange connections.
-2. Present available exchanges and their capabilities/status to the user.
-3. User selects exchanges and assets, and chooses spot market scope initially.
-4. Resolve selected assets to verified canonical identities; show ambiguous/unverified identities rather than silently matching them.
-5. Derive the exact market set on the selected venues that contains the selected assets, subject to explicit pair-selection rules.
-6. Show a preview: selected venues, markets per venue, assets, unsupported selections, estimated connection/subscription load and any catalogue age warnings.
-7. User confirms activation. Only those selected market feeds are started.
-8. Start in monitor-only mode. Validate snapshots, sequence/checksum behaviour, freshness, latency, liquidity and feed health.
-9. User may add/remove venues, assets or individual markets at runtime. Apply a controlled subscription change or restart only the affected adapter where dynamic changes are unsupported. Do not restart unrelated feeds.
-10. Persist the selection and activation history. On restart, restore the saved selection, but require explicit policy for whether feeds auto-start; never silently broaden it.
+Discovery monitoring is public-data research only. It does not authorise paper or live orders, and does not require the user to preselect a tiny set of markets. Broad discovery must still respect each exchange's documented request, connection and subscription limits.
 
-A soft start is a first-class operating mode, not a temporary testing hack.
+### Stage 2 — user-selected operational universe
+After reviewing the discovery report, the user chooses exchanges, assets and exact markets for intensive monitoring and later paper operation.
+
+1. Load the passive catalogues and discovery ranking.
+2. Present venues, market-data capabilities, feed quality, fees and identity confidence.
+3. User selects exchanges, canonical assets and exact spot markets.
+4. Resolve selected assets to verified canonical identities; show ambiguous identities rather than silently matching them.
+5. Preview exact markets, unsupported selections, connection/subscription load, account eligibility and catalogue age warnings.
+6. User confirms activation. Only selected operational markets are started for intensive monitoring.
+7. Monitoring permission remains separate from paper and live permission.
+8. Persist selection and activation history; never silently broaden it on restart.
+9. Apply add/remove changes through controlled subscription changes or restart only affected adapters where required.
+
+The existing arb_setup utility is a candidate for Stage 2. It must not suppress the broad Stage 1 discovery universe.
 
 ## 3. Separate catalogues from active configuration
 
@@ -123,102 +134,88 @@ Components communicate through typed events/interfaces. Exchange-specific code r
 
 ## 7. Current repository audit: verified observations
 
-The following are observations from the inspected `engine-core` source, not assumptions about uninspected files:
+The following observations are based on the inspected architecture-rebuild source, based on engine-core commit 1f20931.
 
 ### Existing pieces worth preserving and evaluating
-- `src/bin/arb_setup.rs` reads `config/setup.json`, selects exchanges/assets, filters a market catalogue and writes `data/setup/selected_markets.jsonl`, a JSON report and HTML report.
-- `config/setup.example.json` already demonstrates exchange and asset selection.
-- `src/bin/market_collector.rs` loads `normalized_market_data/markets.jsonl` and the asset registry, then calls all three feed launch functions.
-- `src/engine/market_registry.rs` has market lookup and per-venue subscription generation.
-- `src/engine/treasury.rs` has a balance ledger with available/reserved/in-flight fields and fill application logic.
-- `config/trade_control.json` defaults to monitor mode and stop-new-trades; its reason says live order placement is not implemented.
-- `src/engine` includes existing book, execution, fee, allocation, direct-opportunity and multi-leg-related work that should be assessed and tested rather than discarded wholesale.
+- Market catalogue collection and normalization, including paginated Bybit and Coinbase catalogue handling.
+- Exchange asset registry generation, conservative identity mapping and unresolved-identity reports.
+- Native WebSocket adapters for Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC.
+- CCXT Pro multi-symbol adapters for Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX.
+- CCXT Pro single-symbol adapters for BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit and WhiteBIT.
+- CCXT REST snapshot pollers for ten venues. These are low-frequency discovery inputs, not streaming feeds.
+- Typed market events, BookStore validation, Kraken/BTC Markets checksum work, MEXC Protobuf snapshot/delta alignment, event journal and venue health monitoring.
+- Existing fee, direct opportunity, multi-leg route, treasury, allocation, transfer, paper, risk and reconciliation modules. End-to-end correctness still needs to be established.
+- arb_setup selection utility for the later user-selected operational universe.
+- Monitor-only trade-control default. Live order placement is not implemented/enabled.
 
-### Confirmed architecture gap
-The setup utility writes a selected catalogue to `data/setup/selected_markets.jsonl`, but the inspected `market_collector.rs` does not read that file. It loads the full market registry and passes it to the feed launch functions. Therefore the existence of setup selection does not, by itself, constrain the collector's active subscriptions. This is the concrete mismatch that must be corrected.
-
-The setup utility's current selection logic includes a market when either its base or quote asset is selected (after identity checks); it does not require both assets to be selected. The intended rule should be made explicit in the UI/configuration and tests rather than left implicit.
-
-The collector's startup message lists broad venue coverage, and the feed modules have shared CCXT bootstrap gating and fault-recovery work. Those mechanisms do not implement user-directed selection. A serialized catalogue bootstrap is not a substitute for selecting a small set of markets.
+### Confirmed implementation gaps and corrections
+- Broad discovery and selected operational markets are different universes. market_collector loads the broad market registry for discovery. arb_setup's selected_markets.jsonl belongs to the later operational stage; it must not prematurely restrict discovery.
+- Single-symbol CCXT Pro feeds default to five markets per venue using static asset/quote priority. This is a bounded sample, not a liquidity ranking.
+- The REST poller module covers ten venues, not eleven. REST snapshots must be reported separately from WebSocket streams.
+- The collector now supports Ctrl-C and optional bounded runs, cancels and joins feed tasks, and flushes output files. Automatic JSONL rotation/retention is still not implemented.
+- REST discovery is opt-in through ARB_ENABLE_REST_DISCOVERY=1. When enabled, ten REST pollers replace (rather than duplicate) the ten single-symbol CCXT Pro feeds.
+- Capability records must distinguish Cargo feature, adapter source, launcher wiring, first valid snapshot, continuous deltas and soak-test evidence. None may be inferred from another.
 
 ### Not yet verified
-This document does not claim that every existing engine module is correct, complete, integrated or safe. The full dependency graph, all route-engine behaviour, fee reconciliation, runtime reconfiguration, execution safety, disk retention/rotation, graceful shutdown and end-to-end tests still require a source-level audit.
+- Full runtime feed acceptance for every exchange and subscribed market.
+- Complete market-by-market coverage and feed provenance in rankings.
+- Automatic log rotation and bounded multi-day disk retention.
+- Fee-aware cross-exchange ranking using verified account fee tiers and actual depth/slippage.
+- Complete integration of transfer/rebalancing costs into every route.
+- End-to-end five-leg route, aggregate treasury cap and concurrent reservation correctness.
+- Live order placement and reconciliation. Live execution remains outside the current scope.
 
 ## 8. Rebuild plan and acceptance gates
 
-### Phase 0 — Freeze and audit
-- Preserve current branches and untracked local work; no destructive reset/clean.
-- Inventory modules, binaries, registries, schemas, tests and CI.
-- Trace the actual data path from user config to subscriptions and from books to route candidates.
-- Classify every component: keep, refactor, rewrite, retire, or unknown.
-- Record each finding with file/test evidence.
+### Phase 0 — preserve and reconcile
+Preserve branches and untracked local work; inventory modules, binaries, registries, schemas, tests and CI; reconcile capability documentation with actual launchers.
 
-**Gate:** reviewed component inventory and dependency map. No speculative rewrite.
+**Gate:** reproducible source inventory and truthful feed capability report.
 
-### Phase 1 — Configuration/control plane and soft start
-- Define versioned schemas and validation.
-- Make setup selection the single source of active-market intent.
-- Add preview/dry-run output showing exact markets before connection.
-- Make collector consume only the selected market set.
-- Enforce venue/asset/market allow-lists in every adapter launch path.
-- Add tests proving unselected markets never subscribe.
-- Add safe runtime add/remove behaviour or documented affected-feed restart.
+### Phase 1 — runnable discovery and observation
+Refresh broad public spot catalogues and asset identity records; use multiplexed WebSockets where implemented and conservative REST snapshots for additional discovery venues; add graceful shutdown and bounded runs; record market observations and health; measure coverage, book quality, latency, spreads, depth, reconnects and rate limits.
 
-**Gate:** tests demonstrate that selecting 2 venues and 3 assets starts only the exact validated market set; empty, ambiguous or invalid selection fails closed.
+**Gate:** a bounded local run produces valid books, health records and a reproducible diagnostic report.
 
-### Phase 2 — Reliable market data
-- Test adapter-specific snapshot/delta sequence semantics and checksums.
-- Control REST bootstrap and WebSocket rate limits per venue.
-- Bound retries, backoff, event queues and logs.
-- Add per-market health and stale-book invalidation.
-- Add graceful shutdown and durable flush behaviour.
+### Phase 2 — discovery analytics and empirical ranking
+Measure frequency, duration and depth of cross-venue opportunities; apply verified fees and conservative slippage estimates; study cross-exchange BTC/altcoin ripple and reversal behaviour; publish rankings with sample size and data-quality confidence.
 
-**Gate:** stable selected-market soak test with measured event loss, stale books, latency, CPU, memory and disk growth.
+**Gate:** replayable ranking report; unknown fees and uncertain asset identity are never treated as known/profitable.
 
-### Phase 3 — Fees, costs and treasury
-- Normalise venue fee schedules, account tiers and special rates.
-- Estimate and reconcile actual fees by fill.
-- Import/verify balances and maintain atomic reservations.
-- Add valuation, exposure, reserve and cycle-cap enforcement.
+### Phase 3 — user-selected operational universe
+Use discovery results for user selection of venues, assets and exact markets; persist selection and preview subscription load; enforce independent monitor, paper and live permissions.
 
-**Gate:** deterministic tests for fees in base/quote/third asset, volume tiers, partial fills, concurrent reservations and cycle caps.
+**Gate:** only user-confirmed operational markets are activated for intensive monitoring; broad discovery remains unaffected.
 
-### Phase 4 — Opportunity and route engine
-- Validate direct opportunities against executable order-book depth.
-- Implement/verify paths up to five legs.
-- Include negative intermediate legs where total net route is positive and policy-compliant.
-- Include rebalancing/inventory costs and opportunity cost.
-- Rank by net expected return, confidence, liquidity and capital use.
+### Phase 4 — fees, costs and treasury
+Normalise venue fee schedules, account tiers and special rates; reconcile actual fees by fill; verify balances and atomic reservations; add valuation, exposure, reserve and aggregate cycle-cap enforcement.
+
+**Gate:** deterministic tests for base/quote/third-asset fees, volume tiers, partial fills, concurrent reservations and cycle caps.
+
+### Phase 5 — opportunity and route engine
+Validate direct opportunities against executable depth; verify paths up to five legs; allow negative intermediate legs only where the complete route is net profitable; include rebalancing/inventory costs and opportunity cost.
 
 **Gate:** replay tests with known books and fee schedules, including profitable, unprofitable, stale, illiquid and partial-depth cases.
 
-### Phase 5 — Paper execution and accounting
-- Implement order lifecycle simulation against live/replayed books.
-- Record decisions, simulated fills, costs and treasury movements.
-- Reconcile expected versus actual/simulated fees.
-- Export complete transaction records for accounting review.
+### Phase 6 — paper execution and accounting
+Simulate order lifecycle against live/replayed books; record decisions, simulated fills, costs and treasury movements; reconcile expected versus actual/simulated fees; export transaction records.
 
 **Gate:** reproducible paper sessions and ledger reconciliation.
 
-### Phase 6 — Rebalancing and operational controls
-- Model inventory targets and transfer routes, fees, limits and delays.
-- Search for rebalancing opportunities that can also create arbitrage value.
-- Require explicit transfer permissions and safeguards.
-- Add alerts, kill switch, recovery and operational reports.
+### Phase 7 — rebalancing and operational controls
+Model inventory targets and transfer routes, fees, limits and delays; search for rebalancing opportunities that can also create arbitrage value; require explicit transfer permissions; add alerts, kill switch and recovery.
 
-**Gate:** replay/simulation demonstrates no hidden transfer assumption and complete cost attribution.
+**Gate:** simulation demonstrates no hidden transfer assumption and complete cost attribution.
 
-### Phase 7 — Live trading readiness (separate approval)
-Not part of the current build. Requires exchange-specific order integration, credentials security, idempotency, partial-fill recovery, cancel/replace correctness, rate-limit compliance, reconciliation, hard risk limits, extensive paper/live-sandbox evidence and a separate explicit user decision. No automatic transition from paper to live.
+### Phase 8 — live trading readiness (separate approval)
+Not part of the current build. Requires exchange-specific order integration, credential security, idempotency, partial-fill recovery, cancel/replace correctness, rate-limit compliance, reconciliation, hard risk limits, extensive paper/sandbox evidence and separate explicit user approval.
 
 ## 9. Initial soft-start example (illustrative only)
 
-A small first profile might select Bitstamp and Kraken, BTC and ETH, spot markets, monitor-only mode, and a 5% maximum treasury cycle allocation. These are examples, not defaults or recommendations. The user chooses the actual venues, assets and limits.
-
-The system should report exactly which markets were selected from the current catalogue. It must not invent missing pairs or quietly expand the universe.
+A small operational profile may be selected only after discovery ranking. Any example venue, asset or allocation is illustrative, not a default. The user chooses the actual venues, assets and limits.
 
 ## 10. Immediate next engineering task
 
-Implement Phase 0 audit and Phase 1 selection enforcement before resuming broad collector testing. Specifically, trace every feed launcher and make the active-market set an explicit input, not an implicit side effect of loading the full registry. Add tests at the boundary where subscriptions are created.
+The immediate task is to run a bounded public-data discovery trial using docs/RUN_DISCOVERY.md, then inspect the resulting feed coverage and data quality. Do not start paper or live execution from gross-spread diagnostics.
 
-**No more broad all-exchange/all-market collector runs until the soft-start invariant is enforced and tested.**
+**No live orders, deposits, withdrawals or transfers are enabled by this milestone.**
