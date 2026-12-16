@@ -8,8 +8,9 @@ The current dependency configuration enables 23 CCXT exchange implementations. C
 
 That count must not be confused with live market-data coverage:
 
-- **13 venues have a launched streaming market-data path** in the current engine.
-- **11 additional venues are enabled as CCXT exchange implementations in Cargo**, but are not yet connected to a running market-data adapter in `market_collector`.
+- **13 venues have launched WebSocket market-data adapters** in the current engine.
+- **11 additional venues have launched CCXT REST snapshot pollers** in `market_collector`. They discover active spot markets from the live CCXT market catalogue at startup and poll round-robin with one worker per venue.
+- REST snapshots are slower monitoring/research inputs, not streaming feeds and not suitable for latency-sensitive execution.
 - No venue has live order placement enabled. The engine remains monitor/paper-only.
 
 ## Streaming paths currently launched
@@ -72,3 +73,24 @@ cargo clippy --locked --all-targets --all-features
 ```
 
 A successful build does not substitute for the live-feed soak test. The live engine currently does not submit orders.
+
+
+## REST snapshot paths now launched
+
+| Venue | Runtime path |
+|---|---|
+| BingX | CCXT REST market discovery + order-book polling |
+| Bitfinex | CCXT REST market discovery + order-book polling |
+| Bitrue | CCXT REST market discovery + order-book polling |
+| Bitvavo | CCXT REST market discovery + order-book polling |
+| LBank | CCXT REST market discovery + order-book polling |
+| Phemex | CCXT REST market discovery + order-book polling |
+| Poloniex | CCXT REST market discovery + order-book polling |
+| Toobit | CCXT REST market discovery + order-book polling |
+| Upbit | CCXT REST market discovery + order-book polling |
+| WhiteBIT | CCXT REST market discovery + order-book polling |
+| WOO | CCXT REST market discovery + order-book polling |
+
+Each REST poller creates one CCXT exchange instance, loads its market catalogue, filters to active spot markets and excludes fiat assets using the exchange asset registry. It polls one market at a time in round-robin order. The default per-request delay is 1,000 ms, configurable with `ARB_REST_POLL_INTERVAL_MS_<VENUE>` (minimum 250 ms). CCXT's own rate limiting also applies. Snapshot nonce values are not treated as a contiguous sequence. Successful snapshots pass through the same Book validation, event journal and feed-health monitor as the WebSocket feeds.
+
+A `FEED_READY` log line confirms that CCXT market discovery succeeded and reports the active non-fiat spot-market count. It does not prove every symbol's order-book endpoint works: that is evidenced by successful `book_snapshot` events and the absence of repeated `rest_order_book` faults in `feed_health/status.jsonl`. A successful public market-data connection does not establish account eligibility, order placement, deposits or withdrawals.
