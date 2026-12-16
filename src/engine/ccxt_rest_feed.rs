@@ -1,0 +1,205 @@
+//! Rate-limited CCXT REST order-book polling for venues without a wired
+//! CCXT Pro/native WebSocket adapter. These snapshots are monitoring/research
+//! data, not a low-latency execution feed.
+use crate::engine::{
+    assets::AssetRegistry,
+    feed::{AdapterFault, MarketEvent},
+    market_registry::{MarketRegistry, MarketSubscription},
+    Book, BookHealth, Level,
+};
+use ccxt::{ExchangeRuntime, Params};
+use chrono::Utc;
+use rust_decimal::Decimal;
+use std::{future::Future, str::FromStr, time::{Duration, Instant}};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+fn level(price: f64, amount: f64) -> Option<Level> {
+    Some(Level {
+        price: Decimal::from_str(&price.to_string()).ok()?,
+        amount: Decimal::from_str(&amount.to_string()).ok()?,
+    })
+}
+
+fn poll_interval_ms(venue: &str) -> u64 {
+    let key = format!("ARB_REST_POLL_INTERVAL_MS_{}", venue.to_ascii_uppercase());
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| (250..=60_000).contains(v))
+        .unwrap_or(1_000)
+}
+
+fn fault(venue: &str, category: &str, detail: impl ToString) -> AdapterFault {
+    AdapterFault { venue: venue.into(), category: category.into(), detail: detail.to_string() }
+}
+
+macro_rules! rest_poller {
+    ($runner:ident, $exchange:ty, $venue:literal) => {
+        async fn $runner(
+            subs: Vec<MarketSubscription>,
+            tx: mpsc::Sender<MarketEvent>,
+        ) -> std::result::Result<(), AdapterFault> {
+            let venue = $venue;
+            if subs.is_empty() { return Ok(()); }
+            let mut exchange = <$exchange>::new(None);
+            exchange.load_markets(false, ()).await
+                .map_err(|e| fault(venue, "market_bootstrap", e))?;
+            let delay = Duration::from_millis(poll_interval_ms(venue));
+            let mut cursor = 0usize;
+            loop {
+                let sub = &subs[cursor % subs.len()];
+                cursor = cursor.wrapping_add(1);
+                match exchange.fetch_order_book(&sub.ccxt_symbol, Some(100), Params::none()).await {
+                    Ok(ob) => {
+                        let mut bids: Vec<Level> = ob.bids.iter()
+                            .filter_map(|[p, q]| level(*p, *q)).collect();
+                        let mut asks: Vec<Level> = ob.asks.iter()
+                            .filter_map(|[p, q]| level(*p, *q)).collect();
+                        bids.sort_by(|a, b| b.price.cmp(&a.price));
+                        asks.sort_by(|a, b| a.price.cmp(&b.price));
+                        let received = Utc::now().timestamp_millis();
+                        let book = Book {
+                            market: sub.market.clone(),
+                            bids,
+                            asks,
+                            received_at_ms: received,
+                            // A REST nonce is a snapshot identifier, not proof that
+                            // later snapshots are contiguous deltas.
+                            sequence: None,
+                            health: BookHealth::Online,
+                        };
+                        let complete = !book.bids.is_empty() && !book.asks.is_empty();
+                        if let Err(e) = book.validate(2_000, received) {
+                            tx.send(MarketEvent::Fault {
+                                venue: venue.into(),
+                                category: "invalid_rest_snapshot".into(),
+                                detail: format!("{}: {e}", sub.ccxt_symbol),
+                                received_at_ms: received,
+                            }).await.map_err(|e| fault(venue, "event_channel", e))?;
+                        } else {
+                            tx.send(MarketEvent::Snapshot {
+                                book,
+                                exchange_ts_ms: (ob.timestamp > 0).then_some(ob.timestamp),
+                                complete,
+                                checksum_valid: true,
+                                raw_payload: Some(serde_json::json!({
+                                    "source": "ccxt_rest",
+                                    "symbol": ob.symbol,
+                                    "timestamp": ob.timestamp,
+                                    "nonce": ob.nonce,
+                                    "bids": ob.bids.iter().map(|[p,q]| [p,q]).collect::<Vec<_>>(),
+                                    "asks": ob.asks.iter().map(|[p,q]| [p,q]).collect::<Vec<_>>()
+                                })),
+                            }).await.map_err(|e| fault(venue, "event_channel", e))?;
+                        }
+                    }
+                    Err(e) => {
+                        let received = Utc::now().timestamp_millis();
+                        tx.send(MarketEvent::Fault {
+                            venue: venue.into(),
+                            category: "rest_order_book".into(),
+                            detail: format!("{}: {e}", sub.ccxt_symbol),
+                            received_at_ms: received,
+                        }).await.map_err(|e| fault(venue, "event_channel", e))?;
+                    }
+                }
+                tokio::time::sleep(delay).await;
+            }
+        }
+    };
+}
+
+rest_poller!(poll_bingx, ccxt::Bingx, "bingx");
+rest_poller!(poll_bitfinex, ccxt::Bitfinex, "bitfinex");
+rest_poller!(poll_bitrue, ccxt::Bitrue, "bitrue");
+rest_poller!(poll_bitvavo, ccxt::Bitvavo, "bitvavo");
+rest_poller!(poll_lbank, ccxt::Lbank, "lbank");
+rest_poller!(poll_phemex, ccxt::Phemex, "phemex");
+rest_poller!(poll_poloniex, ccxt::Poloniex, "poloniex");
+rest_poller!(poll_toobit, ccxt::Toobit, "toobit");
+rest_poller!(poll_upbit, ccxt::Upbit, "upbit");
+rest_poller!(poll_whitebit, ccxt::Whitebit, "whitebit");
+rest_poller!(poll_woo, ccxt::Woo, "woo");
+
+async fn supervise<F, Fut>(
+    venue: String,
+    subs: Vec<MarketSubscription>,
+    tx: mpsc::Sender<MarketEvent>,
+    runner: F,
+) where
+    F: Fn(Vec<MarketSubscription>, mpsc::Sender<MarketEvent>) -> Fut + Copy + Send + 'static,
+    Fut: Future<Output = std::result::Result<(), AdapterFault>> + Send + 'static,
+{
+    let mut delay = Duration::from_secs(2);
+    loop {
+        let started = Instant::now();
+        let run = runner(subs.clone(), tx.clone());
+        tokio::pin!(run);
+        let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let error = loop {
+            tokio::select! {
+                result = &mut run => {
+                    break result.err().unwrap_or_else(|| fault(&venue, "stream_ended", "REST poller ended unexpectedly"));
+                }
+                _ = heartbeat.tick() => {
+                    let _ = tx.send(MarketEvent::Heartbeat {
+                        venue: venue.clone(),
+                        received_at_ms: Utc::now().timestamp_millis(),
+                    }).await;
+                }
+            }
+        };
+        let _ = tx.send(MarketEvent::Fault {
+            venue: venue.clone(),
+            category: error.category,
+            detail: error.detail,
+            received_at_ms: Utc::now().timestamp_millis(),
+        }).await;
+        if started.elapsed() >= Duration::from_secs(60) {
+            delay = Duration::from_secs(2);
+        }
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(Duration::from_secs(60));
+    }
+}
+
+/// Launch REST snapshot pollers for the eleven CCXT venues which do not yet
+/// have a native or CCXT Pro streaming adapter. One rate-limited worker per
+/// venue prevents per-market workers from multiplying the venue request rate.
+pub fn launch_ccxt_rest_feeds(
+    markets: &MarketRegistry,
+    assets: &AssetRegistry,
+    tx: mpsc::Sender<MarketEvent>,
+) -> Vec<JoinHandle<()>> {
+    let mut handles = Vec::new();
+    macro_rules! launch {
+        ($venue:literal, $runner:ident) => {{
+            let subscriptions = markets.subscriptions_for_venue($venue, assets);
+            if !subscriptions.is_empty() {
+                eprintln!(
+                    "FEED_PLAN venue={} markets={} mode=ccxt_rest_round_robin interval_ms={} workers=1",
+                    $venue, subscriptions.len(), poll_interval_ms($venue)
+                );
+                handles.push(tokio::spawn(supervise(
+                    $venue.to_string(), subscriptions, tx.clone(), $runner
+                )));
+            } else {
+                eprintln!("FEED_PLAN venue={} markets=0 mode=ccxt_rest_round_robin workers=0", $venue);
+            }
+        }};
+    }
+    launch!("bingx", poll_bingx);
+    launch!("bitfinex", poll_bitfinex);
+    launch!("bitrue", poll_bitrue);
+    launch!("bitvavo", poll_bitvavo);
+    launch!("lbank", poll_lbank);
+    launch!("phemex", poll_phemex);
+    launch!("poloniex", poll_poloniex);
+    launch!("toobit", poll_toobit);
+    launch!("upbit", poll_upbit);
+    launch!("whitebit", poll_whitebit);
+    launch!("woo", poll_woo);
+    handles
+}
