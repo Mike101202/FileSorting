@@ -802,6 +802,8 @@ fn launch_opportunity_monitor(
                         &control,
                         &risk_config,
                         &mut order_ledger,
+                        paper_recovery_ok,
+                        &mut paper_liquidity,
                         &opportunity_path,
                         &research_path,
                         &cycle_path,
@@ -1398,6 +1400,8 @@ fn append_direct_opportunities(
     control: &TradeControl,
     risk_config: &RiskConfig,
     order_ledger: &mut OrderLedger,
+    paper_recovery_ok: bool,
+    paper_liquidity: &mut PaperLiquidityLedger,
     out_path: &Path,
     research_path: &Path,
     cycle_path: &Path,
@@ -2058,8 +2062,10 @@ async fn main() -> Result<()> {
         let mut replay_ripple = RippleEngine::default();
         let mut replay_study = RippleStudy::default();
         let mut replay_orders = OrderLedger::default();
+        let mut replay_paper_liquidity = PaperLiquidityLedger::default();
         if control.mode == ExecutionMode::Paper {
             load_paper_order_ids(&order_path, &mut replay_orders)?;
+            load_paper_liquidity(&order_path, &mut replay_paper_liquidity)?;
         }
         let mut replay_treasury = if control.mode == ExecutionMode::Paper {
             load_paper_treasury(&order_path, &treasury)?
@@ -2124,6 +2130,8 @@ async fn main() -> Result<()> {
                 &control,
                 &risk_config,
                 &mut replay_orders,
+                true,
+                &mut replay_paper_liquidity,
                 &opportunity_path,
                 &direct_research_path,
                 &cycle_path,
