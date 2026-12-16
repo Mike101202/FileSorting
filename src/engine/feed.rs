@@ -2,8 +2,21 @@ use crate::engine::{Book, BookHealth, Level, MarketKey};
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, future::Future, pin::Pin, time::Duration};
-use tokio::sync::mpsc;
+use std::{collections::BTreeMap, future::Future, pin::Pin, sync::{Arc, OnceLock}, time::Duration};
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
+
+// CCXT creates a REST market-catalogue request for each exchange instance.
+// A process-wide gate prevents dozens of feed tasks bootstrapping together.
+static MARKET_BOOTSTRAP_GATE: OnceLock<Arc<Semaphore>> = OnceLock::new();
+
+pub async fn acquire_market_bootstrap() -> OwnedSemaphorePermit {
+    MARKET_BOOTSTRAP_GATE
+        .get_or_init(|| Arc::new(Semaphore::new(1)))
+        .clone()
+        .acquire_owned()
+        .await
+        .expect("market bootstrap gate is never closed")
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LevelUpdate {
