@@ -7,6 +7,7 @@ use arb14_exchange_sweep::engine::{
     journal::{EventJournal, JournalEvent},
     market_registry::MarketRegistry,
     native_feed::launch_native_feeds,
+    BookHealth,
 };
 use serde::Serialize;
 use std::{collections::BTreeMap, fs::OpenOptions, io::Write, path::PathBuf};
@@ -92,7 +93,11 @@ async fn main() -> Result<()> {
            match &event{
             MarketEvent::Snapshot{..}=>{s.snapshots+=1;s.last_book_ms=Some(received);},
             MarketEvent::Delta{..}=>{s.deltas+=1;s.last_book_ms=Some(received);},
-            MarketEvent::Fault{category,detail,..}=>{s.faults+=1;s.last_fault=Some(format!("{category}: {detail}"));},
+            MarketEvent::Fault{category,detail,..}=>{
+             s.faults+=1;
+             s.last_fault=Some(format!("{category}: {detail}"));
+             store.mark_venue(v, BookHealth::Recovering);
+            },
             MarketEvent::Heartbeat{..}=>s.last_heartbeat_ms=Some(received),
            }
            if let Some(exchange_time)=exchange_ts{
