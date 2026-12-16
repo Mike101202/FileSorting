@@ -26,8 +26,8 @@ use arb14_exchange_sweep::engine::{
     ccxt_feed::launch_ccxt_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
     direct::{scan_direct, DirectOpportunity},
-    execution::MarketRules,
-    paper::apply_pair,
+    execution::{MarketRules, Side},
+    paper::{apply_pair, PaperLiquidityLedger},
     feed::{BookStore, MarketEvent},
     fees::{FeePolicy, FeeRegistry},
     journal::{EventJournal, JournalEvent},
@@ -518,6 +518,64 @@ fn load_paper_order_ids(path: &Path, ledger: &mut OrderLedger) -> Result<()> {
     Ok(())
 }
 
+fn load_paper_liquidity(path: &Path, ledger: &mut PaperLiquidityLedger) -> Result<()> {
+    if env::var("ARB_PAPER_RESET").ok().as_deref() == Some("1") || !path.exists() {
+        ledger.clear();
+        return Ok(());
+    }
+    let file = File::open(path)
+        .with_context(|| format!("open paper order journal {}", path.display()))?;
+    let mut reader = BufReader::new(file);
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        if reader.read_until(b'\\n', &mut bytes)? == 0 {
+            break;
+        }
+        if bytes.last() != Some(&b'\\n') {
+            break;
+        }
+        let line = std::str::from_utf8(&bytes).context("paper order journal is not UTF-8")?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let record: Value =
+            serde_json::from_str(line).context("decode paper order journal record")?;
+        if record.get("paper_inventory_reset").and_then(Value::as_bool) == Some(true) {
+            ledger.clear();
+            continue;
+        }
+        for name in ["buy", "sell"] {
+            let Some(order) = record.get(name) else {
+                continue;
+            };
+            let venue = order
+                .get("venue")
+                .and_then(Value::as_str)
+                .context("paper order has no venue")?;
+            let symbol = order
+                .get("symbol")
+                .and_then(Value::as_str)
+                .context("paper order has no symbol")?;
+            let side: Side = serde_json::from_value(
+                order.get("side").context("paper order has no side")?.clone(),
+            )
+            .context("decode paper order side")?;
+            for fill in order
+                .get("fills")
+                .and_then(Value::as_array)
+                .context("paper order has no fills")?
+            {
+                let price = decimal_value(fill.get("price").context("paper fill has no price")?)?;
+                let quantity =
+                    decimal_value(fill.get("quantity").context("paper fill has no quantity")?)?;
+                ledger.record_fill(venue, symbol, side, price, quantity);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn load_paper_treasury(path: &Path, seed: &Treasury) -> Result<Treasury> {
     if env::var("ARB_PAPER_RESET").ok().as_deref() == Some("1") || !path.exists() {
         append_jsonl_durable(
@@ -587,10 +645,15 @@ fn launch_opportunity_monitor(
         let mut cycle_tracker = OpportunityTracker::default();
         let mut multi_tracker = OpportunityTracker::default();
         let mut order_ledger = OrderLedger::default();
+        let mut paper_liquidity = PaperLiquidityLedger::default();
         let mut paper_recovery_ok = true;
         if control.mode == ExecutionMode::Paper {
             if let Err(error) = load_paper_order_ids(&order_path, &mut order_ledger) {
                 eprintln!("Paper order recovery failed; paper execution disabled: {error}");
+                paper_recovery_ok = false;
+            }
+            if let Err(error) = load_paper_liquidity(&order_path, &mut paper_liquidity) {
+                eprintln!("Paper liquidity recovery failed; paper execution disabled: {error}");
                 paper_recovery_ok = false;
             }
         }
@@ -1376,7 +1439,7 @@ fn append_direct_opportunities(
         if let (Some(base_id), Some(quote_id)) = (base_id, quote_id) {
             // Only compare books whose base and quote have verified canonical identities.
             // This prevents a coincidentally matching ticker from being treated as one asset.
-            let relevant: Vec<Book> = all
+            let mut relevant: Vec<Book> = all
                 .iter()
                 .filter(|b| {
                     assets.canonical_crypto(&b.market.venue, &b.market.base)
@@ -1386,6 +1449,11 @@ fn append_direct_opportunities(
                 })
                 .cloned()
                 .collect();
+            if control.mode == ExecutionMode::Paper && paper_recovery_ok {
+                for book in &mut relevant {
+                    paper_liquidity.apply_book(book);
+                }
+            }
 
             let mut policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
             for b in &relevant {
@@ -1574,6 +1642,8 @@ fn append_direct_opportunities(
                                                     "paper_inventory_after": next_treasury
                                                 }),
                                             )?;
+                                            paper_liquidity.record_conversion(&opportunity.buy);
+                                            paper_liquidity.record_conversion(&opportunity.sell);
                                             *treasury = next_treasury;
                                         }
                                     }
