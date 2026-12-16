@@ -2239,4 +2239,25 @@ mod replay_timestamp_tests {
         let book = parse_snapshot_record(&value).unwrap();
         assert_eq!(book.received_at_ms, 1_797_063_017_318);
     }
+
+    #[test]
+    fn paper_order_recovery_discards_identifiers_from_before_latest_reset() {
+        let path = std::env::temp_dir().join(format!(
+            "arb14-paper-reset-{}.jsonl",
+            std::process::id()
+        ));
+        let contents = concat!(
+            "{\\"buy\\":{\\"order_id\\":\\"old-buy\\"},\\"sell\\":{\\"order_id\\":\\"old-sell\\"}}\\n",
+            "{\\"paper_inventory_reset\\":true}\\n",
+            "{\\"buy\\":{\\"order_id\\":\\"new-buy\\"},\\"sell\\":{\\"order_id\\":\\"new-sell\\"}}\\n"
+        );
+        std::fs::write(&path, contents).unwrap();
+        let mut ledger = OrderLedger::default();
+        load_paper_order_ids(&path, &mut ledger).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(!ledger.has_order_id("old-buy"));
+        assert!(!ledger.has_order_id("old-sell"));
+        assert!(ledger.has_order_id("new-buy"));
+        assert!(ledger.has_order_id("new-sell"));
+    }
 }
