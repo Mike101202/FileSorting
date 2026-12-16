@@ -93,7 +93,6 @@ fn finish(stats: &mut VenueStats) {
     if stats.book_intervals > 0 {
         stats.mean_book_interval_ms = Some(stats.interval_sum as f64 / stats.book_intervals as f64);
     }
-
 }
 
 fn main() -> Result<()> {
@@ -185,8 +184,13 @@ fn main() -> Result<()> {
                     if interval >= 0 {
                         stats.book_intervals += 1;
                         stats.interval_sum += interval as i128;
-                        stats.max_book_gap_ms = Some(stats.max_book_gap_ms.map_or(interval, |v| v.max(interval)));
-                        reservoir_push(&mut stats.interval_values, &mut stats.interval_seen, interval);
+                        stats.max_book_gap_ms =
+                            Some(stats.max_book_gap_ms.map_or(interval, |v| v.max(interval)));
+                        reservoir_push(
+                            &mut stats.interval_values,
+                            &mut stats.interval_seen,
+                            interval,
+                        );
                     }
                 }
             }
@@ -199,8 +203,10 @@ fn main() -> Result<()> {
             } else {
                 stats.latency_samples += 1;
                 stats.latency_sum += latency as i128;
-                stats.latency_min_ms = Some(stats.latency_min_ms.map_or(latency, |v| v.min(latency)));
-                stats.latency_max_ms = Some(stats.latency_max_ms.map_or(latency, |v| v.max(latency)));
+                stats.latency_min_ms =
+                    Some(stats.latency_min_ms.map_or(latency, |v| v.min(latency)));
+                stats.latency_max_ms =
+                    Some(stats.latency_max_ms.map_or(latency, |v| v.max(latency)));
                 reservoir_push(&mut stats.latency_values, &mut stats.latency_seen, latency);
             }
         }
