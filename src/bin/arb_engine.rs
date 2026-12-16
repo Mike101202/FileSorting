@@ -529,10 +529,10 @@ fn load_paper_liquidity(path: &Path, ledger: &mut PaperLiquidityLedger) -> Resul
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
-        if reader.read_until(b'\\n', &mut bytes)? == 0 {
+        if reader.read_until(b'\n', &mut bytes)? == 0 {
             break;
         }
-        if bytes.last() != Some(&b'\\n') {
+        if bytes.last() != Some(&b'\n') {
             break;
         }
         let line = std::str::from_utf8(&bytes).context("paper order journal is not UTF-8")?;
