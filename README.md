@@ -4,7 +4,7 @@ This repository contains the market-data collector and the event-driven arbitrag
 
 ## Operating model
 
-- 23 exchange venues are represented by launched market-data tasks: 13 multiplexed WebSocket venues (Binance, Bybit, Bitstamp, Bitget, Coinbase Exchange, OKX, Kraken, MEXC, Gate.io, KuCoin, Crypto.com Exchange, CoinJar and BTC Markets) plus 10 CCXT Pro WebSocket venues (BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit and WhiteBIT). The additional 10 currently use one connection per selected market, with a default cap of five markets per venue; these are real WebSocket feeds but are not yet multiplexed.
+- The codebase has adapter support for 23 venues: 13 established multiplexed/native WebSocket venues plus 10 additional CCXT Pro venues. A venue only starts feeds when its markets are present in the normalized market catalogue; the current catalogue may contain fewer than 23 venues. The additional 10 use one connection per selected market, with a default cap of five markets per venue; these are real WebSocket feeds but are not yet multiplexed.
 - CCXT Pro multiplexed WebSocket adapters for Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com. Native WebSocket adapters cover Coinbase Exchange, Kraken, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC. MEXC uses its native Protobuf depth feed, with up to 30 markets per connection and REST snapshot/version alignment.
 - All eligible spot crypto/crypto markets are loaded from the existing normalized catalogue. Stablecoins remain eligible; fiat quote and base currencies are excluded. No fixed coin or quote whitelist is applied by the engine.
 - Per-venue feeds are independent and reconnect independently. The market-data event loop journals snapshots, deltas and adapter faults.
@@ -48,7 +48,23 @@ Leave it running for 10–15 minutes, then stop it with Ctrl+C. It writes isolat
 - `live_books.jsonl` — validated reconstructed books.
 - `feed_health/status.jsonl` — per-venue message rates, faults, stale books, queue capacity and exchange-to-local-receive latency statistics.
 
-The latency metric includes exchange clock skew; negative samples are counted separately. Check that all expected venues are receiving snapshots and continuing deltas, that active markets keep receiving deltas, that stale-book counts are explainable by quiet pairs, and that there are no repeated sequence-gap or reconnect faults. This test uses public market data only and places no orders.
+The latency metric includes exchange clock skew; negative samples are counted separately. Check that all expected venues are receiving snapshots and continuing deltas, that active markets keep receiving deltas, that stale-book counts are explainable by quiet pairs, and that there are no repeated sequence-gap or reconnect faults. This test uses public market data only and places no orders. The collector also writes a durable `live_events.jsonl` journal for multi-day analysis.
+
+## Multi-day public-feed benchmark
+
+After a successful short smoke test, run the collector on the dedicated fibre-connected test machine for 72 hours to seven days. No exchange API keys, account balances or trading permissions are needed. Keep the process running and retain the entire `data/` directory for replay and analysis.
+
+When the run is stopped, generate a per-venue benchmark report:
+
+```bash
+cargo run --release --bin benchmark_report -- \
+  data/live_events.jsonl \
+  data/benchmark_report.json
+```
+
+The report includes event counts, feed faults, observed run span, exchange-timestamp-to-local-receipt latency percentiles (p50/p95/p99), negative clock-skew samples, and per-market update interval statistics. It deliberately does not label exchange timestamp latency as pure network latency: exchange clock synchronisation and feed publication delay are included. Periodic status records in `data/feed_health/status.jsonl` provide the live operational view while the collector is running.
+
+The benchmark report is descriptive, not proof of executable profit. Profitability testing must additionally use simultaneous valid order books, full available depth, market rules, conservative fee scenarios and inventory/rebalancing assumptions. Public data alone cannot verify account-specific fees or available balances.
 
 ## Existing data files
 
