@@ -192,7 +192,7 @@ async fn supervise<F, Fut>(
                 }
             }
         };
-        let rate_limited = error.category == "market_bootstrap" && error.detail.contains("429");
+        let rate_limited = error.detail.contains("429") || error.detail.contains("DDoSProtection");
         let _ = tx
             .send(MarketEvent::Fault {
                 venue: venue.clone(),
