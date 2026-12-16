@@ -250,7 +250,7 @@ mod tests {
             10_000,
             d("0"),
         );
-        assert_eq!(found.len(), 1);
+        assert!(found.len() > 1, "the size ladder should retain multiple executable candidate sizes");
         assert!(found[0].profit > d("0"));
         let mut no_sell_inventory = treasury.clone();
         no_sell_inventory
@@ -314,10 +314,9 @@ mod tests {
             10_000,
             d("0"),
         );
-        assert_eq!(
-            research.len(),
-            1,
-            "estimated fee schedules remain visible in research mode"
+        assert!(
+            research.len() > 1,
+            "estimated fee schedules and multiple candidate sizes remain visible in research mode"
         );
         assert!(
             !fees
