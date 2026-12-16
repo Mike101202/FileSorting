@@ -2,6 +2,7 @@ use anyhow::Result;
 use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
+    ccxt_rest_feed::launch_ccxt_rest_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
     feed::{BookStore, MarketEvent},
     journal::{EventJournal, JournalEvent},
@@ -10,7 +11,7 @@ use arb14_exchange_sweep::engine::{
     BookHealth,
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, fs::OpenOptions, io::Write, path::PathBuf};
+use std::{collections::BTreeMap, fs::OpenOptions, io::Write, path::PathBuf, time::Duration};
 use tokio::sync::mpsc;
 
 #[derive(Default, Serialize)]
@@ -35,6 +36,10 @@ struct FeedStatus {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("market_collector [MARKETS_JSONL] [ASSETS_JSONL]\n\nEnvironment:\n  ARB_FEED_DATA_DIR                 output directory (default: data)\n  ARB_EVENT_CHANNEL_CAPACITY        event queue size (default: 50000)\n  ARB_RUN_FOR_SECS                  stop automatically after this many seconds\n  ARB_ENABLE_REST_DISCOVERY=1       enable ten additional CCXT REST snapshot pollers\n  ARB_REST_POLL_INTERVAL_MS_<VENUE> per-request delay, 250..60000 ms (default: 1000)\n  ARB_WS_MAX_MARKETS_<VENUE>        per-venue single-symbol WS cap (default: 5)");
+        return Ok(());
+    }
     let output_root = std::env::var_os("ARB_FEED_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("data"));
@@ -58,7 +63,18 @@ async fn main() -> Result<()> {
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(channel_capacity);
     let mut tasks = launch_ccxt_feeds(&markets, &assets, tx.clone());
     tasks.extend(launch_native_feeds(&markets, &assets, tx.clone()));
-    tasks.extend(launch_ccxt_pro_single_symbol_feeds(&markets, &assets, tx));
+    tasks.extend(launch_ccxt_pro_single_symbol_feeds(&markets, &assets, tx.clone()));
+    let rest_enabled = std::env::var("ARB_ENABLE_REST_DISCOVERY")
+        .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    if rest_enabled {
+        eprintln!("REST discovery enabled: ten CCXT venues will poll public order-book snapshots; this is low-frequency discovery data, not execution-grade streaming.");
+        tasks.extend(launch_ccxt_rest_feeds(&assets, tx));
+    }
+    let run_for_secs = std::env::var("ARB_RUN_FOR_SECS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0);
     let mut store = BookStore::default();
     let mut journal = EventJournal::open(output_root.join("live_events.jsonl"))?;
     let mut books = OpenOptions::new()
@@ -76,9 +92,30 @@ async fn main() -> Result<()> {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}, output {}",
   tasks.len(),markets.len(),assets.len(),channel_capacity,output_root.display());
-    println!("Feed health: CCXT multiplexed WebSocket feeds cover Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native WebSocket feeds cover Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC. CCXT Pro single-symbol WebSocket feeds cover BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit and WhiteBIT. Single-symbol feeds are bounded by ARB_WS_MAX_MARKETS_<VENUE> (default 5 per venue).");
+    println!("Feed plan: 6 CCXT multiplexed WS venues, 7 native WS venues, and up to 10 bounded CCXT Pro single-symbol venues. REST discovery: {}. Single-symbol caps default to 5 markets per venue; see --help for overrides.", if rest_enabled { "enabled" } else { "disabled (set ARB_ENABLE_REST_DISCOVERY=1 to enable)" });
+    println!("Press Ctrl-C to stop cleanly. Output is monitor-only; no private account keys or order APIs are used.");
+    let shutdown_signal = tokio::signal::ctrl_c();
+    tokio::pin!(shutdown_signal);
+    let run_timer = async move {
+        if let Some(seconds) = run_for_secs {
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::pin!(run_timer);
+    let mut shutdown_reason = "event channel closed";
     loop {
         tokio::select! {
+         signal = &mut shutdown_signal => {
+          signal?;
+          shutdown_reason = "Ctrl-C";
+          break;
+         }
+         _ = &mut run_timer => {
+          shutdown_reason = "ARB_RUN_FOR_SECS elapsed";
+          break;
+         }
          event=rx.recv()=>{
           let Some(event)=event else{break;};
           let (event_type,venue,market,received,sequence,exchange_ts)=match &event{
@@ -166,6 +203,15 @@ async fn main() -> Result<()> {
          }
         }
     }
-    drop(tasks);
+    println!("Stopping collector ({shutdown_reason}); cancelling {} feed tasks...", tasks.len());
+    for task in &tasks {
+        task.abort();
+    }
+    for task in tasks.drain(..) {
+        let _ = task.await;
+    }
+    books.flush()?;
+    health.flush()?;
+    println!("Collector stopped. Events: {event_counter}. Output: {}", output_root.display());
     Ok(())
 }
