@@ -11,7 +11,11 @@ use crate::engine::{
 use ccxt::{ExchangeRuntime, Params};
 use chrono::Utc;
 use rust_decimal::Decimal;
-use std::{future::Future, str::FromStr, time::{Duration, Instant}};
+use std::{
+    future::Future,
+    str::FromStr,
+    time::{Duration, Instant},
+};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -32,7 +36,11 @@ fn poll_interval_ms(venue: &str) -> u64 {
 }
 
 fn fault(venue: &str, category: &str, detail: impl ToString) -> AdapterFault {
-    AdapterFault { venue: venue.into(), category: category.into(), detail: detail.to_string() }
+    AdapterFault {
+        venue: venue.into(),
+        category: category.into(),
+        detail: detail.to_string(),
+    }
 }
 
 macro_rules! rest_poller {
@@ -174,12 +182,14 @@ async fn supervise<F, Fut>(
                 }
             }
         };
-        let _ = tx.send(MarketEvent::Fault {
-            venue: venue.clone(),
-            category: error.category,
-            detail: error.detail,
-            received_at_ms: Utc::now().timestamp_millis(),
-        }).await;
+        let _ = tx
+            .send(MarketEvent::Fault {
+                venue: venue.clone(),
+                category: error.category,
+                detail: error.detail,
+                received_at_ms: Utc::now().timestamp_millis(),
+            })
+            .await;
         if started.elapsed() >= Duration::from_secs(60) {
             delay = Duration::from_secs(2);
         }
