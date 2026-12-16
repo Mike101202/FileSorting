@@ -11,8 +11,34 @@ use arb14_exchange_sweep::engine::{
     BookHealth,
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, fs::OpenOptions, io::Write, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fs::OpenOptions,
+    io::Write,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use tokio::sync::mpsc;
+
+#[cfg(unix)]
+static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn request_shutdown(_: libc::c_int) {
+    SHUTDOWN_REQUESTED.store(true, Ordering::Relaxed);
+}
+
+#[cfg(unix)]
+fn install_signal_handlers() {
+    unsafe {
+        libc::signal(libc::SIGINT, request_shutdown as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, request_shutdown as libc::sighandler_t);
+    }
+}
+
+#[cfg(not(unix))]
+fn install_signal_handlers() {}
 
 #[derive(Default, Serialize)]
 struct FeedStatus {
@@ -40,6 +66,7 @@ async fn main() -> Result<()> {
         println!("market_collector [MARKETS_JSONL] [ASSETS_JSONL]\n\nEnvironment:\n  ARB_FEED_DATA_DIR                 output directory (default: data)\n  ARB_EVENT_CHANNEL_CAPACITY        event queue size (default: 50000)\n  ARB_RUN_FOR_SECS                  stop automatically after this many seconds\n  ARB_ENABLE_REST_DISCOVERY=1       enable ten additional CCXT REST snapshot pollers\n  ARB_REST_POLL_INTERVAL_MS_<VENUE> per-request delay, 250..60000 ms (default: 1000)\n  ARB_WS_MAX_MARKETS_<VENUE>        per-venue single-symbol WS cap (default: 5)");
         return Ok(());
     }
+    install_signal_handlers();
     let output_root = std::env::var_os("ARB_FEED_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("data"));
@@ -95,8 +122,8 @@ async fn main() -> Result<()> {
   tasks.len(),markets.len(),assets.len(),channel_capacity,output_root.display());
     println!("Feed plan: 6 CCXT multiplexed WS venues, 7 native WS venues, and up to 10 bounded CCXT Pro single-symbol venues. REST discovery: {}. Single-symbol caps default to 5 markets per venue; see --help for overrides.", if rest_enabled { "enabled" } else { "disabled (set ARB_ENABLE_REST_DISCOVERY=1 to enable)" });
     println!("Press Ctrl-C to stop cleanly. Output is monitor-only; no private account keys or order APIs are used.");
-    let shutdown_signal = tokio::signal::ctrl_c();
-    tokio::pin!(shutdown_signal);
+    let mut shutdown_poll = tokio::time::interval(Duration::from_millis(200));
+    shutdown_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let run_timer = async move {
         if let Some(seconds) = run_for_secs {
             tokio::time::sleep(Duration::from_secs(seconds)).await;
@@ -108,10 +135,12 @@ async fn main() -> Result<()> {
     let mut shutdown_reason = "event channel closed";
     loop {
         tokio::select! {
-         signal = &mut shutdown_signal => {
-          signal?;
-          shutdown_reason = "Ctrl-C";
-          break;
+         _ = shutdown_poll.tick() => {
+          #[cfg(unix)]
+          if SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
+           shutdown_reason = "SIGINT/SIGTERM";
+           break;
+          }
          }
          _ = &mut run_timer => {
           shutdown_reason = "ARB_RUN_FOR_SECS elapsed";
