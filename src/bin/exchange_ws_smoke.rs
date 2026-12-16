@@ -5,8 +5,8 @@ use ccxt_pro::ExchangeRuntime;
 use std::time::Duration;
 
 macro_rules! probe {
-    ($name:literal, $exchange:ty, $symbol:literal) => {
-        async fn $name() -> Result<(), String> {
+    ($function:ident, $name:literal, $exchange:ty, $symbol:literal) => {
+        async fn $function() -> Result<(), String> {
             let result = tokio::time::timeout(Duration::from_secs(20), async {
                 let mut exchange = <$exchange>::new(None);
                 exchange
@@ -48,17 +48,17 @@ macro_rules! probe {
     };
 }
 
-probe!("bingx", ccxt_pro::Bingx, "BTC/USDT");
-probe!("bitfinex", ccxt_pro::Bitfinex, "BTC/USDT");
-probe!("bitrue", ccxt_pro::Bitrue, "BTC/USDT");
-probe!("bitvavo", ccxt_pro::Bitvavo, "BTC/EUR");
-probe!("lbank", ccxt_pro::Lbank, "BTC/USDT");
-probe!("phemex", ccxt_pro::Phemex, "BTC/USDT");
-probe!("poloniex", ccxt_pro::Poloniex, "BTC/USDT");
-probe!("toobit", ccxt_pro::Toobit, "BTC/USDT");
-probe!("upbit", ccxt_pro::Upbit, "BTC/KRW");
-probe!("whitebit", ccxt_pro::Whitebit, "BTC/USDT");
-probe!("woo", ccxt_pro::Woo, "BTC/USDT");
+probe!(bingx, "bingx", ccxt_pro::Bingx, "BTC/USDT");
+probe!(bitfinex, "bitfinex", ccxt_pro::Bitfinex, "BTC/USDT");
+probe!(bitrue, "bitrue", ccxt_pro::Bitrue, "BTC/USDT");
+probe!(bitvavo, "bitvavo", ccxt_pro::Bitvavo, "BTC/EUR");
+probe!(lbank, "lbank", ccxt_pro::Lbank, "BTC/USDT");
+probe!(phemex, "phemex", ccxt_pro::Phemex, "BTC/USDT");
+probe!(poloniex, "poloniex", ccxt_pro::Poloniex, "BTC/USDT");
+probe!(toobit, "toobit", ccxt_pro::Toobit, "BTC/USDT");
+probe!(upbit, "upbit", ccxt_pro::Upbit, "BTC/KRW");
+probe!(whitebit, "whitebit", ccxt_pro::Whitebit, "BTC/USDT");
+probe!(woo, "woo", ccxt_pro::Woo, "BTC/USDT");
 
 #[tokio::main]
 async fn main() {
