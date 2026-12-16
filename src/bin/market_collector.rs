@@ -120,7 +120,14 @@ async fn main() -> Result<()> {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}, output {}",
   tasks.len(),markets.len(),assets.len(),channel_capacity,output_root.display());
-    println!("Feed plan: 6 CCXT multiplexed WS venues, 7 native WS venues, and up to 10 bounded CCXT Pro single-symbol venues. REST discovery: {}. Single-symbol caps default to 5 markets per venue; see --help for overrides.", if rest_enabled { "enabled" } else { "disabled (set ARB_ENABLE_REST_DISCOVERY=1 to enable)" });
+    println!(
+        "Feed plan: 6 CCXT multiplexed WS venues, 7 native WS venues, and ten additional venues using {}. See --help for controls.",
+        if rest_enabled {
+            "low-frequency CCXT REST snapshot polling"
+        } else {
+            "bounded single-symbol CCXT Pro WebSockets (5 markets per venue by default)"
+        }
+    );
     println!("Press Ctrl-C to stop cleanly. Output is monitor-only; no private account keys or order APIs are used.");
     let mut shutdown_poll = tokio::time::interval(Duration::from_millis(200));
     shutdown_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
