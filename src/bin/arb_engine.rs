@@ -22,6 +22,7 @@ use arb14_exchange_sweep::engine::{
     asset_networks::AssetNetworkRegistry,
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
+    ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
     direct::{scan_direct, DirectOpportunity},
     execution::MarketRules,
     feed::{BookStore, MarketEvent},
@@ -1908,6 +1909,7 @@ async fn main() -> Result<()> {
     // stop the other feeds. Each adapter owns its own connection lifecycle.
     let ccxt_tasks = launch_ccxt_feeds(&markets, &feed_assets, tx.clone());
     let native_tasks = launch_native_feeds(&markets, &feed_assets, tx.clone());
+    let ccxt_pro_tasks = launch_ccxt_pro_single_symbol_feeds(&markets, &feed_assets, tx.clone());
     drop(tx);
 
     let subscriptions: usize = arb14_exchange_sweep::engine::planned_venues()
@@ -1916,8 +1918,8 @@ async fn main() -> Result<()> {
         .sum();
     eprintln!(
         "ARB engine started: {} market records, {} non-fiat crypto/crypto subscriptions, {} venue feed tasks ({} CCXT, {} native). Mode={:?}; live order placement is disabled.",
-        markets.len(), subscriptions, ccxt_tasks.len() + native_tasks.len(),
-        ccxt_tasks.len(), native_tasks.len(), control.mode
+        markets.len(), subscriptions, ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len(),
+        ccxt_tasks.len(), native_tasks.len() + ccxt_pro_tasks.len(), control.mode
     );
     if assets.len() == 0 {
         eprintln!("WARNING: asset registry is empty. Identity-safe arbitrage requires verified asset mappings.");
