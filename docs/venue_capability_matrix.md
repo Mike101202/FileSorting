@@ -1,96 +1,95 @@
 # Venue capability matrix
 
-Internal engineering note. This file is deliberately separate from the public README.
+**Status:** source-level capability inventory. It is not proof of live feed acceptance.  
+**Last reconciled:** 17 December 2026, architecture-rebuild branch.
 
-## Scope count
+## Integration counts
 
-The current dependency configuration enables 23 CCXT exchange implementations. CoinJar is implemented as a native venue adapter, giving 24 venue integrations represented in the project configuration.
+Cargo enables 23 CCXT exchange implementations. CoinJar has a separate native adapter. This is 24 integrations represented in project configuration/source, not 24 proven working exchange feeds.
 
-That count must not be confused with live market-data coverage:
+The collector's launch plan is:
+- 6 CCXT Pro multiplexed WebSocket venues.
+- 7 native WebSocket venues.
+- 10 additional venues handled by either bounded single-symbol CCXT Pro WebSockets or (when ARB_ENABLE_REST_DISCOVERY=1) low-frequency REST snapshot pollers. These two modes are mutually exclusive to avoid duplicate feeds.
+- No live order placement.
 
-- **13 venues have launched WebSocket market-data adapters** in the current engine.
-- **11 additional venues have launched CCXT REST snapshot pollers** in `market_collector`. They discover active spot markets from the live CCXT market catalogue at startup and poll round-robin with one worker per venue.
-- REST snapshots are slower monitoring/research inputs, not streaming feeds and not suitable for latency-sensitive execution.
-- No venue has live order placement enabled. The engine remains monitor/paper-only.
+A launcher/task being present is not evidence that a subscription succeeded. Runtime evidence must include a valid book snapshot, subsequent updates where supported, health and reconnect behaviour.
 
-## Streaming paths currently launched
+## Multiplexed WebSocket feeds
 
-| Venue | Market-data path |
-|---|---|
-| Binance | CCXT Pro multi-symbol order book |
-| Bybit | CCXT Pro multi-symbol order book |
-| Bitget | CCXT Pro multi-symbol order book |
-| OKX | CCXT Pro multi-symbol order book |
-| KuCoin | CCXT Pro multi-symbol order book |
-| Crypto.com Exchange | CCXT Pro multi-symbol order book |
-| Bitstamp | Native WebSocket |
-| Coinbase Exchange | Native WebSocket |
-| Kraken | Native WebSocket v2 |
-| MEXC | Native Protobuf depth feed |
-| Gate.io | Native WebSocket |
-| CoinJar | Native Phoenix WebSocket |
-| BTC Markets | Native WebSocket with checksum validation |
-
-These paths are implemented in `src/engine/ccxt_feed.rs` and `src/engine/native_feed.rs`. They still require live subscription, continuity, reconnect, stale-book and message-rate validation on the deployment network.
-
-## Additional CCXT exchange implementations enabled in Cargo
-
-| Venue | Cargo feature | Runtime market-data adapter |
+| Venue | Adapter | Notes |
 |---|---|---|
-| BingX | `bingx` | Not wired |
-| Bitfinex | `bitfinex` | Not wired |
-| Bitrue | `bitrue` | Not wired |
-| Bitvavo | `bitvavo` | Not wired |
-| LBank | `lbank` | Not wired |
-| Phemex | `phemex` | Not wired |
-| Poloniex | `poloniex` | Not wired |
-| Toobit | `toobit` | Not wired |
-| Upbit | `upbit` | Not wired |
-| WhiteBIT | `whitebit` | Not wired |
-| WOO | `woo` | Not wired |
+| Binance | CCXT Pro multi-symbol | Chunked subscriptions; connection and message quotas must be observed. |
+| Bybit | CCXT Pro multi-symbol | Chunked subscriptions; public spot endpoint. |
+| Bitget | CCXT Pro multi-symbol | Chunked subscriptions; keep below per-connection channel/message quotas. |
+| Crypto.com Exchange | CCXT Pro multi-symbol | CCXT Pro order-book path; verify book continuity and rate behaviour. |
+| KuCoin | CCXT Pro multi-symbol | API generation and public token/endpoint rules must match current documentation. |
+| OKX | CCXT Pro multi-symbol | Subscription request quota and heartbeat behaviour apply. |
 
-The Cargo feature means the CCXT crate is built with that exchange implementation. It does **not** mean that this engine currently subscribes to its market data, validates its book sequence/checksum, or can trade on it. These 11 must not be presented as live feeds until an adapter is implemented, registered, and tested.
+## Native WebSocket feeds
 
-## Required admission checklist for each additional venue
+| Venue | Adapter | Notes |
+|---|---|---|
+| Coinbase Exchange | Native WebSocket | Level 2 batch and heartbeat channels. |
+| Kraken | Native WebSocket v2 | L2 book checksum handling and regression tests. |
+| Gate.io | Native WebSocket | Current adapter uses order-book snapshots; confirm whether delta reconstruction is required for the chosen observation use. |
+| Bitstamp | Native WebSocket | Per-market order-book channel. |
+| CoinJar Exchange | Native Phoenix WebSocket | Heartbeat required; confirm the user's product/account is CoinJar Exchange. |
+| BTC Markets | Native WebSocket | Order-book update parsing and checksum tests. |
+| MEXC | Native Protobuf depth feed | REST snapshot alignment and versioned delta handling. |
 
-1. Confirm current spot-market availability and applicable account/jurisdiction eligibility.
-2. Confirm public market-data endpoint, authentication requirements, subscription limits and rate limits from official documentation.
-3. Implement snapshot and delta parsing, exchange timestamps, local monotonic receive timestamps, sequence/checksum handling where supplied, and reconnect/resnapshot behaviour.
-4. Add deterministic parser and sequence-gap regression tests using documented or captured fixtures.
-5. Add the adapter to the runtime launcher and capability registry. A dependency feature alone is insufficient.
-6. Run a live public-feed soak test and record message rate, reconnects, stale-book time, sequence faults and clock skew.
-7. Before any account integration, separately verify spot trading permissions, order rules, fee schedule, deposit/withdrawal availability and supported transfer networks.
+## Additional CCXT venues: mutually exclusive runtime modes
 
-## Local verification commands
+| Venue | CCXT feature | Single-symbol WS mode | REST snapshot mode |
+|---|---|---|---|
+| BingX | bingx | Yes | Yes |
+| Bitfinex | bitfinex | Yes | Yes |
+| Bitrue | bitrue | Yes | Yes |
+| Bitvavo | bitvavo | Yes | Yes |
+| LBank | lbank | Yes | Yes |
+| Phemex | phemex | Yes | Yes |
+| Poloniex | poloniex | Yes | Yes |
+| Toobit | toobit | Yes | Yes |
+| Upbit | upbit | Yes | Yes |
+| WhiteBIT | whitebit | Yes | Yes |
 
-Run from the repository root:
+Single-symbol WebSocket mode is bounded to five markets per venue by default. It uses a static asset/quote priority list because the catalogue does not yet provide comparable liquidity ranking. This is a sample, not full-market coverage.
 
-```bash
+REST snapshot mode discovers active spot markets from each venue's live CCXT catalogue and polls one market at a time per venue. Default delay is 1,000 ms after each request, configurable through ARB_REST_POLL_INTERVAL_MS_<VENUE> within 250..60000 ms. CCXT's own rate limiter also applies. REST snapshots are discovery inputs, not continuous streams or execution-grade data. REST mode is enabled by setting ARB_ENABLE_REST_DISCOVERY=1; the supplied run script enables it by default.
+
+WOO is **not** in the enabled CCXT feature list in the current Cargo.toml and has no adapter in either additional-feed launcher. Do not count it as an implemented feed.
+
+## Other previously discussed candidates
+
+Independent Reserve, HTX, WEEX and XT.com remain candidate research items, not active adapters in the current Cargo configuration. Coinmill's exact exchange/service identity must be confirmed before treating it as a venue. Revolut must not be assumed to provide a conventional public exchange order-book API.
+
+## Required evidence states
+
+For every venue and market, record these states independently:
+
+1. Catalogue source known and current.
+2. CCXT/native adapter implementation present.
+3. Launcher wired for the selected runtime mode.
+4. Connection/handshake succeeded.
+5. Subscription accepted.
+6. First valid snapshot received.
+7. Subsequent updates received (where the channel provides them).
+8. Snapshot/delta sequence or checksum validation passed.
+9. Reconnect/resnapshot recovery passed.
+10. Bounded soak test passed with measured staleness, faults, latency, rate-limit events and resource use.
+
+Do not promote a venue from one state to the next based on a Cargo feature, startup banner, task count or HTTP 101 response.
+
+## Local verification
+
+From the repository root:
+
+```sh
 cargo fmt --all -- --check
 cargo check --locked --all-targets
 cargo test --locked --all-targets
 cargo clippy --locked --all-targets --all-features
+python3 -m py_compile normalize_markets.py build_exchange_asset_registry.py enrich_asset_names.py scripts/discovery_report.py
 ```
 
-A successful build does not substitute for the live-feed soak test. The live engine currently does not submit orders.
-
-
-## REST snapshot paths now launched
-
-| Venue | Runtime path |
-|---|---|
-| BingX | CCXT REST market discovery + order-book polling |
-| Bitfinex | CCXT REST market discovery + order-book polling |
-| Bitrue | CCXT REST market discovery + order-book polling |
-| Bitvavo | CCXT REST market discovery + order-book polling |
-| LBank | CCXT REST market discovery + order-book polling |
-| Phemex | CCXT REST market discovery + order-book polling |
-| Poloniex | CCXT REST market discovery + order-book polling |
-| Toobit | CCXT REST market discovery + order-book polling |
-| Upbit | CCXT REST market discovery + order-book polling |
-| WhiteBIT | CCXT REST market discovery + order-book polling |
-| WOO | CCXT REST market discovery + order-book polling |
-
-Each REST poller creates one CCXT exchange instance, loads its market catalogue, filters to active spot markets and excludes fiat assets using the exchange asset registry. It polls one market at a time in round-robin order. The default per-request delay is 1,000 ms, configurable with `ARB_REST_POLL_INTERVAL_MS_<VENUE>` (minimum 250 ms). CCXT's own rate limiting also applies. Snapshot nonce values are not treated as a contiguous sequence. Successful snapshots pass through the same Book validation, event journal and feed-health monitor as the WebSocket feeds.
-
-A `FEED_READY` log line confirms that CCXT market discovery succeeded and reports the active non-fiat spot-market count. It does not prove every symbol's order-book endpoint works: that is evidenced by successful `book_snapshot` events and the absence of repeated `rest_order_book` faults in `feed_health/status.jsonl`. A successful public market-data connection does not establish account eligibility, order placement, deposits or withdrawals.
+A successful build/test run does not replace a live public-feed soak test. The current collector is monitor-only and does not submit orders.
