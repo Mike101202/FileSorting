@@ -2,6 +2,7 @@ use anyhow::Result;
 use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
+    ccxt_rest_feed::launch_ccxt_rest_feeds,
     feed::{BookStore, MarketEvent},
     journal::{EventJournal, JournalEvent},
     market_registry::MarketRegistry,
@@ -55,7 +56,8 @@ async fn main() -> Result<()> {
         .unwrap_or(50_000);
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(channel_capacity);
     let mut tasks = launch_ccxt_feeds(&markets, &assets, tx.clone());
-    tasks.extend(launch_native_feeds(&markets, &assets, tx));
+    tasks.extend(launch_native_feeds(&markets, &assets, tx.clone()));
+    tasks.extend(launch_ccxt_rest_feeds(&markets, &assets, tx));
     let mut store = BookStore::default();
     let mut journal = EventJournal::open(output_root.join("live_events.jsonl"))?;
     let mut books = OpenOptions::new()
@@ -73,7 +75,7 @@ async fn main() -> Result<()> {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}, output {}",
   tasks.len(),markets.len(),assets.len(),channel_capacity,output_root.display());
-    println!("Feed health: CCXT multiplexed feeds cover Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native feeds cover Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC (Protobuf depth, up to 30 markets per connection).");
+    println!("Feed health: CCXT multiplexed feeds cover Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native feeds cover Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC (Protobuf depth, up to 30 markets per connection). Eleven additional venues use rate-limited CCXT REST order-book polling; these are snapshot feeds, not WebSocket streams.");
     loop {
         tokio::select! {
          event=rx.recv()=>{
