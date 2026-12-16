@@ -93,3 +93,8 @@ python3 -m py_compile normalize_markets.py build_exchange_asset_registry.py enri
 ```
 
 A successful build/test run does not replace a live public-feed soak test. The current collector is monitor-only and does not submit orders.
+
+
+## Latest network smoke evidence
+
+The GitHub Actions public WebSocket smoke probe on 17 December 2026 returned valid two-update books for BingX, Bitfinex, Bitrue, Bitvavo, Phemex, Poloniex, Toobit, Upbit and WhiteBIT. LBank timed out twice on a 20-second probe and was marked failed by that run. This is a failed probe from the GitHub runner's network/location; it does not establish whether the cause is endpoint availability, regional routing, exchange-side behaviour or adapter handling. Do not count LBank's single-symbol WebSocket path as accepted until it passes again on the target network. The standard discovery launcher defaults to the REST snapshot path for the ten additional venues, including LBank.
