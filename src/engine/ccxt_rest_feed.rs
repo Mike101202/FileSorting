@@ -55,18 +55,23 @@ macro_rules! rest_poller {
                 .map_err(|e| fault(venue, "market_bootstrap", e))?;
             let loaded = exchange.markets();
 
+            // Treat an absent active flag as unknown (not tradable), and
+            // skip markets without a native exchange ID. Never guess either.
             let mut subs: Vec<MarketSubscription> = loaded.iter()
-                .filter(|m| m.spot && m.active)
+                .filter(|m| m.spot && m.active == Some(true))
                 .filter(|m| !m.base.is_empty() && !m.quote.is_empty())
                 .filter(|m| !assets.is_fiat(venue, &m.base) && !assets.is_fiat(venue, &m.quote))
-                .map(|m| MarketSubscription {
-                    ccxt_symbol: m.symbol.clone(),
-                    market: MarketKey {
-                        venue: venue.into(),
-                        native_symbol: m.id.clone(),
-                        base: m.base.clone(),
-                        quote: m.quote.clone(),
-                    },
+                .filter_map(|m| {
+                    let native_symbol = m.id.clone()?;
+                    Some(MarketSubscription {
+                        ccxt_symbol: m.symbol.clone(),
+                        market: MarketKey {
+                            venue: venue.into(),
+                            native_symbol,
+                            base: m.base.clone(),
+                            quote: m.quote.clone(),
+                        },
+                    })
                 })
                 .collect();
             subs.sort_by(|a, b| a.ccxt_symbol.cmp(&b.ccxt_symbol));
