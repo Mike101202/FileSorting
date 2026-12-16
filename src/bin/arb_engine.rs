@@ -463,7 +463,11 @@ fn paper_book_fingerprint(book: &Book) -> u64 {
 }
 
 fn load_paper_order_ids(path: &Path, ledger: &mut OrderLedger) -> Result<()> {
-    if !path.exists() {
+    // An explicit reset starts a fresh paper epoch. The reset marker is
+    // appended by load_paper_treasury immediately afterwards; on later
+    // restarts it also tells recovery to ignore identifiers from older epochs.
+    if env::var("ARB_PAPER_RESET").ok().as_deref() == Some("1") || !path.exists() {
+        ledger.clear_seen_order_ids();
         return Ok(());
     }
     let file = File::open(path).with_context(|| format!("open paper order journal {}", path.display()))?;
@@ -471,10 +475,10 @@ fn load_paper_order_ids(path: &Path, ledger: &mut OrderLedger) -> Result<()> {
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
-        if reader.read_until(b'\n', &mut bytes)? == 0 {
+        if reader.read_until(b'\\n', &mut bytes)? == 0 {
             break;
         }
-        if bytes.last() != Some(&b'\n') {
+        if bytes.last() != Some(&b'\\n') {
             break;
         }
         let line = std::str::from_utf8(&bytes).context("paper order journal is not UTF-8")?;
@@ -482,6 +486,10 @@ fn load_paper_order_ids(path: &Path, ledger: &mut OrderLedger) -> Result<()> {
             continue;
         }
         let record: Value = serde_json::from_str(line).context("decode paper order journal record")?;
+        if record.get("paper_inventory_reset").and_then(Value::as_bool) == Some(true) {
+            ledger.clear_seen_order_ids();
+            continue;
+        }
         for side in ["buy", "sell"] {
             if let Some(id) = record
                 .get(side)
