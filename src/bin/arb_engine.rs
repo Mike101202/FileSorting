@@ -2346,9 +2346,9 @@ mod replay_timestamp_tests {
             std::process::id()
         ));
         let contents = concat!(
-            "{\\"buy\\":{\\"venue\\":\\"buy\\",\\"symbol\\":\\"BTC/USDT\\",\\"side\\":\\"buy_base\\",\\"fills\\":[{\\"price\\":\\"100\\",\\"quantity\\":\\"1\\"}]}}\n",
-            "{\\"paper_inventory_reset\\":true}\n",
-            "{\\"buy\\":{\\"venue\\":\\"buy\\",\\"symbol\\":\\"BTC/USDT\\",\\"side\\":\\"buy_base\\",\\"fills\\":[{\\"price\\":\\"100\\",\\"quantity\\":\\"0.5\\"}]}}\n"
+            "{\"buy\":{\"venue\":\"buy\",\"symbol\":\"BTC/USDT\",\"side\":\"buy_base\",\"fills\":[{\"price\":\"100\",\"quantity\":\"1\"}]}}\n",
+            "{\"paper_inventory_reset\":true}\n",
+            "{\"buy\":{\"venue\":\"buy\",\"symbol\":\"BTC/USDT\",\"side\":\"buy_base\",\"fills\":[{\"price\":\"100\",\"quantity\":\"0.5\"}]}}\n"
         );
         std::fs::write(&path, contents).unwrap();
         let mut ledger = PaperLiquidityLedger::default();
