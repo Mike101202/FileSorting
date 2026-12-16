@@ -125,14 +125,8 @@ fn direct_scan_finds_a_profitable_small_size_when_the_full_size_is_not() {
     t.balances.insert("buyv|USDT".into(), bal("1100"));
     t.balances.insert("sellv|BTC".into(), bal("11"));
     let mut fees = BTreeMap::new();
-    fees.insert(
-        ("buyv".to_string(), "BTC/USDT".to_string()),
-        fee("0.001"),
-    );
-    fees.insert(
-        ("sellv".to_string(), "BTC/USDT".to_string()),
-        fee("0.001"),
-    );
+    fees.insert(("buyv".to_string(), "BTC/USDT".to_string()), fee("0.001"));
+    fees.insert(("sellv".to_string(), "BTC/USDT".to_string()), fee("0.001"));
     let found = scan_direct(
         &[buy, sell],
         &fees,
@@ -183,8 +177,7 @@ fn delta_without_sequence_on_a_sequenced_book_is_rejected() {
 
 #[test]
 fn journal_recovers_from_a_torn_final_line() {
-    let path =
-        std::env::temp_dir().join(format!("review2_journal_{}.jsonl", std::process::id()));
+    let path = std::env::temp_dir().join(format!("review2_journal_{}.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let ev = |id: &str| JournalEvent {
         schema: 2,
@@ -220,8 +213,7 @@ fn journal_recovers_from_a_torn_final_line() {
 
 #[test]
 fn replay_alone_tolerates_a_torn_final_line() {
-    let path =
-        std::env::temp_dir().join(format!("review2_replay_{}.jsonl", std::process::id()));
+    let path = std::env::temp_dir().join(format!("review2_replay_{}.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&path);
     std::fs::write(
         &path,
@@ -249,7 +241,7 @@ fn default_limits_do_not_approve_unbounded_notional() {
         &cfg,
         10_000,
     );
-    assert!(!g.approved, "unbounded notional approved with default limits");
+    assert!(\n        !g.approved,\n        "unbounded notional approved with default limits"\n    );
 }
 
 #[test]
