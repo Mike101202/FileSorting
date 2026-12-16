@@ -20,6 +20,7 @@ use std::{
 use tokio::sync::mpsc;
 
 use arb14_exchange_sweep::engine::{
+    allocation::{select_paper_candidates, AllocationPolicy},
     asset_networks::AssetNetworkRegistry,
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
@@ -1398,8 +1399,35 @@ fn append_direct_opportunities(
                     now_ms,
                     risk_config.max_book_age_ms,
                 );
+                let paper_selection = if control.mode == ExecutionMode::Paper
+                    && !control.stop_new_trades
+                {
+                    let policy = AllocationPolicy {
+                        full_allocation_return_pct: decimal_env(
+                            "ARB_ALLOCATION_FULL_RETURN_PCT",
+                            "1.0",
+                        ),
+                        min_pool_fraction: decimal_env(
+                            "ARB_ALLOCATION_MIN_POOL_FRACTION",
+                            "0.01",
+                        ),
+                        max_pool_fraction: decimal_env(
+                            "ARB_ALLOCATION_MAX_POOL_FRACTION",
+                            "0.50",
+                        ),
+                    };
+                    select_paper_candidates(
+                        &opportunities,
+                        treasury,
+                        assets,
+                        risk_config.min_net_return_pct,
+                        &policy,
+                    )
+                } else {
+                    BTreeSet::new()
+                };
 
-                for opportunity in opportunities {
+                for (opportunity_index, opportunity) in opportunities.into_iter().enumerate() {
                     let id = format!(
                         "{}|{}|{}|{}",
                         opportunity.base,
@@ -1428,7 +1456,10 @@ fn append_direct_opportunities(
                             opportunity.sell.symbol.clone(),
                         ))
                         .is_some_and(|policy| policy.verified);
-                    if control.mode == ExecutionMode::Paper && !control.stop_new_trades {
+                    if control.mode == ExecutionMode::Paper
+                        && !control.stop_new_trades
+                        && paper_selection.contains(&opportunity_index)
+                    {
                         if let (Some(buy_book), Some(sell_book)) = (
                             relevant.iter().find(|b| {
                                 b.market.venue == opportunity.buy_venue

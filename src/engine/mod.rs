@@ -1,3 +1,4 @@
+pub mod allocation;
 pub mod asset_networks;
 pub mod assets;
 pub mod ccxt_feed;

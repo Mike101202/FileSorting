@@ -37,7 +37,7 @@ pub fn scan_direct(
     // A fixed, bounded size ladder avoids a combinatorial search while making
     // the inventory-funded scan sensitive to shallow profitable top-of-book
     // liquidity. Cumulative ask-level notionals add exact depth boundaries.
-    const FRACTIONS: &[u32] = &[1, 2, 5, 10, 20, 35, 50, 75, 100];
+    const FRACTIONS: &[u32] = &[1, 2, 5, 10, 20, 25, 35, 50, 75, 100];
 
     for buy_book in books {
         if buy_book.validate(max_age_ms, now_ms).is_err() { continue; }
