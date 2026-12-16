@@ -2247,9 +2247,9 @@ mod replay_timestamp_tests {
             std::process::id()
         ));
         let contents = concat!(
-            "{\\"buy\\":{\\"order_id\\":\\"old-buy\\"},\\"sell\\":{\\"order_id\\":\\"old-sell\\"}}\\n",
-            "{\\"paper_inventory_reset\\":true}\\n",
-            "{\\"buy\\":{\\"order_id\\":\\"new-buy\\"},\\"sell\\":{\\"order_id\\":\\"new-sell\\"}}\\n"
+            "{\"buy\":{\"order_id\":\"old-buy\"},\"sell\":{\"order_id\":\"old-sell\"}}\n",
+            "{\"paper_inventory_reset\":true}\n",
+            "{\"buy\":{\"order_id\":\"new-buy\"},\"sell\":{\"order_id\":\"new-sell\"}}\n"
         );
         std::fs::write(&path, contents).unwrap();
         let mut ledger = OrderLedger::default();
