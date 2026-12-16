@@ -99,8 +99,10 @@ macro_rules! ccxt_single_symbol_stream {
         {
             let venue = $venue;
             let mut exchange = <$exchange>::new(None);
-            let _bootstrap_permit = acquire_market_bootstrap().await;
-            exchange.load_markets(false, ()).await.map_err(|e| fault(venue, "market_bootstrap", e))?;
+            {
+                let _bootstrap_permit = acquire_market_bootstrap().await;
+                exchange.load_markets(false, ()).await.map_err(|e| fault(venue, "market_bootstrap", e))?;
+            }
             loop {
                 let ob = exchange.watch_order_book(&sub.ccxt_symbol, Some(100), Params::none()).await
                     .map_err(|e| fault(venue, "websocket_orderbook", format!("{}: {e}", sub.ccxt_symbol)))?;
@@ -190,6 +192,7 @@ async fn supervise<F, Fut>(
                 }
             }
         };
+        let rate_limited = error.category == "market_bootstrap" && error.detail.contains("429");
         let _ = tx
             .send(MarketEvent::Fault {
                 venue: venue.clone(),
@@ -198,7 +201,7 @@ async fn supervise<F, Fut>(
                 received_at_ms: Utc::now().timestamp_millis(),
             })
             .await;
-        if error.category == "market_bootstrap" && error.detail.contains("429") {
+        if rate_limited {
             delay = Duration::from_secs(30);
         } else if started.elapsed() >= Duration::from_secs(60) {
             delay = Duration::from_millis(500);
