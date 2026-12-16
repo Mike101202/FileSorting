@@ -51,6 +51,20 @@ pub fn apply_pair(
     if buy.side != Side::BuyBase || sell.side != Side::SellBase {
         return Err("paper arbitrage must contain one buy-base and one sell-base leg".into());
     }
+    if buy.unfilled_input > rust_decimal::Decimal::ZERO
+        || sell.unfilled_input > rust_decimal::Decimal::ZERO
+    {
+        return Err("paper arbitrage cannot settle a partially filled leg".into());
+    }
+    if buy.filled_base != sell.filled_base {
+        return Err(format!(
+            "paper arbitrage base quantities do not match: buy {}, sell {}",
+            buy.filled_base, sell.filled_base
+        ));
+    }
+    if buy.output_asset != sell.input_asset || buy.input_asset.is_empty() || sell.output_asset.is_empty() {
+        return Err("paper arbitrage asset flow is inconsistent between legs".into());
+    }
     let mut candidate = treasury.clone();
     apply_conversion(&mut candidate, buy, now_ms)?;
     apply_conversion(&mut candidate, sell, now_ms)?;
@@ -162,6 +176,25 @@ mod tests {
         assert_eq!(balances.available("buy", "USDT"), d("1000"));
         assert_eq!(balances.available("buy", "BTC"), Decimal::ZERO);
         assert_eq!(balances.available("sell", "BTC"), d("0.5"));
+    }
+
+    #[test]
+    fn rejects_partially_filled_leg() {
+        let mut buy = conversion("buy", Side::BuyBase, "USDT", "BTC", "100", "1", "0.001", "BTC");
+        let sell = conversion("sell", Side::SellBase, "BTC", "USDT", "105", "1", "0.105", "USDT");
+        buy.unfilled_input = d("10");
+        let mut balances = treasury("1");
+        assert!(apply_pair(&mut balances, &buy, &sell, 2).is_err());
+        assert_eq!(balances.available("buy", "USDT"), d("1000"));
+    }
+
+    #[test]
+    fn rejects_mismatched_base_quantities() {
+        let buy = conversion("buy", Side::BuyBase, "USDT", "BTC", "100", "1", "0.001", "BTC");
+        let sell = conversion("sell", Side::SellBase, "BTC", "USDT", "105", "0.9", "0.0945", "USDT");
+        let mut balances = treasury("1");
+        assert!(apply_pair(&mut balances, &buy, &sell, 2).is_err());
+        assert_eq!(balances.available("buy", "USDT"), d("1000"));
     }
 
     #[test]
