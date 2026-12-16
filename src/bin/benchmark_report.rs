@@ -100,26 +100,40 @@ fn main() -> Result<()> {
     loop {
         let mut bytes = Vec::new();
         let read = reader.read_until(b'\n', &mut bytes)?;
-        if read == 0 { break; }
+        if read == 0 {
+            break;
+        }
         line_number += 1;
         let complete_record = bytes.last() == Some(&b'\n');
-        let line = std::str::from_utf8(&bytes).context("journal line is not UTF-8")?.trim();
-        if line.is_empty() { continue; }
+        let line = std::str::from_utf8(&bytes)
+            .context("journal line is not UTF-8")?
+            .trim();
+        if line.is_empty() {
+            continue;
+        }
         let event: Event = match serde_json::from_str(line) {
             Ok(event) => event,
             Err(_error) if !complete_record => {
                 malformed_lines += 1;
                 continue;
             }
-            Err(error) => return Err(error).with_context(|| format!("decode journal line {line_number}")),
+            Err(error) => {
+                return Err(error).with_context(|| format!("decode journal line {line_number}"))
+            }
         };
         total_events += 1;
-        first_event_ms = Some(first_event_ms.map_or(event.received_ts_ms, |v| v.min(event.received_ts_ms)));
-        last_event_ms = Some(last_event_ms.map_or(event.received_ts_ms, |v| v.max(event.received_ts_ms)));
+        first_event_ms =
+            Some(first_event_ms.map_or(event.received_ts_ms, |v| v.min(event.received_ts_ms)));
+        last_event_ms =
+            Some(last_event_ms.map_or(event.received_ts_ms, |v| v.max(event.received_ts_ms)));
 
         let venue_name = event.venue.unwrap_or_else(|| "unknown".to_string());
         let stats = venues.entry(venue_name.clone()).or_default();
-        stats.last_event_ms = Some(stats.last_event_ms.map_or(event.received_ts_ms, |v| v.max(event.received_ts_ms)));
+        stats.last_event_ms = Some(
+            stats
+                .last_event_ms
+                .map_or(event.received_ts_ms, |v| v.max(event.received_ts_ms)),
+        );
 
         match event.event_type.as_str() {
             "book_snapshot" | "snapshot" => stats.snapshots += 1,
@@ -129,9 +143,20 @@ fn main() -> Result<()> {
             _ => stats.other_events += 1,
         }
 
-        if matches!(event.event_type.as_str(), "book_snapshot" | "snapshot" | "book_delta" | "delta") {
-            stats.first_book_ms = Some(stats.first_book_ms.map_or(event.received_ts_ms, |v| v.min(event.received_ts_ms)));
-            stats.last_book_ms = Some(stats.last_book_ms.map_or(event.received_ts_ms, |v| v.max(event.received_ts_ms)));
+        if matches!(
+            event.event_type.as_str(),
+            "book_snapshot" | "snapshot" | "book_delta" | "delta"
+        ) {
+            stats.first_book_ms = Some(
+                stats
+                    .first_book_ms
+                    .map_or(event.received_ts_ms, |v| v.min(event.received_ts_ms)),
+            );
+            stats.last_book_ms = Some(
+                stats
+                    .last_book_ms
+                    .map_or(event.received_ts_ms, |v| v.max(event.received_ts_ms)),
+            );
             if let Some(market) = event.market {
                 let key = (venue_name.clone(), market);
                 if let Some(previous) = previous_market_book.insert(key, event.received_ts_ms) {
@@ -161,7 +186,9 @@ fn main() -> Result<()> {
         finish(stats);
     }
 
-    let span_ms = first_event_ms.zip(last_event_ms).map(|(first, last)| last.saturating_sub(first));
+    let span_ms = first_event_ms
+        .zip(last_event_ms)
+        .map(|(first, last)| last.saturating_sub(first));
     let venue_count = venues.len();
     let report = serde_json::json!({
         "schema": 1,
@@ -179,8 +206,11 @@ fn main() -> Result<()> {
     }
     std::fs::write(&output, serde_json::to_vec_pretty(&report)?)?;
     println!("Benchmark report written to {}", output.display());
-    println!("Events: {total_events}; observed span: {} seconds; venues: {}",
-        span_ms.unwrap_or_default() / 1000, venue_count);
+    println!(
+        "Events: {total_events}; observed span: {} seconds; venues: {}",
+        span_ms.unwrap_or_default() / 1000,
+        venue_count
+    );
     println!("Latency is exchange timestamp to local receipt; negative clock-skew samples are excluded from percentiles.");
     Ok(())
 }
