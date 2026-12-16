@@ -88,7 +88,7 @@ fn main() -> Result<()> {
 
     let file = File::open(&input)
         .with_context(|| format!("open event journal {}", input.display()))?;
-    let reader = BufReader::new(file);
+    let mut reader = BufReader::new(file);
     let mut venues: BTreeMap<String, VenueStats> = BTreeMap::new();
     let mut previous_market_book: HashMap<(String, String), i64> = HashMap::new();
     let mut first_event_ms: Option<i64> = None;
@@ -96,23 +96,22 @@ fn main() -> Result<()> {
     let mut total_events = 0u64;
     let mut malformed_lines = 0u64;
 
-    for (line_number, line) in reader.lines().enumerate() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let event: Event = match serde_json::from_str(&line) {
+    let mut line_number = 0usize;
+    loop {
+        let mut bytes = Vec::new();
+        let read = reader.read_until(b'\n', &mut bytes)?;
+        if read == 0 { break; }
+        line_number += 1;
+        let complete_record = bytes.last() == Some(&b'\n');
+        let line = std::str::from_utf8(&bytes).context("journal line is not UTF-8")?.trim();
+        if line.is_empty() { continue; }
+        let event: Event = match serde_json::from_str(line) {
             Ok(event) => event,
-            Err(error) => {
-                // A process can be stopped while writing the final JSONL row.
-                // Ignore only a malformed final line; committed earlier rows remain strict.
-                let is_last = line_number + 1 == std::fs::read_to_string(&input)?.lines().count();
-                if is_last {
-                    malformed_lines += 1;
-                    continue;
-                }
-                return Err(error).with_context(|| format!("decode journal line {}", line_number + 1));
+            Err(_error) if !complete_record => {
+                malformed_lines += 1;
+                continue;
             }
+            Err(error) => return Err(error).with_context(|| format!("decode journal line {line_number}")),
         };
         total_events += 1;
         first_event_ms = Some(first_event_ms.map_or(event.received_ts_ms, |v| v.min(event.received_ts_ms)));
@@ -148,11 +147,11 @@ fn main() -> Result<()> {
 
         if let Some(exchange_ts) = event.exchange_ts_ms {
             let latency = event.received_ts_ms.saturating_sub(exchange_ts);
-            stats.latency_samples += 1;
-            stats.latency_sum += latency as i128;
             if latency < 0 {
                 stats.negative_latency_samples += 1;
             } else {
+                stats.latency_samples += 1;
+                stats.latency_sum += latency as i128;
                 stats.latency_values.push(latency);
             }
         }
@@ -163,6 +162,7 @@ fn main() -> Result<()> {
     }
 
     let span_ms = first_event_ms.zip(last_event_ms).map(|(first, last)| last.saturating_sub(first));
+    let venue_count = venues.len();
     let report = serde_json::json!({
         "schema": 1,
         "input": input,
@@ -180,7 +180,7 @@ fn main() -> Result<()> {
     std::fs::write(&output, serde_json::to_vec_pretty(&report)?)?;
     println!("Benchmark report written to {}", output.display());
     println!("Events: {total_events}; observed span: {} seconds; venues: {}",
-        span_ms.unwrap_or_default() / 1000, venues.len());
+        span_ms.unwrap_or_default() / 1000, venue_count);
     println!("Latency is exchange timestamp to local receipt; negative clock-skew samples are excluded from percentiles.");
     Ok(())
 }
