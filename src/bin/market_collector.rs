@@ -2,8 +2,8 @@ use anyhow::Result;
 use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
-    ccxt_rest_feed::launch_ccxt_rest_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
+    ccxt_rest_feed::launch_ccxt_rest_feeds,
     feed::{BookStore, MarketEvent},
     journal::{EventJournal, JournalEvent},
     market_registry::MarketRegistry,
@@ -204,7 +204,10 @@ async fn main() -> Result<()> {
          }
         }
     }
-    println!("Stopping collector ({shutdown_reason}); cancelling {} feed tasks...", tasks.len());
+    println!(
+        "Stopping collector ({shutdown_reason}); cancelling {} feed tasks...",
+        tasks.len()
+    );
     for task in &tasks {
         task.abort();
     }
@@ -213,6 +216,9 @@ async fn main() -> Result<()> {
     }
     books.flush()?;
     health.flush()?;
-    println!("Collector stopped. Events: {event_counter}. Output: {}", output_root.display());
+    println!(
+        "Collector stopped. Events: {event_counter}. Output: {}",
+        output_root.display()
+    );
     Ok(())
 }
