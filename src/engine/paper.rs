@@ -62,9 +62,6 @@ pub fn apply_pair(
             buy.filled_base, sell.filled_base
         ));
     }
-    if buy.output_asset != sell.input_asset || buy.input_asset.is_empty() || sell.output_asset.is_empty() {
-        return Err("paper arbitrage asset flow is inconsistent between legs".into());
-    }
     let mut candidate = treasury.clone();
     apply_conversion(&mut candidate, buy, now_ms)?;
     apply_conversion(&mut candidate, sell, now_ms)?;
