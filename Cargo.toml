@@ -5,7 +5,7 @@ edition = "2021"
 
 [dependencies]
 anyhow = "1"
-ccxt = { version = "=4.5.97", default-features = false, features = ["binance", "bybit", "bitstamp", "bitget", "coinbase", "okx", "kraken", "mexc", "gate", "kucoin", "cryptocom", "btcmarkets"] }
+ccxt = { version = "=4.5.97", default-features = false, features = ["binance", "bybit", "bitstamp", "bitget", "coinbase", "okx", "kraken", "mexc", "gate", "kucoin", "cryptocom", "btcmarkets", "bingx", "bitfinex", "bitrue", "bitvavo", "lbank", "phemex", "poloniex", "toobit", "upbit", "whitebit", "woo"] }
 ccxt-pro = { version = "=4.5.97", default-features = false, features = ["binance", "bybit", "bitstamp", "bitget", "coinbase", "okx", "kraken", "mexc", "gate", "kucoin", "cryptocom"] }
 chrono = { version = "0.4", features = ["serde"] }
 crc32fast = "1"
