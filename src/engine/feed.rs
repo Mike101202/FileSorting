@@ -63,6 +63,19 @@ impl BookStore {
         checksum_valid: bool,
     ) -> Result<(), String> {
         let key = book.market.clone();
+        if let Some(previous) = self.books.get_mut(&key) {
+            if previous.health == BookHealth::Online {
+                let sequence_regressed = match (previous.sequence, book.sequence) {
+                    (Some(old), Some(new)) => new <= old,
+                    (Some(_), None) => true,
+                    _ => false,
+                };
+                if sequence_regressed {
+                    previous.health = BookHealth::Recovering;
+                    return Err("snapshot sequence regressed or disappeared; fresh stream synchronisation required".into());
+                }
+            }
+        }
         if !complete || !checksum_valid {
             if let Some(previous) = self.books.get_mut(&key) {
                 previous.health = BookHealth::Recovering;
@@ -271,6 +284,26 @@ mod tests {
             sequence: Some(10),
             health: BookHealth::Online,
         }
+    }
+    #[test]
+    fn regressive_snapshot_quarantines_book_until_recovery_snapshot() {
+        let mut store = BookStore::default();
+        let initial = sample();
+        let key = initial.market.clone();
+        store.snapshot(initial, None, true, true).unwrap();
+
+        let mut stale = sample();
+        stale.received_at_ms = 2;
+        stale.sequence = Some(9);
+        assert!(store.snapshot(stale, None, true, true).is_err());
+        assert_eq!(store.get(&key).unwrap().health, BookHealth::Recovering);
+
+        let mut recovered = sample();
+        recovered.received_at_ms = 3;
+        recovered.sequence = Some(1);
+        store.snapshot(recovered, None, true, true).unwrap();
+        assert_eq!(store.get(&key).unwrap().health, BookHealth::Online);
+        assert_eq!(store.get(&key).unwrap().sequence, Some(1));
     }
     #[test]
     fn invalid_delta_keeps_last_valid_depth_and_quarantines_book() {
