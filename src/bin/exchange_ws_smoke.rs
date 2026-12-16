@@ -38,7 +38,13 @@ macro_rules! probe {
                     {
                         return Err("invalid/crossed top of book".to_string());
                     }
-                    Ok::<_, String>((next_book.timestamp, next_book.nonce, bid[0], ask[0], book.timestamp))
+                    Ok::<_, String>((
+                        next_book.timestamp,
+                        next_book.nonce,
+                        bid[0],
+                        ask[0],
+                        book.timestamp,
+                    ))
                 })
                 .await
                 .map_err(|_| "20-second WebSocket probe timed out".to_string())
@@ -51,7 +57,12 @@ macro_rules! probe {
                     Err(error) => {
                         last_error = error;
                         if attempt < 2 {
-                            eprintln!("WS_SMOKE venue={} retry={} error={}", $name, attempt + 1, last_error);
+                            eprintln!(
+                                "WS_SMOKE venue={} retry={} error={}",
+                                $name,
+                                attempt + 1,
+                                last_error
+                            );
                             tokio::time::sleep(Duration::from_secs(2)).await;
                         }
                     }
@@ -68,15 +79,33 @@ macro_rules! probe {
 }
 
 probe!(bingx, "bingx", ccxt_pro::Bingx, "BTC/USDT", Some(10));
-probe!(bitfinex, "bitfinex", ccxt_pro::Bitfinex, "BTC/USDT", Some(25));
+probe!(
+    bitfinex,
+    "bitfinex",
+    ccxt_pro::Bitfinex,
+    "BTC/USDT",
+    Some(25)
+);
 probe!(bitrue, "bitrue", ccxt_pro::Bitrue, "BTC/USDT", Some(10));
 probe!(bitvavo, "bitvavo", ccxt_pro::Bitvavo, "BTC/EUR", Some(10));
 probe!(lbank, "lbank", ccxt_pro::Lbank, "BTC/USDT", Some(10));
 probe!(phemex, "phemex", ccxt_pro::Phemex, "BTC/USDT", Some(10));
-probe!(poloniex, "poloniex", ccxt_pro::Poloniex, "BTC/USDT", Some(10));
+probe!(
+    poloniex,
+    "poloniex",
+    ccxt_pro::Poloniex,
+    "BTC/USDT",
+    Some(10)
+);
 probe!(toobit, "toobit", ccxt_pro::Toobit, "BTC/USDT", Some(10));
 probe!(upbit, "upbit", ccxt_pro::Upbit, "BTC/KRW", Some(10));
-probe!(whitebit, "whitebit", ccxt_pro::Whitebit, "BTC/USDT", Some(10));
+probe!(
+    whitebit,
+    "whitebit",
+    ccxt_pro::Whitebit,
+    "BTC/USDT",
+    Some(10)
+);
 probe!(woo, "woo", ccxt_pro::Woo, "BTC/USDT", Some(10));
 
 #[tokio::main]
