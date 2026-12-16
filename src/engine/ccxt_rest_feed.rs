@@ -103,7 +103,7 @@ macro_rules! rest_poller {
                         } else {
                             tx.send(MarketEvent::Snapshot {
                                 book,
-                                exchange_ts_ms: (ob.timestamp > 0).then_some(ob.timestamp),
+                                exchange_ts_ms: ob.timestamp.filter(|timestamp| *timestamp > 0),
                                 complete,
                                 checksum_valid: true,
                                 raw_payload: Some(serde_json::json!({
