@@ -15,6 +15,10 @@ if [[ ! -f normalized_market_data/exchange_asset_registry.jsonl ]]; then
   exit 2
 fi
 
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+export CARGO_INCREMENTAL=0
+export CARGO_PROFILE_RELEASE_DEBUG=0
+export CARGO_PROFILE_RELEASE_STRIP=symbols
 export ARB_FEED_DATA_DIR="${ARB_FEED_DATA_DIR:-data}"
 export ARB_ENABLE_REST_DISCOVERY="${ARB_ENABLE_REST_DISCOVERY:-1}"
 mkdir -p "$ARB_FEED_DATA_DIR/feed_health"
