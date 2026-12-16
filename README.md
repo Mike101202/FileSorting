@@ -4,7 +4,7 @@ This repository contains the market-data collector and the event-driven arbitrag
 
 ## Operating model
 
-- 24 exchange venues are represented by launched market-data tasks: 13 WebSocket venues (Binance, Bybit, Bitstamp, Bitget, Coinbase Exchange, OKX, Kraken, MEXC, Gate.io, KuCoin, Crypto.com Exchange, CoinJar and BTC Markets) plus 11 CCXT REST snapshot venues (BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit, WhiteBIT and WOO). The REST venues are slower research/monitoring inputs, not latency-equivalent WebSocket feeds.
+- 24 exchange venues are represented by launched market-data tasks: 13 multiplexed WebSocket venues (Binance, Bybit, Bitstamp, Bitget, Coinbase Exchange, OKX, Kraken, MEXC, Gate.io, KuCoin, Crypto.com Exchange, CoinJar and BTC Markets) plus 11 CCXT Pro WebSocket venues (BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit, WhiteBIT and WOO). The additional 11 currently use one connection per selected market, with a default cap of five markets per venue; these are real WebSocket feeds but are not yet multiplexed.
 - CCXT Pro multiplexed WebSocket adapters for Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com. Native WebSocket adapters cover Coinbase Exchange, Kraken, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC. MEXC uses its native Protobuf depth feed, with up to 30 markets per connection and REST snapshot/version alignment.
 - All eligible spot crypto/crypto markets are loaded from the existing normalized catalogue. Stablecoins remain eligible; fiat quote and base currencies are excluded. No fixed coin or quote whitelist is applied by the engine.
 - Per-venue feeds are independent and reconnect independently. The market-data event loop journals snapshots, deltas and adapter faults.
@@ -15,11 +15,19 @@ This repository contains the market-data collector and the event-driven arbitrag
 - Append-only JSONL journals preserve market events (including adapter payloads), exchange and local receive timestamps, sequence context and a monotonic ingest clock. A byte-offset monitor reads complete new events independently; the journal repairs only an incomplete trailing line after a crash.
 - Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged.
 
-## Additional venue feeds
+## Additional CCXT Pro WebSocket venues
 
-The collector now also launches CCXT REST order-book pollers for BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit, WhiteBIT and WOO. These are deliberately identified as **REST snapshot pollers**, not WebSocket feeds: each venue has one round-robin worker, CCXT rate limiting remains in force, and the default inter-request delay is 1,000 ms (override per venue with `ARB_REST_POLL_INTERVAL_MS_VENUE`, with a 250 ms minimum). REST snapshots do not claim sequence continuity; each is independently validated and journalled. They are useful for coverage, slower research and catalogue/API smoke testing, but are not suitable as a substitute for low-latency streaming execution data.
+The collector launches CCXT Pro order-book streams for BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit, WhiteBIT and WOO. Each selected market currently has its own exchange instance and WebSocket connection. The default is five selected markets per venue (up to 55 additional connections across all eleven venues); this is a conservative bring-up cap, not a liquidity ranking or a statement of exchange subscription limits.
 
-The 11 REST adapters discover active spot markets directly from each venue's CCXT market catalogue at startup; they do not depend on those venues being present in the local normalized market file. Fiat exclusion uses the exchange asset registry. `FEED_READY` reports how many active non-fiat spot markets CCXT discovered. A `market_bootstrap` fault indicates market discovery/API availability failed; repeated `rest_order_book` faults indicate symbol/API compatibility or venue availability must be investigated.
+Market selection currently prioritises major base assets and common stablecoin/fiat quote markets because the normalized market catalogue does not yet provide a consistent cross-venue 24-hour turnover measure. It must not be described as volume-ranked. Override a venue's cap with `ARB_WS_MAX_MARKETS_<VENUE>` (1–200). Before increasing the cap, validate the venue's connection/subscription limits and monitor reconnects, message rates and stale books.
+
+The collector reconnects each stream independently with exponential backoff and quarantines a venue's books after feed faults. The public smoke-test binary checks two successive order-book updates without credentials or trading:
+
+```bash
+cargo run --release --bin exchange_ws_smoke
+```
+
+This validates connectivity and basic top-of-book sanity; it does not prove checksum verification, full-depth correctness, sustained uptime, fee eligibility or executable liquidity. The normal CI job runs this probe against all eleven venues.
 
 ## Public feed smoke test
 
