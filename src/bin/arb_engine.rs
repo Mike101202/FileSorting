@@ -1917,7 +1917,7 @@ async fn main() -> Result<()> {
         .map(|v| markets.subscriptions_for_venue(v.id, &feed_assets).len())
         .sum();
     eprintln!(
-        "ARB engine started: {} market records, {} non-fiat crypto/crypto subscriptions, {} venue feed tasks ({} CCXT, {} native). Mode={:?}; live order placement is disabled.",
+        "ARB engine started: {} market records, {} non-fiat crypto/crypto subscriptions, {} venue feed tasks ({} CCXT multi-symbol, {} native plus CCXT Pro single-symbol). Mode={:?}; live order placement is disabled.",
         markets.len(), subscriptions, ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len(),
         ccxt_tasks.len(), native_tasks.len() + ccxt_pro_tasks.len(), control.mode
     );
