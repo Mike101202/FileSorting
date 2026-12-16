@@ -470,10 +470,10 @@ fn load_paper_order_ids(path: &Path, ledger: &mut OrderLedger) -> Result<()> {
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
-        if reader.read_until(b'\\n', &mut bytes)? == 0 {
+        if reader.read_until(b'\n', &mut bytes)? == 0 {
             break;
         }
-        if bytes.last() != Some(&b'\\n') {
+        if bytes.last() != Some(&b'\n') {
             break;
         }
         let line = std::str::from_utf8(&bytes).context("paper order journal is not UTF-8")?;
@@ -563,25 +563,31 @@ fn launch_opportunity_monitor(
         let mut cycle_tracker = OpportunityTracker::default();
         let mut multi_tracker = OpportunityTracker::default();
         let mut order_ledger = OrderLedger::default();
+        let mut paper_recovery_ok = true;
         if control.mode == ExecutionMode::Paper {
             if let Err(error) = load_paper_order_ids(&order_path, &mut order_ledger) {
                 eprintln!("Paper order recovery failed; paper execution disabled: {error}");
-                order_ledger = OrderLedger::default();
+                paper_recovery_ok = false;
             }
         }
         // Paper balances are isolated from live inventory and resume from the
         // latest snapshot recorded with a successful paper order.
         let seed_treasury = treasury.read().map(|value| value.clone()).unwrap_or_default();
-        let mut paper_treasury = if control.mode == ExecutionMode::Paper {
+        let mut paper_treasury = if control.mode != ExecutionMode::Paper || !paper_recovery_ok {
+            if control.mode == ExecutionMode::Paper {
+                Treasury::default()
+            } else {
+                seed_treasury
+            }
+        } else {
             match load_paper_treasury(&order_path, &seed_treasury) {
                 Ok(value) => value,
                 Err(error) => {
                     eprintln!("Paper inventory recovery failed; paper execution disabled: {error}");
+                    paper_recovery_ok = false;
                     Treasury::default()
                 }
             }
-        } else {
-            seed_treasury
         };
         let mut interval = tokio::time::interval(Duration::from_millis(100));
         loop {
