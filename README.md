@@ -4,7 +4,7 @@ This repository contains the market-data collector and the event-driven arbitrag
 
 ## Operating model
 
-- 13 exchange venues: Binance, Bybit, Bitstamp, Bitget, Coinbase, OKX, Kraken, MEXC, Gate.io, KuCoin, Crypto.com Exchange, CoinJar and BTC Markets.
+- 24 exchange venues are represented by launched market-data tasks: 13 WebSocket venues (Binance, Bybit, Bitstamp, Bitget, Coinbase Exchange, OKX, Kraken, MEXC, Gate.io, KuCoin, Crypto.com Exchange, CoinJar and BTC Markets) plus 11 CCXT REST snapshot venues (BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit, WhiteBIT and WOO). The REST venues are slower research/monitoring inputs, not latency-equivalent WebSocket feeds.
 - CCXT Pro multiplexed WebSocket adapters for Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com. Native WebSocket adapters cover Coinbase Exchange, Kraken, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC. MEXC uses its native Protobuf depth feed, with up to 30 markets per connection and REST snapshot/version alignment.
 - All eligible spot crypto/crypto markets are loaded from the existing normalized catalogue. Stablecoins remain eligible; fiat quote and base currencies are excluded. No fixed coin or quote whitelist is applied by the engine.
 - Per-venue feeds are independent and reconnect independently. The market-data event loop journals snapshots, deltas and adapter faults.
@@ -19,7 +19,7 @@ This repository contains the market-data collector and the event-driven arbitrag
 
 The collector now also launches CCXT REST order-book pollers for BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit, WhiteBIT and WOO. These are deliberately identified as **REST snapshot pollers**, not WebSocket feeds: each venue has one round-robin worker, CCXT rate limiting remains in force, and the default inter-request delay is 1,000 ms (override per venue with `ARB_REST_POLL_INTERVAL_MS_VENUE`, with a 250 ms minimum). REST snapshots do not claim sequence continuity; each is independently validated and journalled. They are useful for coverage, slower research and catalogue/API smoke testing, but are not suitable as a substitute for low-latency streaming execution data.
 
-The venue must have eligible spot rows in `normalized_market_data/markets.jsonl` and non-fiat asset filtering in the exchange asset registry. A feed-plan line showing markets=0 means the catalogue contains no eligible rows for that venue; it is not evidence that the exchange endpoint is unavailable. A running task with repeated `rest_order_book` faults indicates symbol/API compatibility or venue availability must be investigated.
+The 11 REST adapters discover active spot markets directly from each venue's CCXT market catalogue at startup; they do not depend on those venues being present in the local normalized market file. Fiat exclusion uses the exchange asset registry. `FEED_READY` reports how many active non-fiat spot markets CCXT discovered. A `market_bootstrap` fault indicates market discovery/API availability failed; repeated `rest_order_book` faults indicate symbol/API compatibility or venue availability must be investigated.
 
 ## Public feed smoke test
 
