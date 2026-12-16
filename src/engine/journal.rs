@@ -81,15 +81,24 @@ pub fn replay(
     path: impl AsRef<Path>,
     mut apply: impl FnMut(JournalEvent) -> Result<()>,
 ) -> Result<u64> {
-    let file = File::open(path.as_ref())
+    let mut file = File::open(path.as_ref())
         .with_context(|| format!("open journal {}", path.as_ref().display()))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+
+    // A JSONL record is committed only by its terminating newline. Ignore an
+    // incomplete final tail during replay; do not hide corruption in any
+    // newline-terminated record.
+    let complete_len = bytes.iter().rposition(|b| *b == b'\\n')
+        .map(|i| i + 1)
+        .unwrap_or(0);
     let mut count = 0u64;
-    for (i, line) in BufReader::new(file).lines().enumerate() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let event: JournalEvent = serde_json::from_str(&line)
+    for (i, raw) in bytes[..complete_len].split(|b| *b == b'\\n').enumerate() {
+        if raw.is_empty() { continue; }
+        let line = std::str::from_utf8(raw)
+            .with_context(|| format!("journal line {} is not UTF-8", i + 1))?;
+        if line.trim().is_empty() { continue; }
+        let event: JournalEvent = serde_json::from_str(line)
             .with_context(|| format!("decode journal line {}", i + 1))?;
         apply(event)?;
         count += 1;
