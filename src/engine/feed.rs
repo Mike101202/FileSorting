@@ -109,15 +109,22 @@ impl BookStore {
         if current.health != BookHealth::Online {
             return Err("book is not online; fresh snapshot required".into());
         }
+        // Sequence capability is sticky for the lifetime of this snapshot:
+        // once a book has a sequence, an unsequenced delta cannot be proven
+        // contiguous and must force a fresh snapshot.
+        let missing_sequence = current.sequence.is_some() && sequence.is_none();
         let gap = match (current.sequence, previous_sequence, sequence) {
             (Some(current), Some(prev), Some(next)) => prev != current || next <= current,
+            (Some(current), None, Some(next)) => next <= current,
             _ => false,
         };
-        if gap || !checksum_valid {
+        if missing_sequence || gap || !checksum_valid {
             if let Some(book) = self.books.get_mut(market) {
                 book.health = BookHealth::Recovering;
             }
-            return Err(if gap {
+            return Err(if missing_sequence {
+                "delta omitted sequence on a sequenced book; REST resynchronisation required"
+            } else if gap {
                 "sequence gap; REST resynchronisation required"
             } else {
                 "checksum failure; REST resynchronisation required"
