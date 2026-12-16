@@ -109,7 +109,7 @@ async fn supervise_chunk<F, Fut>(
              }
             }
         };
-        let rate_limited = fault.category == "market_bootstrap" && fault.detail.contains("429");
+        let rate_limited = fault.detail.contains("429") || fault.detail.contains("DDoSProtection");
         let _ = tx
             .send(MarketEvent::Fault {
                 venue: venue.clone(),
