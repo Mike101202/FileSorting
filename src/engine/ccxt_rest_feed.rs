@@ -1,11 +1,12 @@
-//! Rate-limited CCXT REST order-book polling for venues without a wired
-//! CCXT Pro/native WebSocket adapter. These snapshots are monitoring/research
-//! data, not a low-latency execution feed.
+//! CCXT REST order-book polling for venues without a wired CCXT Pro/native
+//! WebSocket adapter. Spot markets are discovered directly from each venue's
+//! CCXT market catalogue at startup; no stale local market-list file is needed.
+//! These snapshots are monitoring/research data, not low-latency execution data.
 use crate::engine::{
     assets::AssetRegistry,
     feed::{AdapterFault, MarketEvent},
-    market_registry::{MarketRegistry, MarketSubscription},
-    Book, BookHealth, Level,
+    market_registry::MarketSubscription,
+    Book, BookHealth, Level, MarketKey,
 };
 use ccxt::{ExchangeRuntime, Params};
 use chrono::Utc;
@@ -37,14 +38,36 @@ fn fault(venue: &str, category: &str, detail: impl ToString) -> AdapterFault {
 macro_rules! rest_poller {
     ($runner:ident, $exchange:ty, $venue:literal) => {
         async fn $runner(
-            subs: Vec<MarketSubscription>,
+            assets: AssetRegistry,
             tx: mpsc::Sender<MarketEvent>,
         ) -> std::result::Result<(), AdapterFault> {
             let venue = $venue;
-            if subs.is_empty() { return Ok(()); }
             let mut exchange = <$exchange>::new(None);
-            exchange.load_markets(false, ()).await
+            let loaded = exchange.load_markets(false, ()).await
                 .map_err(|e| fault(venue, "market_bootstrap", e))?;
+
+            let mut subs: Vec<MarketSubscription> = loaded.values()
+                .filter(|m| m.spot && m.active)
+                .filter(|m| !m.base.is_empty() && !m.quote.is_empty())
+                .filter(|m| !assets.is_fiat(venue, &m.base) && !assets.is_fiat(venue, &m.quote))
+                .map(|m| MarketSubscription {
+                    ccxt_symbol: m.symbol.clone(),
+                    market: MarketKey {
+                        venue: venue.into(),
+                        native_symbol: m.id.clone(),
+                        base: m.base.clone(),
+                        quote: m.quote.clone(),
+                    },
+                })
+                .collect();
+            subs.sort_by(|a, b| a.ccxt_symbol.cmp(&b.ccxt_symbol));
+            if subs.is_empty() {
+                return Err(fault(venue, "no_spot_markets", "CCXT returned no active non-fiat spot markets"));
+            }
+            eprintln!("FEED_READY venue={} mode=ccxt_rest_round_robin active_spot_markets={}", venue, subs.len());
+
+            // One exchange instance and one worker per venue: the CCXT rate
+            // limiter is therefore shared across that venue's market requests.
             let delay = Duration::from_millis(poll_interval_ms(venue));
             let mut cursor = 0usize;
             loop {
@@ -64,8 +87,8 @@ macro_rules! rest_poller {
                             bids,
                             asks,
                             received_at_ms: received,
-                            // A REST nonce is a snapshot identifier, not proof that
-                            // later snapshots are contiguous deltas.
+                            // REST nonce values are snapshot identifiers, not proof
+                            // that independently fetched snapshots are contiguous.
                             sequence: None,
                             health: BookHealth::Online,
                         };
@@ -124,17 +147,17 @@ rest_poller!(poll_woo, ccxt::Woo, "woo");
 
 async fn supervise<F, Fut>(
     venue: String,
-    subs: Vec<MarketSubscription>,
+    assets: AssetRegistry,
     tx: mpsc::Sender<MarketEvent>,
     runner: F,
 ) where
-    F: Fn(Vec<MarketSubscription>, mpsc::Sender<MarketEvent>) -> Fut + Copy + Send + 'static,
+    F: Fn(AssetRegistry, mpsc::Sender<MarketEvent>) -> Fut + Copy + Send + 'static,
     Fut: Future<Output = std::result::Result<(), AdapterFault>> + Send + 'static,
 {
     let mut delay = Duration::from_secs(2);
     loop {
         let started = Instant::now();
-        let run = runner(subs.clone(), tx.clone());
+        let run = runner(assets.clone(), tx.clone());
         tokio::pin!(run);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -165,29 +188,20 @@ async fn supervise<F, Fut>(
     }
 }
 
-/// Launch REST snapshot pollers for the eleven CCXT venues which do not yet
-/// have a native or CCXT Pro streaming adapter. One rate-limited worker per
-/// venue prevents per-market workers from multiplying the venue request rate.
+/// Launch REST snapshot pollers for the eleven CCXT venues without a native
+/// or CCXT Pro stream. Each poller discovers its own active spot markets from
+/// that venue's live CCXT market catalogue.
 pub fn launch_ccxt_rest_feeds(
-    markets: &MarketRegistry,
     assets: &AssetRegistry,
     tx: mpsc::Sender<MarketEvent>,
 ) -> Vec<JoinHandle<()>> {
     let mut handles = Vec::new();
     macro_rules! launch {
         ($venue:literal, $runner:ident) => {{
-            let subscriptions = markets.subscriptions_for_venue($venue, assets);
-            if !subscriptions.is_empty() {
-                eprintln!(
-                    "FEED_PLAN venue={} markets={} mode=ccxt_rest_round_robin interval_ms={} workers=1",
-                    $venue, subscriptions.len(), poll_interval_ms($venue)
-                );
-                handles.push(tokio::spawn(supervise(
-                    $venue.to_string(), subscriptions, tx.clone(), $runner
-                )));
-            } else {
-                eprintln!("FEED_PLAN venue={} markets=0 mode=ccxt_rest_round_robin workers=0", $venue);
-            }
+            eprintln!("FEED_PLAN venue={} mode=ccxt_rest_round_robin interval_ms={} market_source=live_ccxt_catalogue", $venue, poll_interval_ms($venue));
+            handles.push(tokio::spawn(supervise(
+                $venue.to_string(), assets.clone(), tx.clone(), $runner
+            )));
         }};
     }
     launch!("bingx", poll_bingx);
