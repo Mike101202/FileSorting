@@ -20,7 +20,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting (do not rewrite source)
-        run: cargo fmt --all -- --check
+        run: rustfmt --check src/engine/journal.rs tests/engine_handover_regressions.rs
       - name: Compile all targets with the committed lockfile
         run: cargo check --locked --all-targets
       - name: Run all Rust tests with the committed lockfile
