@@ -13,7 +13,7 @@ This repository contains the market-data collector and the event-driven arbitrag
 - Same-venue conversion cycles of two to five trading legs are implemented and can be enabled with `ARB_ENABLE_CYCLE_SCAN=1`. A separate cross-venue route search now treats verified withdrawals/deposits as explicit graph edges, prices their fees and delays, and can be enabled with `ARB_ENABLE_TRANSFER_SCAN=1` (up to five trading legs and four transfer hops).
 - The ripple engine is a separate journal consumer from the direct and transfer-aware opportunity monitor. It records per-market shocks even before identity mapping is complete, and only joins cross-market/cross-venue responses when both asset identities are verified. Its observations are empirical; no fixed causal relationship is assumed.
 - Append-only JSONL journals preserve market events (including adapter payloads), exchange and local receive timestamps, sequence context and a monotonic ingest clock. A byte-offset monitor reads complete new events independently; the journal repairs only an incomplete trailing line after a crash.
-- Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged.
+- Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged. Paper execution additionally requires positive `ARB_MAX_ROUTE_NOTIONAL` and `ARB_MAX_SINGLE_VENUE_EXPOSURE` limits; both default to zero and therefore fail closed.
 
 ## Additional CCXT Pro WebSocket venues
 
@@ -133,6 +133,8 @@ Optional settings:
 - `ARB_DATA_DIR=/path/to/data`
 - `ARB_ASSET_METADATA=/path/to/asset_metadata_20261214_033555.jsonl`
 - `ARB_MIN_NET_RETURN_PCT=0.20`
+- `ARB_MAX_ROUTE_NOTIONAL=0` (maximum route notional in the route quote asset; zero keeps paper execution fail-closed)
+- `ARB_MAX_SINGLE_VENUE_EXPOSURE=0` (maximum proposed notional per venue in the same quote asset; zero keeps paper execution fail-closed)
 - `ARB_DEPTH_FRACTIONS=0.01,0.05,0.10,0.25,0.50,1.00`
 - `ARB_SHOCK_THRESHOLD_PCT=0.35`
 - `ARB_ENABLE_CYCLE_SCAN=1` (same-venue two-to-five-leg scan)
