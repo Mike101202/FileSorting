@@ -144,7 +144,6 @@ ccxt_single_symbol_stream!(stream_poloniex, ccxt_pro::Poloniex, "poloniex");
 ccxt_single_symbol_stream!(stream_toobit, ccxt_pro::Toobit, "toobit");
 ccxt_single_symbol_stream!(stream_upbit, ccxt_pro::Upbit, "upbit");
 ccxt_single_symbol_stream!(stream_whitebit, ccxt_pro::Whitebit, "whitebit");
-ccxt_single_symbol_stream!(stream_woo, ccxt_pro::Woo, "woo");
 
 async fn supervise<F, Fut>(
     venue: String,
@@ -218,7 +217,6 @@ pub fn launch_ccxt_pro_single_symbol_feeds(
     launch!("toobit", stream_toobit);
     launch!("upbit", stream_upbit);
     launch!("whitebit", stream_whitebit);
-    launch!("woo", stream_woo);
     handles
 }
 
