@@ -3,21 +3,29 @@
 //! deliberately bounded per venue; REST pollers remain disabled for these
 //! venues once this module is launched.
 use crate::engine::{
+    assets::AssetRegistry,
     feed::{AdapterFault, MarketEvent},
     market_registry::{MarketRegistry, MarketSubscription},
-    assets::AssetRegistry,
     Book, BookHealth, Level,
 };
 use ccxt::Params;
 use ccxt_pro::ExchangeRuntime;
 use chrono::Utc;
 use rust_decimal::Decimal;
-use std::{future::Future, str::FromStr, time::{Duration, Instant}};
+use std::{
+    future::Future,
+    str::FromStr,
+    time::{Duration, Instant},
+};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 fn fault(venue: &str, category: &str, detail: impl ToString) -> AdapterFault {
-    AdapterFault { venue: venue.into(), category: category.into(), detail: detail.to_string() }
+    AdapterFault {
+        venue: venue.into(),
+        category: category.into(),
+        detail: detail.to_string(),
+    }
 }
 fn level(price: f64, amount: f64) -> Option<Level> {
     Some(Level {
@@ -32,23 +40,51 @@ fn level(price: f64, amount: f64) -> Option<Level> {
 // after a volume-ranked selector is wired to the ticker catalogue.
 fn asset_priority(base: &str) -> usize {
     match base.to_ascii_uppercase().as_str() {
-        "BTC" => 0, "ETH" => 1, "SOL" => 2, "XRP" => 3, "BNB" => 4,
-        "DOGE" => 5, "ADA" => 6, "LTC" => 7, "TRX" => 8, "LINK" => 9,
-        "AVAX" => 10, "DOT" => 11, "BCH" => 12, "XLM" => 13, _ => 100,
+        "BTC" => 0,
+        "ETH" => 1,
+        "SOL" => 2,
+        "XRP" => 3,
+        "BNB" => 4,
+        "DOGE" => 5,
+        "ADA" => 6,
+        "LTC" => 7,
+        "TRX" => 8,
+        "LINK" => 9,
+        "AVAX" => 10,
+        "DOT" => 11,
+        "BCH" => 12,
+        "XLM" => 13,
+        _ => 100,
     }
 }
 fn quote_priority(quote: &str) -> usize {
     match quote.to_ascii_uppercase().as_str() {
-        "USDT" => 0, "USDC" => 1, "USD" => 2, "BTC" => 3, "ETH" => 4, "EUR" => 5, "AUD" => 6, _ => 20,
+        "USDT" => 0,
+        "USDC" => 1,
+        "USD" => 2,
+        "BTC" => 3,
+        "ETH" => 4,
+        "EUR" => 5,
+        "AUD" => 6,
+        _ => 20,
     }
 }
 fn max_markets(venue: &str) -> usize {
     let key = format!("ARB_WS_MAX_MARKETS_{}", venue.to_ascii_uppercase());
-    std::env::var(key).ok().and_then(|s| s.parse::<usize>().ok())
-        .filter(|n| (1..=200).contains(n)).unwrap_or(5)
+    std::env::var(key)
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|n| (1..=200).contains(n))
+        .unwrap_or(5)
 }
 fn selected_markets(mut subs: Vec<MarketSubscription>, venue: &str) -> Vec<MarketSubscription> {
-    subs.sort_by_key(|s| (asset_priority(&s.market.base), quote_priority(&s.market.quote), s.ccxt_symbol.clone()));
+    subs.sort_by_key(|s| {
+        (
+            asset_priority(&s.market.base),
+            quote_priority(&s.market.quote),
+            s.ccxt_symbol.clone(),
+        )
+    });
     let cap = max_markets(venue);
     subs.truncate(cap);
     subs
@@ -111,7 +147,10 @@ ccxt_single_symbol_stream!(stream_whitebit, ccxt_pro::Whitebit, "whitebit");
 ccxt_single_symbol_stream!(stream_woo, ccxt_pro::Woo, "woo");
 
 async fn supervise<F, Fut>(
-    venue: String, sub: MarketSubscription, tx: mpsc::Sender<MarketEvent>, runner: F,
+    venue: String,
+    sub: MarketSubscription,
+    tx: mpsc::Sender<MarketEvent>,
+    runner: F,
 ) where
     F: Fn(MarketSubscription, mpsc::Sender<MarketEvent>) -> Fut + Copy + Send + 'static,
     Fut: Future<Output = std::result::Result<(), AdapterFault>> + Send + 'static,
@@ -133,19 +172,26 @@ async fn supervise<F, Fut>(
                 }
             }
         };
-        let _ = tx.send(MarketEvent::Fault {
-            venue: venue.clone(), category: error.category,
-            detail: format!("{}: {}", sub.ccxt_symbol, error.detail),
-            received_at_ms: Utc::now().timestamp_millis(),
-        }).await;
-        if started.elapsed() >= Duration::from_secs(60) { delay = Duration::from_millis(500); }
+        let _ = tx
+            .send(MarketEvent::Fault {
+                venue: venue.clone(),
+                category: error.category,
+                detail: format!("{}: {}", sub.ccxt_symbol, error.detail),
+                received_at_ms: Utc::now().timestamp_millis(),
+            })
+            .await;
+        if started.elapsed() >= Duration::from_secs(60) {
+            delay = Duration::from_millis(500);
+        }
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(Duration::from_secs(30));
     }
 }
 
 pub fn launch_ccxt_pro_single_symbol_feeds(
-    markets: &MarketRegistry, assets: &AssetRegistry, tx: mpsc::Sender<MarketEvent>,
+    markets: &MarketRegistry,
+    assets: &AssetRegistry,
+    tx: mpsc::Sender<MarketEvent>,
 ) -> Vec<JoinHandle<()>> {
     let mut handles = Vec::new();
     macro_rules! launch {
