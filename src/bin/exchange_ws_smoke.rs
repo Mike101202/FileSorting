@@ -58,26 +58,26 @@ probe!("woo", ccxt_pro::Woo, "BTC/USDT");
 
 #[tokio::main]
 async fn main() {
-    let probes: [(&str, fn() -> _); 11] = [
-        ("bingx", bingx),
-        ("bitfinex", bitfinex),
-        ("bitrue", bitrue),
-        ("bitvavo", bitvavo),
-        ("lbank", lbank),
-        ("phemex", phemex),
-        ("poloniex", poloniex),
-        ("toobit", toobit),
-        ("upbit", upbit),
-        ("whitebit", whitebit),
-        ("woo", woo),
-    ];
     let mut failures = Vec::new();
-    for (venue, run) in probes {
-        if let Err(error) = run().await {
-            eprintln!("WS_SMOKE venue={venue} status=FAIL error={error}");
-            failures.push(venue);
-        }
+    macro_rules! run {
+        ($venue:literal, $probe:ident) => {
+            if let Err(error) = $probe().await {
+                eprintln!("WS_SMOKE venue={} status=FAIL error={}", $venue, error);
+                failures.push($venue);
+            }
+        };
     }
+    run!("bingx", bingx);
+    run!("bitfinex", bitfinex);
+    run!("bitrue", bitrue);
+    run!("bitvavo", bitvavo);
+    run!("lbank", lbank);
+    run!("phemex", phemex);
+    run!("poloniex", poloniex);
+    run!("toobit", toobit);
+    run!("upbit", upbit);
+    run!("whitebit", whitebit);
+    run!("woo", woo);
     if !failures.is_empty() {
         eprintln!("WebSocket smoke test failed for: {}", failures.join(", "));
         std::process::exit(1);
