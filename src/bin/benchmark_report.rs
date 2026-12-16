@@ -69,8 +69,7 @@ fn finish(stats: &mut VenueStats) {
     stats.latency_p95_ms = percentile(&stats.latency_values, 0.95);
     stats.latency_p99_ms = percentile(&stats.latency_values, 0.99);
     if stats.book_intervals > 0 {
-        stats.mean_book_interval_ms =
-            Some(stats.interval_sum as f64 / stats.book_intervals as f64);
+        stats.mean_book_interval_ms = Some(stats.interval_sum as f64 / stats.book_intervals as f64);
     }
     stats.max_book_gap_ms = stats.interval_values.last().copied();
 }
@@ -86,8 +85,8 @@ fn main() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("data/benchmark_report.json"));
 
-    let file = File::open(&input)
-        .with_context(|| format!("open event journal {}", input.display()))?;
+    let file =
+        File::open(&input).with_context(|| format!("open event journal {}", input.display()))?;
     let mut reader = BufReader::new(file);
     let mut venues: BTreeMap<String, VenueStats> = BTreeMap::new();
     let mut previous_market_book: HashMap<(String, String), i64> = HashMap::new();
