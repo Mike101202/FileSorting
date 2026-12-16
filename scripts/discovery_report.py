@@ -22,6 +22,14 @@ def dec(value: object) -> Decimal | None:
         return None
 
 
+def level_values(level: object) -> tuple[Decimal | None, Decimal | None]:
+    if isinstance(level, dict):
+        return dec(level.get("price")), dec(level.get("amount"))
+    if isinstance(level, (list, tuple)) and len(level) >= 2:
+        return dec(level[0]), dec(level[1])
+    return None, None
+
+
 def read_book(row: dict) -> dict | None:
     market = row.get("market") or {}
     venue = market.get("venue")
@@ -34,10 +42,8 @@ def read_book(row: dict) -> dict | None:
         return None
     if not bids or not asks:
         return None
-    bid = dec(bids[0][0]) if len(bids[0]) >= 2 else None
-    bid_size = dec(bids[0][1]) if len(bids[0]) >= 2 else None
-    ask = dec(asks[0][0]) if len(asks[0]) >= 2 else None
-    ask_size = dec(asks[0][1]) if len(asks[0]) >= 2 else None
+    bid, bid_size = level_values(bids[0])
+    ask, ask_size = level_values(asks[0])
     received = row.get("received_at_ms")
     if bid is None or ask is None or bid <= 0 or ask <= 0 or not isinstance(received, int):
         return None
