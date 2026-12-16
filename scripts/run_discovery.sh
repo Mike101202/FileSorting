@@ -16,6 +16,7 @@ if [[ ! -f normalized_market_data/exchange_asset_registry.jsonl ]]; then
 fi
 
 export ARB_FEED_DATA_DIR="${ARB_FEED_DATA_DIR:-data}"
+export ARB_ENABLE_REST_DISCOVERY="${ARB_ENABLE_REST_DISCOVERY:-1}"
 mkdir -p "$ARB_FEED_DATA_DIR/feed_health"
 
 echo "Building the monitor-only market collector..."
