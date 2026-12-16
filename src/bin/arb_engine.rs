@@ -1715,8 +1715,8 @@ async fn main() -> Result<()> {
         stop_new_trades: control.stop_new_trades,
         max_book_age_ms: 1_500,
         min_net_return_pct: decimal_env("ARB_MIN_NET_RETURN_PCT", "0.20"),
-        max_route_notional: Decimal::ZERO,
-        max_single_venue_exposure: Decimal::ZERO,
+        max_route_notional: decimal_env("ARB_MAX_ROUTE_NOTIONAL", "0"),
+        max_single_venue_exposure: decimal_env("ARB_MAX_SINGLE_VENUE_EXPOSURE", "0"),
     };
 
     let journal_path = root.join("data/journal/market_events.jsonl");
