@@ -33,8 +33,10 @@ macro_rules! ccxt_streamer{
    let symbols:Vec<String>=lookup.keys().cloned().collect();
    if symbols.is_empty(){return Ok(());}
    let mut exchange=<$exchange>::new(None);
-   let _bootstrap_permit = acquire_market_bootstrap().await;
-   exchange.load_markets(false,()).await.map_err(|e|AdapterFault{venue:venue.into(),category:"market_bootstrap".into(),detail:e.to_string()})?;
+   {
+    let _bootstrap_permit = acquire_market_bootstrap().await;
+    exchange.load_markets(false,()).await.map_err(|e|AdapterFault{venue:venue.into(),category:"market_bootstrap".into(),detail:e.to_string()})?;
+   }
    loop{
     let ob=exchange.watch_order_book_for_symbols(symbols.clone(),None,Params::none()).await
      .map_err(|e|AdapterFault{venue:venue.into(),category:"websocket_orderbook".into(),detail:e.to_string()})?;
@@ -107,6 +109,7 @@ async fn supervise_chunk<F, Fut>(
              }
             }
         };
+        let rate_limited = fault.category == "market_bootstrap" && fault.detail.contains("429");
         let _ = tx
             .send(MarketEvent::Fault {
                 venue: venue.clone(),
@@ -115,7 +118,7 @@ async fn supervise_chunk<F, Fut>(
                 received_at_ms: Utc::now().timestamp_millis(),
             })
             .await;
-        if fault.category == "market_bootstrap" && fault.detail.contains("429") {
+        if rate_limited {
             delay = Duration::from_secs(30);
         } else if started.elapsed() >= Duration::from_secs(60) {
             delay = Duration::from_millis(500);
