@@ -241,7 +241,10 @@ fn default_limits_do_not_approve_unbounded_notional() {
         &cfg,
         10_000,
     );
-    assert!(\n        !g.approved,\n        "unbounded notional approved with default limits"\n    );
+    assert!(
+        !g.approved,
+        "unbounded notional approved with default limits"
+    );
 }
 
 #[test]
