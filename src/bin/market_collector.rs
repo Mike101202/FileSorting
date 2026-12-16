@@ -76,7 +76,7 @@ async fn main() -> Result<()> {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}, output {}",
   tasks.len(),markets.len(),assets.len(),channel_capacity,output_root.display());
-    println!("Feed health: CCXT multiplexed WebSocket feeds cover Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native WebSocket feeds cover Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC. CCXT Pro single-symbol WebSocket feeds cover BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit, WhiteBIT and WOO. Single-symbol feeds are bounded by ARB_WS_MAX_MARKETS_<VENUE> (default 5 per venue).");
+    println!("Feed health: CCXT multiplexed WebSocket feeds cover Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native WebSocket feeds cover Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC. CCXT Pro single-symbol WebSocket feeds cover BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit and WhiteBIT. Single-symbol feeds are bounded by ARB_WS_MAX_MARKETS_<VENUE> (default 5 per venue).");
     loop {
         tokio::select! {
          event=rx.recv()=>{
