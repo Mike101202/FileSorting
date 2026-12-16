@@ -56,8 +56,7 @@ macro_rules! probe {
                     }
                     Err(error) => {
                         last_error = error;
-                        let region_blocked_woo = $name == "woo" && last_error.contains("403 Forbidden");
-                        if attempt < 2 && !region_blocked_woo {
+                        if attempt < 2 {
                             eprintln!(
                                 "WS_SMOKE venue={} retry={} error={}",
                                 $name,
