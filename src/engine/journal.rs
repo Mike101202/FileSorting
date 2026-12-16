@@ -104,8 +104,8 @@ pub fn replay(
         if line.trim().is_empty() {
             continue;
         }
-        let event: JournalEvent = serde_json::from_str(line)
-            .with_context(|| format!("decode journal line {}", i + 1))?;
+        let event: JournalEvent =
+            serde_json::from_str(line).with_context(|| format!("decode journal line {}", i + 1))?;
         apply(event)?;
         count += 1;
     }
