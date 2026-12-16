@@ -57,7 +57,7 @@ async fn main() -> Result<()> {
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(channel_capacity);
     let mut tasks = launch_ccxt_feeds(&markets, &assets, tx.clone());
     tasks.extend(launch_native_feeds(&markets, &assets, tx.clone()));
-    tasks.extend(launch_ccxt_rest_feeds(&markets, &assets, tx));
+    tasks.extend(launch_ccxt_rest_feeds(&assets, tx));
     let mut store = BookStore::default();
     let mut journal = EventJournal::open(output_root.join("live_events.jsonl"))?;
     let mut books = OpenOptions::new()
