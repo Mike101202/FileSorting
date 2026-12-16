@@ -1408,6 +1408,7 @@ fn append_direct_opportunities(
                     risk_config.max_book_age_ms,
                 );
                 let paper_selection = if control.mode == ExecutionMode::Paper
+                    && paper_recovery_ok
                     && !control.stop_new_trades
                 {
                     let policy = AllocationPolicy {
@@ -1465,6 +1466,7 @@ fn append_direct_opportunities(
                         ))
                         .is_some_and(|policy| policy.verified);
                     if control.mode == ExecutionMode::Paper
+                        && paper_recovery_ok
                         && !control.stop_new_trades
                         && paper_selection.contains(&opportunity_index)
                     {
