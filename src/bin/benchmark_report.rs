@@ -42,9 +42,13 @@ struct VenueStats {
     #[serde(skip)]
     latency_sum: i128,
     #[serde(skip)]
+    latency_seen: u64,
+    #[serde(skip)]
     previous_book_ms: Option<i64>,
     #[serde(skip)]
     interval_sum: i128,
+    #[serde(skip)]
+    interval_seen: u64,
     #[serde(skip)]
     interval_values: Vec<i64>,
 }
@@ -55,6 +59,26 @@ fn percentile(sorted: &[i64], p: f64) -> Option<i64> {
     }
     let index = ((sorted.len() - 1) as f64 * p).ceil() as usize;
     sorted.get(index).copied()
+}
+
+const MAX_QUANTILE_SAMPLES_PER_VENUE: usize = 100_000;
+
+// Keep percentile memory bounded for multi-day journals. Counts and means
+// still include every observation; quantiles use deterministic reservoir samples.
+fn reservoir_push(values: &mut Vec<i64>, seen: &mut u64, value: i64) {
+    *seen = seen.saturating_add(1);
+    if values.len() < MAX_QUANTILE_SAMPLES_PER_VENUE {
+        values.push(value);
+        return;
+    }
+    let mut x = *seen ^ 0x9E37_79B9_7F4A_7C15;
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    let slot = x % *seen;
+    if slot < MAX_QUANTILE_SAMPLES_PER_VENUE as u64 {
+        values[slot as usize] = value;
+    }
 }
 
 fn finish(stats: &mut VenueStats) {
@@ -163,7 +187,7 @@ fn main() -> Result<()> {
                     if interval >= 0 {
                         stats.book_intervals += 1;
                         stats.interval_sum += interval as i128;
-                        stats.interval_values.push(interval);
+                        reservoir_push(&mut stats.interval_values, &mut stats.interval_seen, interval);
                     }
                 }
             }
@@ -176,7 +200,7 @@ fn main() -> Result<()> {
             } else {
                 stats.latency_samples += 1;
                 stats.latency_sum += latency as i128;
-                stats.latency_values.push(latency);
+                reservoir_push(&mut stats.latency_values, &mut stats.latency_seen, latency);
             }
         }
     }
@@ -211,6 +235,7 @@ fn main() -> Result<()> {
         venue_count
     );
     println!("Latency is exchange timestamp to local receipt; negative clock-skew samples are excluded from percentiles.");
+    println!("Percentiles use up to 100000 deterministic samples per venue; counts and means use every observation.");
     Ok(())
 }
 
