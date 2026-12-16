@@ -126,6 +126,12 @@ impl OrderLedger {
         self.seen_order_ids.insert(id.into());
     }
 
+    /// Clear restored paper-book deduplication state when a new paper
+    /// inventory epoch is explicitly started. Live trade IDs are unaffected.
+    pub fn clear_seen_order_ids(&mut self) {
+        self.seen_order_ids.clear();
+    }
+
     pub fn has_order_id(&self, id: &str) -> bool {
         self.seen_order_ids.contains(id) || self.orders.contains_key(id)
     }
@@ -186,5 +192,13 @@ mod tests {
         let mut ledger = OrderLedger::default();
         ledger.remember_order_id("paper-book-fingerprint");
         assert!(ledger.has_order_id("paper-book-fingerprint"));
+    }
+
+    #[test]
+    fn paper_reset_clears_only_restored_order_deduplication_state() {
+        let mut ledger = OrderLedger::default();
+        ledger.remember_order_id("old-paper-book");
+        ledger.clear_seen_order_ids();
+        assert!(!ledger.has_order_id("old-paper-book"));
     }
 }
