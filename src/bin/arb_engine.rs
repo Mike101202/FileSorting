@@ -89,7 +89,7 @@ fn append_jsonl_durable<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     }
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
     serde_json::to_writer(&mut file, value)?;
-    file.write_all(b"\\n")?;
+    file.write_all(b"\n")?;
     file.flush()?;
     file.sync_data()?;
     Ok(())
