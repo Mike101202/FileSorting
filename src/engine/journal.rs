@@ -94,10 +94,10 @@ pub fn replay(
         .unwrap_or(0);
     let mut count = 0u64;
     for (i, raw) in bytes[..complete_len].split(|b| *b == b'\n').enumerate() {
-        if raw.is_empty() { continue; }
+        if raw.is_empty() {\n            continue;\n        }
         let line = std::str::from_utf8(raw)
             .with_context(|| format!("journal line {} is not UTF-8", i + 1))?;
-        if line.trim().is_empty() { continue; }
+        if line.trim().is_empty() {\n            continue;\n        }
         let event: JournalEvent = serde_json::from_str(line)
             .with_context(|| format!("decode journal line {}", i + 1))?;
         apply(event)?;
