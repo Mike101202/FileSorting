@@ -64,6 +64,12 @@ impl EventJournal {
     pub fn append(&mut self, event: &JournalEvent) -> Result<()> {
         self.append_batch(std::slice::from_ref(event))
     }
+    /// Flush the event journal and request persistence before a controlled shutdown.
+    pub fn sync(&mut self) -> Result<()> {
+        self.file.flush()?;
+        self.file.sync_all()?;
+        Ok(())
+    }
     pub fn append_batch(&mut self, events: &[JournalEvent]) -> Result<()> {
         let mut buffer = Vec::new();
         for event in events {
