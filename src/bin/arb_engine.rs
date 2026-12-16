@@ -1546,16 +1546,20 @@ fn append_direct_opportunities(
                                             now_ms,
                                         );
                                         if let (Ok(buy), Ok(sell)) = (buy, sell) {
-                                            *treasury = next_treasury;
+                                            // Persist the completed pair and its resulting
+                                            // inventory before publishing that inventory in
+                                            // memory. If the journal write fails, the running
+                                            // treasury must not advance ahead of recoverable state.
                                             append_jsonl(
                                                 order_path,
                                                 &json!({
                                                     "buy": buy,
                                                     "sell": sell,
                                                     "opportunity": opportunity,
-                                                    "paper_inventory_after": treasury
+                                                    "paper_inventory_after": next_treasury
                                                 }),
                                             )?;
+                                            *treasury = next_treasury;
                                         }
                                     }
                                     Err(error) => {
