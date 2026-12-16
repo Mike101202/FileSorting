@@ -64,10 +64,12 @@ pub fn select_paper_candidates(
         }
         let actual_fraction = (opportunity.quote_cost / available).clamp(Decimal::ZERO, Decimal::ONE);
         let target_fraction = policy.target_fraction(opportunity.net_return_pct, min_return_pct);
-        if target_fraction <= Decimal::ZERO {
+        if target_fraction <= Decimal::ZERO || actual_fraction > target_fraction {
+            // Never round an allocation upward beyond its profit-derived
+            // budget. If the smallest executable lot is too large, skip it.
             continue;
         }
-        let distance = (actual_fraction - target_fraction).abs();
+        let distance = target_fraction - actual_fraction;
         let key = (
             opportunity.base.clone(),
             opportunity.quote.clone(),
@@ -155,6 +157,43 @@ mod tests {
         assert!(high > medium);
         assert_eq!(high, d("0.5"));
         assert_eq!(policy.target_fraction(d("0.1"), d("0.1")), Decimal::ZERO);
+    }
+
+    #[test]
+    fn paper_selector_never_rounds_up_past_profit_derived_cap() {
+        let opportunities = vec![opportunity("100", "0.2")];
+        let mut treasury = Treasury::default();
+        treasury.balances.insert(
+            "buy|USDT".into(),
+            crate::engine::treasury::Balance {
+                total: d("1000"),
+                available: d("1000"),
+                reserved: Decimal::ZERO,
+                in_flight: Decimal::ZERO,
+                updated_at_ms: 1,
+            },
+        );
+        let mut assets = AssetRegistry::default();
+        assets.insert(crate::engine::assets::AssetMapping {
+            venue: "buy".into(),
+            exchange_asset_code: "USDT".into(),
+            canonical_asset: "USDT".into(),
+            canonical_asset_id: "USDT".into(),
+            market_count: 1,
+            asset_class: crate::engine::assets::AssetClass::Stablecoin,
+            identity_verified: true,
+            unit_scale: Decimal::ONE,
+            contract_address: None,
+            chain: None,
+        });
+        let selected = select_paper_candidates(
+            &opportunities,
+            &treasury,
+            &assets,
+            d("0.1"),
+            &AllocationPolicy::default(),
+        );
+        assert!(selected.is_empty(), "10% allocation exceeds the 1.6% target for this margin");
     }
 
     #[test]
