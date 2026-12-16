@@ -2,12 +2,16 @@ use crate::engine::{treasury::Treasury, Book, BookHealth};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+/// Risk limits are expressed in the quote/settlement asset supplied to
+/// `assess`. A zero or negative hard limit is deliberately invalid when the
+/// stop switch is released: it never means "unlimited".
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RiskConfig {
     pub stop_new_trades: bool,
     pub max_book_age_ms: i64,
     pub min_net_return_pct: Decimal,
     pub max_route_notional: Decimal,
+    /// Maximum proposed notional on one venue, measured in `asset`.
     pub max_single_venue_exposure: Decimal,
 }
 impl Default for RiskConfig {
@@ -48,8 +52,18 @@ pub fn assess(
     if net_return_pct < cfg.min_net_return_pct {
         reasons.push("net return below configured minimum".into());
     }
-    if cfg.max_route_notional > Decimal::ZERO && notional > cfg.max_route_notional {
-        reasons.push("route exceeds maximum notional".into());
+    if cfg.max_route_notional <= Decimal::ZERO {
+        reasons.push("maximum route notional is unset or invalid; trading fails closed".into());
+    } else if notional <= Decimal::ZERO || notional > cfg.max_route_notional {
+        reasons.push("route notional is non-positive or exceeds maximum".into());
+    }
+    if cfg.max_single_venue_exposure <= Decimal::ZERO {
+        reasons.push("maximum single-venue exposure is unset or invalid; trading fails closed".into());
+    } else if notional > cfg.max_single_venue_exposure {
+        reasons.push("proposed notional exceeds maximum single-venue exposure".into());
+    }
+    if cfg.max_book_age_ms <= 0 {
+        reasons.push("maximum book age is unset or invalid".into());
     }
     if required > Decimal::ZERO && !treasury.can_fund(venue, asset, required) {
         reasons.push("insufficient pre-positioned balance".into());
@@ -74,8 +88,5 @@ pub fn assess(
             ));
         }
     }
-    GateDecision {
-        approved: reasons.is_empty(),
-        reasons,
-    }
+    GateDecision { approved: reasons.is_empty(), reasons }
 }
