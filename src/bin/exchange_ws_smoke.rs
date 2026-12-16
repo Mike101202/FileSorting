@@ -1,4 +1,4 @@
-//! Public-market WebSocket smoke tests for the eleven CCXT Pro single-symbol venues.
+//! Public-market WebSocket smoke tests for the ten CCXT Pro single-symbol venues.
 //! This is intentionally read-only: no credentials and no private API calls.
 use ccxt::Params;
 use ccxt_pro::ExchangeRuntime;
@@ -107,25 +107,15 @@ probe!(
     "BTC/USDT",
     Some(10)
 );
-probe!(woo, "woo", ccxt_pro::Woo, "BTC/USDT", Some(10));
 
 #[tokio::main]
 async fn main() {
     let mut failures = Vec::new();
-    let mut blocked = Vec::new();
     macro_rules! run {
         ($venue:literal, $probe:ident) => {
             if let Err(error) = $probe().await {
-                if $venue == "woo" && error.contains("403 Forbidden") {
-                    eprintln!(
-                        "WS_SMOKE venue={} status=BLOCKED reason=public_api_403_from_runner",
-                        $venue
-                    );
-                    blocked.push($venue);
-                } else {
-                    eprintln!("WS_SMOKE venue={} status=FAIL error={}", $venue, error);
-                    failures.push($venue);
-                }
+                eprintln!("WS_SMOKE venue={} status=FAIL error={}", $venue, error);
+                failures.push($venue);
             }
         };
     }
@@ -139,15 +129,13 @@ async fn main() {
     run!("toobit", toobit);
     run!("upbit", upbit);
     run!("whitebit", whitebit);
-    run!("woo", woo);
     if !failures.is_empty() {
         eprintln!("WebSocket smoke test failed for: {}", failures.join(", "));
         std::process::exit(1);
     }
     println!(
-        "Public WebSocket smoke results: {} passed, {} externally blocked, {} failed.",
-        11 - blocked.len(),
-        blocked.len(),
+        "Public WebSocket smoke results: {} passed, {} failed.",
+        10 - failures.len(),
         failures.len()
     );
 }
