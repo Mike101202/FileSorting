@@ -89,11 +89,11 @@ pub fn replay(
     // A JSONL record is committed only by its terminating newline. Ignore an
     // incomplete final tail during replay; do not hide corruption in any
     // newline-terminated record.
-    let complete_len = bytes.iter().rposition(|b| *b == b'\\n')
+    let complete_len = bytes.iter().rposition(|b| *b == b'\n')
         .map(|i| i + 1)
         .unwrap_or(0);
     let mut count = 0u64;
-    for (i, raw) in bytes[..complete_len].split(|b| *b == b'\\n').enumerate() {
+    for (i, raw) in bytes[..complete_len].split(|b| *b == b'\n').enumerate() {
         if raw.is_empty() { continue; }
         let line = std::str::from_utf8(raw)
             .with_context(|| format!("journal line {} is not UTF-8", i + 1))?;
