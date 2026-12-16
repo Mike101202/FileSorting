@@ -5,12 +5,15 @@ edition = "2021"
 
 [dependencies]
 anyhow = "1"
-ccxt-pro = { version = "=4.5.97", default-features = false, features = ["binance"] }
+ccxt = { version = "=4.5.97", default-features = false, features = ["binance", "bybit", "bitstamp", "bitget", "coinbase", "okx", "kraken", "mexc", "gate", "kucoin", "cryptocom", "btcmarkets", "bingx", "bitfinex", "bitrue", "bitvavo", "lbank", "phemex", "poloniex", "toobit", "upbit", "whitebit"] }
+ccxt-pro = { version = "=4.5.97", default-features = false, features = ["binance", "bybit", "bitstamp", "bitget", "coinbase", "okx", "kraken", "mexc", "gate", "kucoin", "cryptocom", "bingx", "bitfinex", "bitrue", "bitvavo", "lbank", "phemex", "poloniex", "toobit", "upbit", "whitebit"] }
 chrono = { version = "0.4", features = ["serde"] }
+crc32fast = "1"
 futures = "0.3"
 futures-util = "0.3.34"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
+rust_decimal = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
 tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }

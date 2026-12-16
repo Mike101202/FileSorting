@@ -72,6 +72,17 @@ fn records(root: &Value) -> Vec<Value> {
     if let Some(a) = root.get("data").and_then(Value::as_array) {
         return a.clone();
     }
+    if let Some(a) = root
+        .get("result")
+        .and_then(|v| v.get("data"))
+        .and_then(Value::as_array)
+    {
+        return a.clone();
+    }
+    // MEXC exchangeInfo is a root object with a "symbols" array.
+    if let Some(a) = root.get("symbols").and_then(Value::as_array) {
+        return a.clone();
+    }
     Vec::new()
 }
 
@@ -280,6 +291,15 @@ fn main() -> Result<()> {
             &["chains"],
             false,
         ),
+        (
+            "MEXC",
+            "mexc_",
+            &["baseAsset"],
+            &["fullName"],
+            &["status"],
+            &[],
+            false,
+        ),
     ];
 
     for (exchange, prefix, codes, names, statuses, network_keys, direct) in configs {
@@ -306,6 +326,51 @@ fn main() -> Result<()> {
             "source_records": rows.len(),
             "records_with_asset_code": accepted,
             "records_without_asset_code": rejected
+        }));
+    }
+
+    // Crypto.com public instrument metadata contains spot base/quote currency codes.
+    // It does not expose wallet network or withdrawal configuration.
+    {
+        let source = latest_raw("cryptocom_")?;
+        let root = load(&source)?;
+        let rows = records(&root);
+        let mut accepted = 0;
+        let mut rejected = 0;
+
+        for row in &rows {
+            if get(row, &["inst_type"]).is_some_and(|kind| kind.to_uppercase() != "SPOT") {
+                continue;
+            }
+
+            let mut row_accepted = false;
+            for field in ["base_ccy", "quote_ccy"] {
+                if add_asset(
+                    &mut assets,
+                    "Crypto.com",
+                    get(row, &[field]),
+                    None,
+                    None,
+                    &source,
+                )
+                .is_some()
+                {
+                    accepted += 1;
+                    row_accepted = true;
+                }
+            }
+            if !row_accepted {
+                rejected += 1;
+            }
+        }
+
+        audit.push(json!({
+            "exchange": "Crypto.com",
+            "source_file": source,
+            "spot_instrument_records": rows.len(),
+            "currency_references_extracted": accepted,
+            "instrument_records_without_currency_codes": rejected,
+            "network_metadata_available": false
         }));
     }
 

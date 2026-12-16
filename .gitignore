@@ -9,3 +9,16 @@ __pycache__/
 *.pyc
 /src/*.backup
 /src/*.working_backup
+
+# Local account credentials/configuration and runtime state
+/config/account_connections.json
+/config/setup.json
+/config/asset_identity_overrides.jsonl
+/config/inventory_import.json
+/config/treasury.json
+/data/
+
+# Generated exchange metadata snapshots and diagnostics (keep local; do not commit)
+/asset_metadata/
+/diagnostics/ws_probe_*.csv
+*.bak

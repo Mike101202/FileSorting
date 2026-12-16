@@ -93,9 +93,9 @@ fn sources() -> Vec<Source> {
         },
         Source {
             exchange: "MEXC",
-            endpoint: None,
-            access: "authenticated",
-            note: "Detailed capital configuration endpoint requires signed API access.",
+            endpoint: Some("https://api.mexc.com/api/v3/exchangeInfo"),
+            access: "public",
+            note: "Public spot exchangeInfo includes base assets, fullName where supplied, and contract metadata fields; it does not expose withdrawal network configuration.",
         },
         Source {
             exchange: "Gate.io",
@@ -111,9 +111,9 @@ fn sources() -> Vec<Source> {
         },
         Source {
             exchange: "Crypto.com",
-            endpoint: None,
-            access: "endpoint_review",
-            note: "Public instrument metadata exists; dedicated currency identity endpoint needs verification.",
+            endpoint: Some("https://api.crypto.com/exchange/v1/public/get-instruments"),
+            access: "public",
+            note: "Public instrument catalogue; normalizer extracts spot base/quote currencies only. Wallet network and deposit/withdraw metadata remain private.",
         },
         Source {
             exchange: "BTC Markets",

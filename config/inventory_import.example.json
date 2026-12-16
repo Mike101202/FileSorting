@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "balances": [
+    {
+      "exchange": "bitstamp",
+      "asset": "BTC",
+      "total": "0.08000000",
+      "available": "0.08000000",
+      "reserved": "0",
+      "in_flight": "0",
+      "classification": "trading"
+    },
+    {
+      "exchange": "bitstamp",
+      "asset": "USD",
+      "total": "5000",
+      "available": "5000",
+      "reserved": "0",
+      "in_flight": "0",
+      "classification": "trading"
+    }
+  ]
+}

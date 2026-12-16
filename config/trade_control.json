@@ -1,0 +1,6 @@
+{
+  "mode": "monitor",
+  "stop_new_trades": true,
+  "reason": "Safe default. Live order placement is not implemented.",
+  "updated_at_ms": 0
+}

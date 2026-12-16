@@ -1,0 +1,31 @@
+services:
+  arb-engine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: arb-engine:local
+    container_name: arb-engine
+    init: true
+    restart: unless-stopped
+    user: "${ARB_UID:-1000}:${ARB_GID:-1000}"
+    environment:
+      ARB_DATA_DIR: /app
+      ARB_ENABLE_CYCLE_SCAN: "${ARB_ENABLE_CYCLE_SCAN:-0}"
+      ARB_ENABLE_TRANSFER_SCAN: "${ARB_ENABLE_TRANSFER_SCAN:-0}"
+    volumes:
+      - ./normalized_market_data:/app/normalized_market_data:ro
+      - ./config/fees.json:/app/config/fees.json:ro
+      - ./config/trade_control.json:/app/config/trade_control.json:ro
+      - ./config/treasury.json:/app/config/treasury.json:ro
+      - ./data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 8g
+    cpus: 4.0
+    stop_grace_period: 30s

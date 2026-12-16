@@ -99,9 +99,15 @@ def extract(exchange, method, data):
         for x in rows:
             base = x.get("base_currency", {}).get("iso_code")
             quote = x.get("counter_currency", {}).get("iso_code")
+            status = x.get("status") or x.get("state") or x.get("trading_status") or "listed"
+            enabled = x.get("trading_enabled")
+            if enabled is None:
+                tradable = str(status).lower() in {"listed", "active", "online", "trading", "enabled"}
+            else:
+                tradable = enabled is True or str(enabled).lower() in {"true", "1", "yes", "enabled"}
             add_market(
                 exchange, x.get("id"), base, quote,
-                None, None, x
+                status, tradable, x
             )
         return len(rows)
 
@@ -116,11 +122,13 @@ def extract(exchange, method, data):
         return len(rows)
 
     if method == "coinbase":
-        rows = data["products"]
-        for x in rows:
+        # Coinbase Exchange REST /products uses id/base_currency/quote_currency.
+        # (The *_currency_id/product_id fields belong to a different Coinbase API.)
+        rows = data
+        for index, x in enumerate(rows):
             add_market(
-                exchange, x.get("product_id"),
-                x.get("base_currency_id"), x.get("quote_currency_id"),
+                exchange, x.get("id"),
+                x.get("base_currency"), x.get("quote_currency"),
                 x.get("status"),
                 x.get("status") == "online"
                 and not x.get("trading_disabled", False)

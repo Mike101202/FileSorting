@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "accounts": [
+    {
+      "exchange": "bitstamp",
+      "account_id": "primary",
+      "api_key_env": "ARB_BITSTAMP_API_KEY",
+      "secret_env": "ARB_BITSTAMP_SECRET",
+      "account_scope": "spot",
+      "classification": "trading",
+      "reserved_assets": [],
+      "excluded_assets": []
+    }
+  ]
+}

@@ -1,0 +1,369 @@
+use anyhow::{Context, Result};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fs, path::Path};
+
+fn unknown_confidence() -> String {
+    "unknown".into()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FeeOverride {
+    pub taker_rate: Option<Decimal>,
+    pub maker_rate: Option<Decimal>,
+    pub fee_currency: Option<String>,
+    pub verified: bool,
+    #[serde(default)]
+    pub confidence: Option<String>,
+    #[serde(default)]
+    pub maker_confidence: Option<String>,
+    pub effective_from_ms: Option<i64>,
+    pub effective_to_ms: Option<i64>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FeeRecord {
+    pub taker_rate: Option<Decimal>,
+    pub maker_rate: Option<Decimal>,
+    pub verified: bool,
+    #[serde(default = "unknown_confidence")]
+    pub confidence: String,
+    pub fee_currency: String,
+    pub account_tier: Option<String>,
+    pub source: Option<String>,
+    pub effective_from_ms: Option<i64>,
+    pub effective_to_ms: Option<i64>,
+    pub version: Option<String>,
+    #[serde(default)]
+    pub fee_rounding_increment: Option<Decimal>,
+    #[serde(default)]
+    pub minimum_fee: Option<Decimal>,
+    #[serde(default)]
+    pub third_token: Option<String>,
+    #[serde(default)]
+    pub third_token_per_quote: Option<Decimal>,
+    #[serde(default)]
+    pub market_overrides: BTreeMap<String, FeeOverride>,
+}
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FeeRegistry {
+    pub venues: BTreeMap<String, FeeRecord>,
+}
+#[derive(Clone, Debug)]
+pub struct FeePolicy {
+    pub rate: Decimal,
+    pub fee_currency: String,
+    pub rounding_increment: Option<Decimal>,
+    pub minimum_fee: Option<Decimal>,
+    pub third_token: Option<String>,
+    pub third_token_per_quote: Option<Decimal>,
+    pub available_fee_token: Option<Decimal>,
+    pub confidence: String,
+    pub verified: bool,
+}
+#[derive(Clone, Debug)]
+pub struct FeeCharge {
+    pub asset: String,
+    pub amount: Decimal,
+}
+
+impl FeeRegistry {
+    pub fn load(path: impl AsRef<Path>) -> Result<Self> {
+        let raw = fs::read_to_string(path.as_ref())
+            .with_context(|| format!("read fee registry {}", path.as_ref().display()))?;
+        if let Ok(v) = serde_json::from_str::<FeeRegistry>(&raw) {
+            return Ok(v);
+        }
+        let value: serde_json::Value = serde_json::from_str(&raw)?;
+        let object = value
+            .as_object()
+            .context("fee registry must be an object")?;
+        let mut venues = BTreeMap::new();
+        for (venue, v) in object {
+            let rate = v
+                .get("taker_rate")
+                .and_then(|x| x.as_str())
+                .and_then(|s| s.parse::<Decimal>().ok());
+            venues.insert(
+                venue.clone(),
+                FeeRecord {
+                    taker_rate: rate,
+                    maker_rate: v
+                        .get("maker_rate")
+                        .and_then(|x| x.as_str())
+                        .and_then(|s| s.parse().ok()),
+                    verified: v.get("verified").and_then(|x| x.as_bool()).unwrap_or(false),
+                    confidence: v
+                        .get("confidence")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("unknown")
+                        .into(),
+                    fee_currency: v
+                        .get("fee_currency")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("output")
+                        .into(),
+                    account_tier: v
+                        .get("account_tier")
+                        .and_then(|x| x.as_str())
+                        .map(str::to_owned),
+                    source: v.get("source").and_then(|x| x.as_str()).map(str::to_owned),
+                    effective_from_ms: None,
+                    effective_to_ms: None,
+                    version: None,
+                    fee_rounding_increment: None,
+                    minimum_fee: None,
+                    third_token: None,
+                    third_token_per_quote: None,
+                    market_overrides: BTreeMap::new(),
+                },
+            );
+        }
+        Ok(Self { venues })
+    }
+    pub fn resolve_taker(
+        &self,
+        venue: &str,
+        market: &str,
+        now_ms: i64,
+        available_fee_token: Option<Decimal>,
+    ) -> Option<FeePolicy> {
+        self.resolve_taker_internal(venue, market, now_ms, available_fee_token, false)
+    }
+    /// Research mode accepts explicitly estimated schedules so candidate
+    /// opportunities remain visible. The returned policy carries confidence and
+    /// can never pass the paper/live risk gate unless it is verified.
+    pub fn resolve_taker_research(
+        &self,
+        venue: &str,
+        market: &str,
+        now_ms: i64,
+        available_fee_token: Option<Decimal>,
+    ) -> Option<FeePolicy> {
+        self.resolve_taker_internal(venue, market, now_ms, available_fee_token, true)
+    }
+    fn resolve_taker_internal(
+        &self,
+        venue: &str,
+        market: &str,
+        now_ms: i64,
+        available_fee_token: Option<Decimal>,
+        allow_estimated: bool,
+    ) -> Option<FeePolicy> {
+        let r = self.venues.get(venue)?;
+        let (rate, currency, confidence, from, to) = if let Some(o) = r.market_overrides.get(market)
+        {
+            let confidence = if o.verified {
+                "verified".to_string()
+            } else {
+                o.confidence.clone().unwrap_or_else(|| "unknown".into())
+            };
+            (
+                o.taker_rate.or(r.taker_rate)?,
+                o.fee_currency
+                    .clone()
+                    .unwrap_or_else(|| r.fee_currency.clone()),
+                confidence,
+                o.effective_from_ms.or(r.effective_from_ms),
+                o.effective_to_ms.or(r.effective_to_ms),
+            )
+        } else {
+            let confidence = if r.verified {
+                "verified".to_string()
+            } else {
+                r.confidence.clone()
+            };
+            (
+                r.taker_rate?,
+                r.fee_currency.clone(),
+                confidence,
+                r.effective_from_ms,
+                r.effective_to_ms,
+            )
+        };
+        let verified = confidence == "verified";
+        if (!verified && !(allow_estimated && confidence == "estimated"))
+            || rate < Decimal::ZERO
+            || rate >= Decimal::ONE
+        {
+            return None;
+        }
+        if from.is_some_and(|t| now_ms < t) || to.is_some_and(|t| now_ms > t) {
+            return None;
+        }
+        let third_token = r.third_token.clone().or_else(|| {
+            if currency.to_ascii_lowercase().starts_with("third:") {
+                currency.get(6..).map(str::to_owned)
+            } else {
+                None
+            }
+        });
+        if currency.to_ascii_lowercase().starts_with("third")
+            && (third_token.is_none() || r.third_token_per_quote.is_none())
+        {
+            return None;
+        }
+        Some(FeePolicy {
+            rate,
+            fee_currency: currency,
+            rounding_increment: r.fee_rounding_increment,
+            minimum_fee: r.minimum_fee,
+            third_token,
+            third_token_per_quote: r.third_token_per_quote,
+            available_fee_token,
+            confidence,
+            verified,
+        })
+    }
+    /// Maker schedules are used for post-trade reconciliation only. The
+    /// opportunity engine remains taker-only until passive fill probability is modelled.
+    pub fn resolve_maker_research(
+        &self,
+        venue: &str,
+        market: &str,
+        now_ms: i64,
+    ) -> Option<FeePolicy> {
+        let r = self.venues.get(venue)?;
+        let o = r.market_overrides.get(market);
+        let rate = o.and_then(|x| x.maker_rate).or(r.maker_rate)?;
+        let confidence = if let Some(o) = o.filter(|x| x.maker_rate.is_some()) {
+            if o.verified {
+                "verified".to_string()
+            } else {
+                o.maker_confidence
+                    .clone()
+                    .or_else(|| o.confidence.clone())
+                    .unwrap_or_else(|| "unknown".into())
+            }
+        } else if r.verified {
+            "verified".to_string()
+        } else {
+            r.confidence.clone()
+        };
+        let verified = confidence == "verified";
+        if (!verified && confidence != "estimated") || rate <= -Decimal::ONE || rate >= Decimal::ONE
+        {
+            return None;
+        }
+        let from = o.and_then(|x| x.effective_from_ms).or(r.effective_from_ms);
+        let to = o.and_then(|x| x.effective_to_ms).or(r.effective_to_ms);
+        if from.is_some_and(|t| now_ms < t) || to.is_some_and(|t| now_ms > t) {
+            return None;
+        }
+        let currency = o
+            .and_then(|x| x.fee_currency.clone())
+            .unwrap_or_else(|| r.fee_currency.clone());
+        let third_token = r.third_token.clone().or_else(|| {
+            if currency.to_ascii_lowercase().starts_with("third:") {
+                currency.get(6..).map(str::to_owned)
+            } else {
+                None
+            }
+        });
+        if currency.to_ascii_lowercase().starts_with("third")
+            && (third_token.is_none() || r.third_token_per_quote.is_none())
+        {
+            return None;
+        }
+        Some(FeePolicy {
+            rate,
+            fee_currency: currency,
+            rounding_increment: r.fee_rounding_increment,
+            minimum_fee: r.minimum_fee,
+            third_token,
+            third_token_per_quote: r.third_token_per_quote,
+            available_fee_token: None,
+            confidence,
+            verified,
+        })
+    }
+    /// Compatibility for the original top-of-book prototype. The first full simulator
+    /// only accepts output-asset fees; other fee currencies must use resolve_taker.
+    pub fn verified_taker(&self, venue: &str, now_ms: i64) -> Option<Decimal> {
+        let f = self.venues.get(venue)?;
+        if f.fee_currency != "output" || !f.verified {
+            return None;
+        }
+        if f.effective_from_ms.is_some_and(|t| now_ms < t)
+            || f.effective_to_ms.is_some_and(|t| now_ms > t)
+        {
+            return None;
+        }
+        let r = f.taker_rate?;
+        if r < Decimal::ZERO || r >= Decimal::ONE {
+            return None;
+        }
+        Some(r)
+    }
+}
+fn round_fee(value: Decimal, increment: Option<Decimal>) -> Decimal {
+    match increment {
+        Some(i) if i > Decimal::ZERO => (value / i).ceil() * i,
+        _ => value,
+    }
+}
+pub fn calculate_taker_fee(
+    policy: &FeePolicy,
+    base: &str,
+    quote: &str,
+    side: &str,
+    qty: Decimal,
+    price: Decimal,
+) -> Result<FeeCharge, String> {
+    if policy.rate < Decimal::ZERO || policy.rate >= Decimal::ONE {
+        return Err("invalid fee rate".into());
+    }
+    let notional = qty * price;
+    let (asset, basis) = match policy.fee_currency.to_ascii_lowercase().as_str() {
+        "base" => (base.to_string(), qty),
+        "quote" => (quote.to_string(), notional),
+        "input" | "spent" => {
+            if side == "buy" {
+                (quote.to_string(), notional)
+            } else {
+                (base.to_string(), qty)
+            }
+        }
+        "output" | "received" => {
+            if side == "buy" {
+                (base.to_string(), qty)
+            } else {
+                (quote.to_string(), notional)
+            }
+        }
+        "third" | "third_token" => {
+            let token = policy
+                .third_token
+                .clone()
+                .ok_or("third-token fee has no token identifier")?;
+            let ratio = policy
+                .third_token_per_quote
+                .ok_or("third-token fee has no quote conversion rate")?;
+            let fee = round_fee(notional * policy.rate * ratio, policy.rounding_increment)
+                .max(policy.minimum_fee.unwrap_or(Decimal::ZERO));
+            return Ok(FeeCharge {
+                asset: token,
+                amount: fee,
+            });
+        }
+        other if other.starts_with("third:") => {
+            let token = policy
+                .third_token
+                .clone()
+                .or_else(|| policy.fee_currency.get(6..).map(str::to_owned))
+                .ok_or("third-token fee has no token identifier")?;
+            let ratio = policy
+                .third_token_per_quote
+                .ok_or("third-token fee has no quote conversion rate")?;
+            let fee = round_fee(notional * policy.rate * ratio, policy.rounding_increment)
+                .max(policy.minimum_fee.unwrap_or(Decimal::ZERO));
+            return Ok(FeeCharge {
+                asset: token,
+                amount: fee,
+            });
+        }
+        _ => return Err(format!("unsupported fee currency {}", policy.fee_currency)),
+    };
+    let fee = round_fee(basis * policy.rate, policy.rounding_increment)
+        .max(policy.minimum_fee.unwrap_or(Decimal::ZERO));
+    Ok(FeeCharge { asset, amount: fee })
+}
