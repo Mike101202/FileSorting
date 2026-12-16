@@ -15,7 +15,9 @@ This repository contains the market-data collector and the event-driven arbitrag
 - Append-only JSONL journals preserve market events (including adapter payloads), exchange and local receive timestamps, sequence context and a monotonic ingest clock. A byte-offset monitor reads complete new events independently; the journal repairs only an incomplete trailing line after a crash.
 - Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged.
 
-## Additional CCXT Pro WebSocket venues\n\nWOO X is deliberately excluded from this CCXT Pro group: its current API requires an account API key/secret, and its WebSocket V2 was decommissioned on 19 November 2026. It needs a dedicated authenticated WebSocket V3 adapter rather than an unauthenticated CCXT Pro V2 feed.
+## Additional CCXT Pro WebSocket venues
+
+WOO X is deliberately excluded from this CCXT Pro group: its current API requires an account API key/secret, and its WebSocket V2 was decommissioned on 19 November 2026. It needs a dedicated authenticated WebSocket V3 adapter rather than an unauthenticated CCXT Pro V2 feed.
 
 The live engine and collector launch CCXT Pro order-book streams for BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit and WhiteBIT. Each selected market currently has its own exchange instance and WebSocket connection. The default is five selected markets per venue (up to 50 additional connections across all ten venues); this is a conservative bring-up cap, not a liquidity ranking or a statement of exchange subscription limits.
 
