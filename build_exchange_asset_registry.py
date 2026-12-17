@@ -74,18 +74,40 @@ def chain_id(value):
 
 
 def network_identity(row):
-    """Prefer an explicit network name; use chain IDs only when no name exists."""
+    """Use explicit chain IDs first and reject conflicts with recognised network aliases."""
     raw = row.get("raw_record") if isinstance(row.get("raw_record"), dict) else {}
-    candidates = (
-        row.get("network_name"), raw.get("chainName"), raw.get("networkName"),
-        raw.get("network_name"), raw.get("network"), row.get("network_code"),
-        raw.get("chainId"), raw.get("chain_id"), raw.get("network_id"),
-    )
-    for candidate in candidates:
-        value = chain_id(candidate)
-        if value:
-            return value
-    return None
+    explicit_chain_id = next((
+        chain_id(candidate)
+        for candidate in (raw.get("chainId"), raw.get("chain_id"), raw.get("network_id"))
+        if candidate is not None and str(candidate).strip()
+    ), None)
+    network_label = next((
+        chain_id(candidate)
+        for candidate in (
+            row.get("network_name"), raw.get("chainName"), raw.get("networkName"),
+            raw.get("network_name"), raw.get("network"), row.get("network_code"),
+        )
+        if candidate is not None and str(candidate).strip()
+    ), None)
+
+    if explicit_chain_id and network_label:
+        known_aliases = {
+            "erc20", "eth", "ethereum", "1", "bep20", "bsc", "bnb smart chain", "56",
+            "sol", "solana", "trc20", "trx", "tron", "polygon", "matic", "137",
+            "arbitrum one", "arb", "42161", "base", "8453", "avaxc",
+            "avalanche c-chain", "43114", "optimism", "10",
+        }
+        raw_label = str(next((
+            candidate for candidate in (
+                row.get("network_name"), raw.get("chainName"), raw.get("networkName"),
+                raw.get("network_name"), raw.get("network"), row.get("network_code"),
+            ) if candidate is not None and str(candidate).strip()
+        ), "")).strip().lower()
+        if raw_label in known_aliases and explicit_chain_id != network_label:
+            return None
+        return explicit_chain_id
+
+    return explicit_chain_id or network_label
 
 def normalise_contract(value):
     value = str(value or "").strip()
