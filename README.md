@@ -113,10 +113,10 @@ Each schedule supports:
 - `confidence` (`verified`, `estimated`, `unknown`), the backward-compatible `verified` flag, and `fee_currency` (`input`, `output`, `base`, `quote`, or a configured third-token fee)
 - account tier, source, effective dates and version
 - fee rounding increment, minimum fee, third-token conversion rate
-- per-market taker-rate and fee-currency overrides
+- per-market taker/maker-rate and fee-currency overrides; each market can also override its third-token identifier, quote conversion ratio, rounding increment and minimum fee
 - optional `volume_tiers`, selected by the account's rolling 30-day quote-volume; the highest qualifying `min_30d_quote_volume` threshold is used
 
-If volume tiers are configured, the resolver requires the account's rolling 30-day volume rather than guessing a tier. Market-specific taker overrides take precedence over volume tiers. The fee amount itself is calculated on each actual simulated fill, so notional size, rounding and minimum fees affect the charge. Third-token fees require a known available token balance sufficient for the simulated charge.
+If volume tiers are configured, the resolver requires the account's rolling 30-day volume rather than guessing a tier. Market-specific taker overrides take precedence over volume tiers. The fee amount itself is calculated on each actual simulated fill, so notional size, rounding and minimum fees affect the charge. Third-token fees require a known available token balance sufficient for the simulated charge. If a market changes the fee token, configure that market override's `third_token` and `third_token_per_quote`; the market-level values take precedence over venue/account defaults. Market-level rounding and minimum-fee settings also take precedence when supplied.
 
 Estimated schedules can rank research candidates and are labelled on each simulated conversion. Only verified rates can pass the paper-trading risk gate. Do not set `verified: true` until the rate and fee currency are confirmed for the actual account, market and fee tier. Maker schedules are retained for reconciliation; the opportunity simulator remains taker-only. Actual fills must be reconciled against these expected fees; the reconciliation ledger is part of the engine model.
 
