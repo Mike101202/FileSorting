@@ -13,7 +13,17 @@
     "gate",
     "kucoin",
     "cryptocom",
-    "btcmarkets"
+    "btcmarkets",
+    "bingx",
+    "bitfinex",
+    "bitrue",
+    "bitvavo",
+    "lbank",
+    "phemex",
+    "poloniex",
+    "toobit",
+    "upbit",
+    "whitebit"
   ],
   "assets": [
     "BTC",

@@ -1,70 +1,75 @@
 # Multi-exchange crypto arbitrage engine (Rust)
 
-This repository contains the market-data collector and the event-driven arbitrage engine. The original REST snapshot collector remains available as the historical data baseline; the continuous engine is a separate binary built around the existing exchange catalogue and asset identity work.
+This repository contains a Rust public market-data collector and an event-driven arbitrage research engine. The current runnable milestone is **discovery and monitoring only**. Live order placement is not implemented.
 
-## Operating model
+## Original operating strategy
 
-- The codebase has adapter support for 23 venues: 13 established multiplexed/native WebSocket venues plus 10 additional CCXT Pro venues. A venue only starts feeds when its markets are present in the normalized market catalogue; the current catalogue may contain fewer than 23 venues. The additional 10 use one connection per selected market, with a default cap of five markets per venue; these are real WebSocket feeds but are not yet multiplexed.
-- CCXT Pro multiplexed WebSocket adapters for Binance, Bybit, Bitget, OKX, KuCoin and Crypto.com. Native WebSocket adapters cover Coinbase Exchange, Kraken, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC. MEXC uses its native Protobuf depth feed, with up to 30 markets per connection and REST snapshot/version alignment.
-- All eligible spot crypto/crypto markets are loaded from the existing normalized catalogue. Stablecoins remain eligible; fiat quote and base currencies are excluded. No fixed coin or quote whitelist is applied by the engine.
-- Per-venue feeds are independent and reconnect independently. The market-data event loop journals snapshots, deltas and adapter faults.
-- Books are sequence/checksum gated where the venue adapter supplies those controls. Invalid or incomplete books are rejected; a sequence gap moves the book to recovery rather than silently accepting corrupted depth.
-- Direct cross-exchange opportunities are split into two views: inventory-funded candidates use the real treasury; a separate research scan tests 1%, 5%, 10%, 25%, 50% and 100% of visible depth under an explicit pre-positioned-inventory assumption. Both use market rules, VWAP/depth and fee currency. Unknown fees and unverified asset identities block cross-exchange calculations; estimated fees can rank research candidates but cannot pass the paper risk gate.
-- Same-venue conversion cycles of two to five trading legs are implemented and can be enabled with `ARB_ENABLE_CYCLE_SCAN=1`. A separate cross-venue route search now treats verified withdrawals/deposits as explicit graph edges, prices their fees and delays, and can be enabled with `ARB_ENABLE_TRANSFER_SCAN=1` (up to five trading legs and four transfer hops).
-- The ripple engine is a separate journal consumer from the direct and transfer-aware opportunity monitor. It records per-market shocks even before identity mapping is complete, and only joins cross-market/cross-venue responses when both asset identities are verified. Its observations are empirical; no fixed causal relationship is assumed.
-- Append-only JSONL journals preserve market events (including adapter payloads), exchange and local receive timestamps, sequence context and a monotonic ingest clock. A byte-offset monitor reads complete new events independently; the journal repairs only an incomplete trailing line after a crash.
-- Live order placement is intentionally not implemented. The default mode is monitor-only, with the stop-new-trades switch engaged. Paper execution additionally requires positive `ARB_MAX_ROUTE_NOTIONAL` and `ARB_MAX_SINGLE_VENUE_EXPOSURE` limits; both default to zero and therefore fail closed.
+The first objective is to observe a broad candidate universe, measure which exchanges and markets produce worthwhile opportunities, and rank them using recorded evidence. Only after that does the user select exchanges/assets/markets for intensive monitoring and later paper execution.
 
-## Additional CCXT Pro WebSocket venues
+Discovery catalogue membership is not trading permission. A successful build, Cargo feature, WebSocket handshake or task-start message is not proof of a working order book. Each venue/market must produce valid snapshots and updates and demonstrate acceptable health before it can be treated as a usable feed.
 
-WOO X is deliberately excluded from this CCXT Pro group: its current API requires an account API key/secret, and its WebSocket V2 was decommissioned on 19 November 2026. It needs a dedicated authenticated WebSocket V3 adapter rather than an unauthenticated CCXT Pro V2 feed.
+## Current market-data paths
 
-The live engine and collector launch CCXT Pro order-book streams for BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit and WhiteBIT. Each selected market currently has its own exchange instance and WebSocket connection. The default is five selected markets per venue (up to 50 additional connections across all ten venues); this is a conservative bring-up cap, not a liquidity ranking or a statement of exchange subscription limits.
+- CCXT Pro multiplexed WebSocket: Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX.
+- Native WebSocket: Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar Exchange, BTC Markets and MEXC.
+- Ten additional CCXT venues (BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit and WhiteBIT) can be observed either through bounded single-market CCXT Pro WebSockets (default five markets per venue) or low-frequency CCXT REST snapshot pollers. The modes are mutually exclusive.
+- REST pollers are public discovery inputs, not continuous streams or execution-grade data. They use one worker per venue and poll the active spot market catalogue round-robin. Default per-request delay is 1,000 ms, subject to CCXT's built-in rate limiter.
+- WOO is not enabled as an exchange feature in the current Cargo configuration and is not an implemented feed.
 
-Market selection currently prioritises major base assets and common stablecoin/fiat quote markets because the normalized market catalogue does not yet provide a consistent cross-venue 24-hour turnover measure. It must not be described as volume-ranked. Override a venue's cap with `ARB_WS_MAX_MARKETS_<VENUE>` (1–200). Before increasing the cap, validate the venue's connection/subscription limits and monitor reconnects, message rates and stale books.
+The feed event loop journals snapshots, deltas, heartbeats and adapter faults. Books are sequence/checksum gated where the native adapter supplies those controls. Invalid or incomplete books are rejected. The CCXT paths rely on CCXT's internal book maintenance where portable sequence values are unavailable; this still needs venue-by-venue live validation.
 
-The collector reconnects each stream independently with exponential backoff and quarantines a venue's books after feed faults. The public smoke-test binary checks two successive order-book updates without credentials or trading:
+## Run the discovery collector
+
+See **[docs/RUN_DISCOVERY.md](docs/RUN_DISCOVERY.md)** for the exact preparation and run sequence. In short:
 
 ```bash
-cargo run --release --bin exchange_ws_smoke
+cp -n config/setup.example.json config/setup.json
+python3 scripts/expand_catalogue_setup.py
+cargo run --release --locked --bin arb_catalogue
+bash scripts/run_discovery.sh
 ```
 
-This validates connectivity and basic top-of-book sanity; it does not prove checksum verification, full-depth correctness, sustained uptime, fee eligibility or executable liquidity. The normal CI job runs this probe against all ten venues.
+The catalogue step requires public network access and Python 3. It downloads and normalises the 13 native-API catalogue sources plus ten additional CCXT Rust catalogue sources (23 venues total when all are selected in config/setup.example.json), then builds the exchange asset registry. The ten CCXT sources preserve unified market metadata, raw exchange fields, limits and precision; only explicitly identified spot markets are included, and markets with unknown activity are retained as non-tradable rather than assumed active. Review the catalogue and asset identity audit before starting collection.
 
-## Public feed smoke test
-
-Before running the full engine, validate the exchange feeds without account credentials or trading. Use the selected market list so the collector does not subscribe to the entire catalogue:
+The standard run script builds the release collector and enables the ten additional REST discovery pollers by default. To disable REST polling and use the bounded single-symbol WebSocket sample instead:
 
 ```bash
-ARB_FEED_DATA_DIR=data/feed_smoke \
-cargo run --release --bin market_collector -- \
-  data/setup/selected_markets.jsonl \
-  normalized_market_data/exchange_asset_registry.jsonl
+ARB_ENABLE_REST_DISCOVERY=0 bash scripts/run_discovery.sh
 ```
 
-Leave it running for 10–15 minutes, then stop it with Ctrl+C. It writes isolated test data under `data/feed_smoke/`:
-
-- `live_events.jsonl` — raw normalised snapshots, deltas, heartbeats and faults.
-- `live_books.jsonl` — validated reconstructed books.
-- `feed_health/status.jsonl` — per-venue message rates, faults, stale books, queue capacity and exchange-to-local-receive latency statistics.
-
-The latency metric includes exchange clock skew; negative samples are counted separately. Check that all expected venues are receiving snapshots and continuing deltas, that active markets keep receiving deltas, that stale-book counts are explainable by quiet pairs, and that there are no repeated sequence-gap or reconnect faults. This test uses public market data only and places no orders. The collector also writes a durable `live_events.jsonl` journal for multi-day analysis.
-
-## Multi-day public-feed benchmark
-
-After a successful short smoke test, run the collector on the dedicated fibre-connected test machine for 72 hours to seven days. No exchange API keys, account balances or trading permissions are needed. Keep the process running and retain the entire `data/` directory for replay and analysis.
-
-When the run is stopped, generate a per-venue benchmark report:
+The collector stops cleanly on Ctrl-C. For a bounded test, build first and set a duration:
 
 ```bash
-cargo run --release --bin benchmark_report -- \
-  data/live_events.jsonl \
-  data/benchmark_report.json
+cargo build --release --locked --bin market_collector
+ARB_RUN_FOR_SECS=900 ./target/release/market_collector
 ```
 
-The report includes event counts, feed faults, observed run span, exchange-timestamp-to-local-receipt latency percentiles (p50/p95/p99), negative clock-skew samples, and per-market update interval statistics. Quantiles use a deterministic reservoir capped at 100,000 samples per venue; sample counts are included in the report, while counts, means and extrema use every valid observation. An unterminated final journal record is ignored. It deliberately does not label exchange timestamp latency as pure network latency: exchange clock synchronisation and feed publication delay are included. Periodic status records in `data/feed_health/status.jsonl` provide the live operational view while the collector is running.
+Output defaults to data/:
+- live_events.jsonl — normalized market events and adapter faults.
+- live_books.jsonl — validated book states.
+- feed_health/status.jsonl — periodic per-venue health and latency aggregates.
 
-The benchmark report is descriptive, not proof of executable profit. Profitability testing must additionally use simultaneous valid order books, full available depth, market rules, conservative fee scenarios and inventory/rebalancing assumptions. Public data alone cannot verify account-specific fees or available balances.
+Use a separate ARB_FEED_DATA_DIR for each trial. Automatic log rotation is not yet implemented; inspect disk use before long unattended runs.
+
+## Generate the discovery diagnostic
+
+After stopping the collector:
+
+```bash
+python3 scripts/discovery_report.py --books data/live_books.jsonl
+```
+
+This creates a market observation summary and a gross cross-venue top-of-book candidate list under data/discovery_report/. Gross candidates are **not** net arbitrage opportunities: this first report does not subtract fees, slippage, inventory/rebalancing or transfer costs, and does not prove token/network equivalence. It is a diagnostic to identify feeds and markets for further analysis.
+
+## Current safety boundary
+
+- Public market data only; no private account credentials required.
+- No balance import or treasury funding in the collector.
+- No orders, deposits, withdrawals or transfers.
+- No automatic promotion from discovery to paper/live.
+- Unknown fees and unverified asset identities must not be treated as known/profitable.
+
+The route, fee, treasury, paper and accounting modules in the repository are retained engineering work, but their complete end-to-end integration remains subject to further tests. Do not use gross discovery output to trade.
 
 ## Existing data files
 

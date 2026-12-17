@@ -4,15 +4,17 @@
 //! These snapshots are monitoring/research data, not low-latency execution data.
 use crate::engine::{
     assets::AssetRegistry,
-    feed::{AdapterFault, MarketEvent},
+    feed::{acquire_market_bootstrap, AdapterFault, MarketEvent},
     market_registry::MarketSubscription,
     Book, BookHealth, Level, MarketKey,
 };
 use ccxt::{ExchangeRuntime, Params};
 use chrono::Utc;
+use futures_util::FutureExt;
 use rust_decimal::Decimal;
 use std::{
     future::Future,
+    panic::AssertUnwindSafe,
     str::FromStr,
     time::{Duration, Instant},
 };
@@ -51,8 +53,11 @@ macro_rules! rest_poller {
         ) -> std::result::Result<(), AdapterFault> {
             let venue = $venue;
             let mut exchange = <$exchange>::new(None);
-            exchange.load_markets(false, ()).await
-                .map_err(|e| fault(venue, "market_bootstrap", e))?;
+            {
+                let _bootstrap_permit = acquire_market_bootstrap().await;
+                exchange.load_markets(false, ()).await
+                    .map_err(|e| fault(venue, "market_bootstrap", e))?;
+            }
             let loaded = exchange.markets();
 
             // Treat an absent active flag as unknown (not tradable), and
@@ -170,14 +175,18 @@ async fn supervise<F, Fut>(
     let mut delay = Duration::from_secs(2);
     loop {
         let started = Instant::now();
-        let run = runner(assets.clone(), tx.clone());
+        let run = AssertUnwindSafe(runner(assets.clone(), tx.clone())).catch_unwind();
         tokio::pin!(run);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let error = loop {
             tokio::select! {
                 result = &mut run => {
-                    break result.err().unwrap_or_else(|| fault(&venue, "stream_ended", "REST poller ended unexpectedly"));
+                    break match result {
+                        Ok(Ok(())) => fault(&venue, "stream_ended", "REST poller ended unexpectedly"),
+                        Ok(Err(error)) => error,
+                        Err(payload) => fault(&venue, "task_panic", panic_detail(payload)),
+                    };
                 }
                 _ = heartbeat.tick() => {
                     let _ = tx.send(MarketEvent::Heartbeat {
@@ -203,9 +212,19 @@ async fn supervise<F, Fut>(
     }
 }
 
-/// Launch REST snapshot pollers for the eleven CCXT venues without a native
+/// Launch REST snapshot pollers for the ten CCXT venues without a native
 /// or CCXT Pro stream. Each poller discovers its own active spot markets from
 /// that venue's live CCXT market catalogue.
+fn panic_detail(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "CCXT REST poller panicked with a non-string payload".into()
+    }
+}
+
 pub fn launch_ccxt_rest_feeds(
     assets: &AssetRegistry,
     tx: mpsc::Sender<MarketEvent>,

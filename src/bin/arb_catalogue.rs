@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use ccxt::ExchangeRuntime;
 use reqwest::{Client, Url};
 use serde_json::{json, Value};
 use std::{
@@ -122,6 +123,71 @@ const SOURCES: &[Source] = &[
     },
 ];
 
+
+// The ten additional discovery venues are loaded through the same pinned CCXT
+// Rust runtime used by the market-data collectors. We retain CCXT's complete
+// unified market record (including raw exchange metadata, limits and precision).
+macro_rules! ccxt_catalogue_loader {
+    ($function:ident, $exchange:ty, $venue:literal) => {
+        async fn $function() -> Result<Value> {
+            let mut exchange = <$exchange>::new(None);
+            exchange.load_markets(false, ()).await
+                .with_context(|| format!("{} CCXT market bootstrap failed", $venue))?;
+            let markets: Vec<Value> = exchange.markets().iter()
+                .filter(|market| market.spot)
+                .map(|market| Value::from(&market.raw))
+                .collect();
+            if markets.is_empty() {
+                bail!("{} CCXT returned no spot markets", $venue);
+            }
+            Ok(json!({
+                "source": "ccxt-rust",
+                "exchange": $venue,
+                "markets": markets
+            }))
+        }
+    };
+}
+ccxt_catalogue_loader!(load_bingx_catalogue, ccxt::Bingx, "bingx");
+ccxt_catalogue_loader!(load_bitfinex_catalogue, ccxt::Bitfinex, "bitfinex");
+ccxt_catalogue_loader!(load_bitrue_catalogue, ccxt::Bitrue, "bitrue");
+ccxt_catalogue_loader!(load_bitvavo_catalogue, ccxt::Bitvavo, "bitvavo");
+ccxt_catalogue_loader!(load_lbank_catalogue, ccxt::Lbank, "lbank");
+ccxt_catalogue_loader!(load_phemex_catalogue, ccxt::Phemex, "phemex");
+ccxt_catalogue_loader!(load_poloniex_catalogue, ccxt::Poloniex, "poloniex");
+ccxt_catalogue_loader!(load_toobit_catalogue, ccxt::Toobit, "toobit");
+ccxt_catalogue_loader!(load_upbit_catalogue, ccxt::Upbit, "upbit");
+ccxt_catalogue_loader!(load_whitebit_catalogue, ccxt::Whitebit, "whitebit");
+
+const CCXT_SOURCES: &[(&str, &str)] = &[
+    ("bingx", "BingX"),
+    ("bitfinex", "Bitfinex"),
+    ("bitrue", "Bitrue"),
+    ("bitvavo", "Bitvavo"),
+    ("lbank", "LBank"),
+    ("phemex", "Phemex"),
+    ("poloniex", "Poloniex"),
+    ("toobit", "Toobit"),
+    ("upbit", "Upbit"),
+    ("whitebit", "WhiteBIT"),
+];
+
+async fn fetch_ccxt_catalogue(id: &str) -> Result<Value> {
+    match id {
+        "bingx" => load_bingx_catalogue().await,
+        "bitfinex" => load_bitfinex_catalogue().await,
+        "bitrue" => load_bitrue_catalogue().await,
+        "bitvavo" => load_bitvavo_catalogue().await,
+        "lbank" => load_lbank_catalogue().await,
+        "phemex" => load_phemex_catalogue().await,
+        "poloniex" => load_poloniex_catalogue().await,
+        "toobit" => load_toobit_catalogue().await,
+        "upbit" => load_upbit_catalogue().await,
+        "whitebit" => load_whitebit_catalogue().await,
+        _ => bail!("unsupported CCXT catalogue venue: {id}"),
+    }
+}
+
 fn venue_id(s: &str) -> String {
     match s.to_ascii_lowercase().as_str() {
         "gate.io" | "gateio" => "gate".into(),
@@ -149,6 +215,16 @@ fn display_name(id: &str) -> &'static str {
         "kucoin" => "KuCoin",
         "cryptocom" => "Crypto.com",
         "btcmarkets" => "BTC Markets",
+        "bingx" => "BingX",
+        "bitfinex" => "Bitfinex",
+        "bitrue" => "Bitrue",
+        "bitvavo" => "Bitvavo",
+        "lbank" => "LBank",
+        "phemex" => "Phemex",
+        "poloniex" => "Poloniex",
+        "toobit" => "Toobit",
+        "upbit" => "Upbit",
+        "whitebit" => "WhiteBIT",
         _ => "Unknown",
     }
 }
@@ -379,9 +455,40 @@ async fn main() -> Result<()> {
             }
         }
     }
+
+    for (id, _name) in CCXT_SOURCES.iter().filter(|(id, _)| selected_source(id, &selected)) {
+        let file = format!("{id}_ccxt.json");
+        match fetch_ccxt_catalogue(id).await {
+            Ok(body) => {
+                let count = body["markets"].as_array().map(Vec::len).unwrap_or(0);
+                if count == 0 {
+                    failures.push(json!({"exchange":id,"error":"CCXT returned an empty spot market list"}));
+                    continue;
+                }
+                let path = dir.join(&file);
+                let tmp = path.with_extension("json.tmp");
+                fs::write(&tmp, serde_json::to_vec(&body)?)?;
+                fs::rename(tmp, path)?;
+                successes.push(json!({
+                    "exchange":id,"file":file,"markets":count,"pages":1,
+                    "pagination_complete":true,"catalogue_source":"ccxt-rust",
+                    "collected_at_utc":chrono::Utc::now().to_rfc3339()
+                }));
+                println!("CATALOGUE_OK exchange={} markets={} source=ccxt-rust", id, count);
+            }
+            Err(e) => {
+                failures.push(json!({"exchange":id,"error":e.to_string()}));
+                eprintln!("CATALOGUE_FAIL exchange={} error={e:#}", id);
+            }
+        }
+    }
+
     let missing: Vec<String> = selected
         .iter()
-        .filter(|id| !SOURCES.iter().any(|s| venue_id(s.id) == **id))
+        .filter(|id| {
+            !SOURCES.iter().any(|s| venue_id(s.id) == **id)
+                && !CCXT_SOURCES.iter().any(|(venue, _)| venue_id(venue) == **id)
+        })
         .cloned()
         .collect();
     let report = json!({"schema_version":2,"generated_at_utc":chrono::Utc::now().to_rfc3339(),
@@ -411,8 +518,14 @@ async fn main() -> Result<()> {
     let normalization_errors = normalization["errors"]
         .as_array()
         .context("normalization report has no errors array")?;
-    for source in SOURCES.iter().filter(|s| selected_source(s.id, &selected)) {
-        let name = display_name(source.id);
+    let selected_names: Vec<&str> = SOURCES.iter()
+        .filter(|s| selected_source(s.id, &selected))
+        .map(|s| display_name(s.id))
+        .chain(CCXT_SOURCES.iter()
+            .filter(|(id, _)| selected_source(id, &selected))
+            .map(|(_, name)| *name))
+        .collect();
+    for name in selected_names {
         let Some(summary) = normalized_sources.get(name) else {
             bail!("normalizer did not produce a catalogue for selected exchange {name}");
         };
@@ -483,6 +596,19 @@ mod tests {
             2
         );
     }
+    #[test]
+    fn all_ten_additional_ccxt_catalogue_venues_are_registered() {
+        assert_eq!(CCXT_SOURCES.len(), 10);
+        let ids: BTreeSet<&str> = CCXT_SOURCES.iter().map(|(id, _)| *id).collect();
+        for id in [
+            "bingx", "bitfinex", "bitrue", "bitvavo", "lbank",
+            "phemex", "poloniex", "toobit", "upbit", "whitebit",
+        ] {
+            assert!(ids.contains(id), "missing CCXT catalogue venue {id}");
+            assert_ne!(display_name(id), "Unknown", "missing display name for {id}");
+        }
+    }
+
     #[test]
     fn rejects_exchange_api_error_payloads() {
         assert!(api_error(&json!({"retCode":10001,"retMsg":"bad request"})));

@@ -3,6 +3,7 @@ use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
+    ccxt_rest_feed::launch_ccxt_rest_feeds,
     feed::{BookStore, MarketEvent},
     journal::{EventJournal, JournalEvent},
     market_registry::MarketRegistry,
@@ -10,8 +11,34 @@ use arb14_exchange_sweep::engine::{
     BookHealth,
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, fs::OpenOptions, io::Write, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs::OpenOptions,
+    io::Write,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use tokio::sync::mpsc;
+
+#[cfg(unix)]
+static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn request_shutdown(_: libc::c_int) {
+    SHUTDOWN_REQUESTED.store(true, Ordering::Relaxed);
+}
+
+#[cfg(unix)]
+fn install_signal_handlers() {
+    unsafe {
+        libc::signal(libc::SIGINT, request_shutdown as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, request_shutdown as libc::sighandler_t);
+    }
+}
+
+#[cfg(not(unix))]
+fn install_signal_handlers() {}
 
 #[derive(Default, Serialize)]
 struct FeedStatus {
@@ -35,6 +62,11 @@ struct FeedStatus {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("market_collector [MARKETS_JSONL] [ASSETS_JSONL]\n\nEnvironment:\n  ARB_FEED_DATA_DIR                 output directory (default: data)\n  ARB_EVENT_CHANNEL_CAPACITY        event queue size (default: 50000)\n  ARB_RUN_FOR_SECS                  stop automatically after this many seconds\n  ARB_ENABLE_REST_DISCOVERY=1       enable ten additional CCXT REST snapshot pollers\n  ARB_REST_POLL_INTERVAL_MS_<VENUE> per-request delay, 250..60000 ms (default: 1000)\n  ARB_WS_MAX_MARKETS_<VENUE>        per-venue single-symbol WS cap (default: 5)");
+        return Ok(());
+    }
+    install_signal_handlers();
     let output_root = std::env::var_os("ARB_FEED_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("data"));
@@ -58,7 +90,19 @@ async fn main() -> Result<()> {
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(channel_capacity);
     let mut tasks = launch_ccxt_feeds(&markets, &assets, tx.clone());
     tasks.extend(launch_native_feeds(&markets, &assets, tx.clone()));
-    tasks.extend(launch_ccxt_pro_single_symbol_feeds(&markets, &assets, tx));
+    let rest_enabled = std::env::var("ARB_ENABLE_REST_DISCOVERY")
+        .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    if rest_enabled {
+        eprintln!("REST discovery enabled: ten CCXT venues will poll public order-book snapshots; this is low-frequency discovery data, not execution-grade streaming.");
+        tasks.extend(launch_ccxt_rest_feeds(&assets, tx));
+    } else {
+        tasks.extend(launch_ccxt_pro_single_symbol_feeds(&markets, &assets, tx));
+    }
+    let run_for_secs = std::env::var("ARB_RUN_FOR_SECS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|seconds| *seconds > 0);
     let mut store = BookStore::default();
     let mut journal = EventJournal::open(output_root.join("live_events.jsonl"))?;
     let mut books = OpenOptions::new()
@@ -76,9 +120,39 @@ async fn main() -> Result<()> {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}, output {}",
   tasks.len(),markets.len(),assets.len(),channel_capacity,output_root.display());
-    println!("Feed health: CCXT multiplexed WebSocket feeds cover Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX. Native WebSocket feeds cover Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar, BTC Markets and MEXC. CCXT Pro single-symbol WebSocket feeds cover BingX, Bitfinex, Bitrue, Bitvavo, LBank, Phemex, Poloniex, Toobit, Upbit and WhiteBIT. Single-symbol feeds are bounded by ARB_WS_MAX_MARKETS_<VENUE> (default 5 per venue).");
+    println!(
+        "Feed plan: 6 CCXT multiplexed WS venues, 7 native WS venues, and ten additional venues using {}. See --help for controls.",
+        if rest_enabled {
+            "low-frequency CCXT REST snapshot polling"
+        } else {
+            "bounded single-symbol CCXT Pro WebSockets (5 markets per venue by default)"
+        }
+    );
+    println!("Press Ctrl-C to stop cleanly. Output is monitor-only; no private account keys or order APIs are used.");
+    let mut shutdown_poll = tokio::time::interval(Duration::from_millis(200));
+    shutdown_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let run_timer = async move {
+        if let Some(seconds) = run_for_secs {
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::pin!(run_timer);
+    let mut shutdown_reason = "event channel closed";
     loop {
         tokio::select! {
+         _ = shutdown_poll.tick() => {
+          #[cfg(unix)]
+          if SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
+           shutdown_reason = "SIGINT/SIGTERM";
+           break;
+          }
+         }
+         _ = &mut run_timer => {
+          shutdown_reason = "ARB_RUN_FOR_SECS elapsed";
+          break;
+         }
          event=rx.recv()=>{
           let Some(event)=event else{break;};
           let (event_type,venue,market,received,sequence,exchange_ts)=match &event{
@@ -166,6 +240,21 @@ async fn main() -> Result<()> {
          }
         }
     }
-    drop(tasks);
+    println!(
+        "Stopping collector ({shutdown_reason}); cancelling {} feed tasks...",
+        tasks.len()
+    );
+    for task in &tasks {
+        task.abort();
+    }
+    for task in tasks.drain(..) {
+        let _ = task.await;
+    }
+    books.flush()?;
+    health.flush()?;
+    println!(
+        "Collector stopped. Events: {event_counter}. Output: {}",
+        output_root.display()
+    );
     Ok(())
 }
