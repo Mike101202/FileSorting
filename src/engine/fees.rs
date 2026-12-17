@@ -504,7 +504,7 @@ pub fn calculate_taker_fee(
             }
         }
         "output" | "received" => {
-            if side == "buy" {
+            if is_buy {
                 (base.to_string(), qty)
             } else {
                 (quote.to_string(), notional)
@@ -752,6 +752,15 @@ mod tests {
         };
         assert_eq!(
             calculate_taker_fee(&policy, "BTC", "USDT", "BUY", d("2"), d("100")).unwrap().asset,
+            "USDT"
+        );
+        let output_policy = FeePolicy { fee_currency: "output".into(), ..policy.clone() };
+        assert_eq!(
+            calculate_taker_fee(&output_policy, "BTC", "USDT", "BUY", d("2"), d("100")).unwrap().asset,
+            "BTC"
+        );
+        assert_eq!(
+            calculate_taker_fee(&output_policy, "BTC", "USDT", "SELL", d("2"), d("100")).unwrap().asset,
             "USDT"
         );
         assert!(calculate_taker_fee(&policy, "BTC", "USDT", "buy", d("0"), d("100")).is_err());
