@@ -873,7 +873,7 @@ async fn kraken_stream(
                             return Err(fault(
                                 venue,
                                 "checksum_mismatch",
-                                format!("{symbol}: snapshot checksum mismatch"),
+                                format!("{symbol}: snapshot checksum mismatch (expected {expected}, computed {})", kraken_checksum(&bids, &asks)),
                             ));
                         }
                         let book = Book {
@@ -909,7 +909,7 @@ async fn kraken_stream(
                             return Err(fault(
                                 venue,
                                 "checksum_mismatch",
-                                format!("{symbol}: update checksum mismatch"),
+                                format!("{symbol}: update checksum mismatch (expected {expected}, computed {})", kraken_checksum(bids, asks)),
                             ));
                         }
                         let check = Book {
