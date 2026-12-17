@@ -14,7 +14,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "bybit": {
       "taker_rate": null,
@@ -30,7 +31,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "kraken": {
       "taker_rate": null,
@@ -46,7 +48,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "bitstamp": {
       "taker_rate": null,
@@ -62,7 +65,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "coinjar": {
       "taker_rate": null,
@@ -78,7 +82,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "bitget": {
       "taker_rate": null,
@@ -94,7 +99,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "coinbase": {
       "taker_rate": null,
@@ -110,7 +116,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "okx": {
       "taker_rate": null,
@@ -126,7 +133,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "mexc": {
       "taker_rate": null,
@@ -142,7 +150,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "gate": {
       "taker_rate": null,
@@ -158,7 +167,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "cryptocom": {
       "taker_rate": null,
@@ -174,7 +184,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "btcmarkets": {
       "taker_rate": null,
@@ -190,7 +201,8 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
     },
     "kucoin": {
       "taker_rate": null,
@@ -206,7 +218,30 @@
       "minimum_fee": null,
       "third_token": null,
       "third_token_per_quote": null,
-      "market_overrides": {}
+      "market_overrides": {},
+      "volume_tiers": []
+    }
+  },
+  "accounts": {
+    "bitstamp": {
+      "primary": {
+        "taker_rate": null,
+        "maker_rate": null,
+        "verified": false,
+        "confidence": "unknown",
+        "fee_currency": "output",
+        "account_tier": "unverified",
+        "source": "populate from this account's actual fee schedule",
+        "effective_from_ms": null,
+        "effective_to_ms": null,
+        "version": null,
+        "fee_rounding_increment": null,
+        "minimum_fee": null,
+        "third_token": null,
+        "third_token_per_quote": null,
+        "market_overrides": {},
+        "volume_tiers": []
+      }
     }
   }
 }
