@@ -100,8 +100,11 @@ fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
         return None;
     }
     let raw = value.get("raw_record").unwrap_or(&Value::Null);
-    let network =
-        text(value.get("network")).or_else(|| text(first(raw, &["network", "chain", "chainName"])));
+    // The committed metadata normalizer writes network_name/network_code,
+    // while raw collectors may provide network/chainName/chainId fields.
+    let network = text(value.get("network"))
+        .or_else(|| text(value.get("network_name")))
+        .or_else(|| text(first(raw, &["network", "chain", "chainName"])));
     let contract_address = text(value.get("contract_address")).or_else(|| {
         text(first(
             raw,
@@ -109,6 +112,7 @@ fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
         ))
     });
     let chain_id = text(value.get("chain_id"))
+        .or_else(|| text(value.get("network_code")))
         .or_else(|| text(first(raw, &["chain_id", "chainId", "network_id"])));
     let deposit_enabled = status_flag(
         raw,
@@ -363,6 +367,25 @@ mod tests {
             confirmations: None,
             processing_time_seconds: None,
         }
+    }
+
+    #[test]
+    fn parses_committed_normalizer_network_schema() {
+        let value = serde_json::json!({
+            "exchange": "Bitget",
+            "asset_code": "USDT",
+            "network_code": "1",
+            "network_name": "Ethereum",
+            "contract_address": "0xabc",
+            "deposit_enabled": "true",
+            "withdraw_enabled": "true"
+        });
+        let parsed = parse_record(&value).unwrap();
+        assert_eq!(parsed.network.as_deref(), Some("Ethereum"));
+        assert_eq!(parsed.chain_id.as_deref(), Some("1"));
+        assert_eq!(parsed.contract_address.as_deref(), Some("0xabc"));
+        assert_eq!(parsed.deposit_enabled, Some(true));
+        assert_eq!(parsed.withdraw_enabled, Some(true));
     }
 
     #[test]
