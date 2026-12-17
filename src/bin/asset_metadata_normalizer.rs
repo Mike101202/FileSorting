@@ -607,3 +607,73 @@ fn main() -> Result<()> {
 }
 
 
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skipped_venue_assets_and_networks_are_preserved_from_last_snapshot() {
+        let root = std::env::temp_dir().join(format!(
+            "asset-normalizer-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let directory = root.join("asset_metadata/normalised");
+        fs::create_dir_all(&directory).unwrap();
+
+        let asset = Asset {
+            exchange: "Bitstamp".into(),
+            asset_code: "BTC".into(),
+            name: Some("Bitcoin".into()),
+            status: Some("enabled".into()),
+            evidence_records: 1,
+            source_file: "prior.json".into(),
+        };
+        fs::write(
+            directory.join("exchange_assets_20261217_000000.jsonl"),
+            format!("{}\n", serde_json::to_string(&asset).unwrap()),
+        ).unwrap();
+
+        let network = Network {
+            exchange: "Bitstamp".into(),
+            asset_code: "BTC".into(),
+            network_code: Some("BTC".into()),
+            network_name: Some("Bitcoin".into()),
+            contract_address: None,
+            deposit_enabled: Some("true".into()),
+            withdraw_enabled: Some("true".into()),
+            source_file: "prior.json".into(),
+            raw_record: serde_json::json!({"network":"BTC"}),
+        };
+        fs::write(
+            directory.join("exchange_networks_20261217_000000.jsonl"),
+            format!("{}\n", serde_json::to_string(&network).unwrap()),
+        ).unwrap();
+
+        let skipped = BTreeSet::from(["Bitstamp".to_string()]);
+        let mut assets = BTreeMap::new();
+        let mut networks = BTreeMap::new();
+        merge_previous_for_skipped(&root, &skipped, &mut assets, &mut networks).unwrap();
+
+        assert!(assets.contains_key(&("Bitstamp".into(), "BTC".into())));
+        assert_eq!(networks.len(), 1);
+        assert_eq!(networks.values().next().unwrap().network_name.as_deref(), Some("Bitcoin"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn all_missing_snapshots_do_not_write_empty_replacement_files() {
+        let root = std::env::temp_dir().join(format!(
+            "asset-normalizer-empty-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let result = run(&root);
+        assert!(result.is_err());
+        let output_dir = root.join("asset_metadata/normalised");
+        assert_eq!(fs::read_dir(output_dir).unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
