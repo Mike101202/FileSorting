@@ -330,7 +330,7 @@ def main():
         "override_source": str(OVERRIDES) if OVERRIDES.exists() else None,
         "override_file_configured": str(OVERRIDES),
         "override_file_loaded": OVERRIDES.exists(),
-        "override_records_loaded": sum(1 for key in overrides if key[0] != "kraken"),
+        "override_records_loaded": len(read_jsonl(OVERRIDES)) if OVERRIDES.exists() else 0,
         "network_identity_preference": "network name first; raw network fields and chain ID fallback",
         "ticker_equality_used_as_identity_proof": False,
     }
