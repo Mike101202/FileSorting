@@ -1,11 +1,11 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use chrono::Utc;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::{fs, path::Path};
 
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize)]
 struct Asset {
     exchange: String,
     asset_code: String,
@@ -15,7 +15,7 @@ struct Asset {
     source_file: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize)]
 struct Network {
     exchange: String,
     asset_code: String,
@@ -242,12 +242,64 @@ fn process_rows(
     (accepted, rejected)
 }
 
+
+fn latest_normalised(root: &Path, prefix: &str) -> Result<Option<String>> {
+    let directory = root.join("asset_metadata/normalised");
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut files: Vec<String> = entries.filter_map(|entry| entry.ok()).filter_map(|entry| {
+        let name = entry.file_name().to_string_lossy().to_string();
+        (name.starts_with(prefix) && name.ends_with(".jsonl")).then_some(name)
+    }).collect();
+    files.sort();
+    Ok(files.pop().map(|name| format!("asset_metadata/normalised/{name}")))
+}
+
+fn merge_previous_for_skipped(
+    root: &Path,
+    skipped: &BTreeSet<String>,
+    assets: &mut BTreeMap<(String, String), Asset>,
+    networks: &mut BTreeMap<String, Network>,
+) -> Result<()> {
+    if skipped.is_empty() { return Ok(()); }
+    if let Some(path) = latest_normalised(root, "exchange_assets_")? {
+        let content = fs::read_to_string(root.join(&path))?;
+        for (index, line) in content.lines().enumerate() {
+            if line.trim().is_empty() { continue; }
+            let row: Asset = serde_json::from_str(line)
+                .with_context(|| format!("{} line {} is invalid", path, index + 1))?;
+            if skipped.contains(&row.exchange) {
+                assets.entry((row.exchange.clone(), row.asset_code.clone())).or_insert(row);
+            }
+        }
+    }
+    if let Some(path) = latest_normalised(root, "exchange_networks_")? {
+        let content = fs::read_to_string(root.join(&path))?;
+        for (index, line) in content.lines().enumerate() {
+            if line.trim().is_empty() { continue; }
+            let row: Network = serde_json::from_str(line)
+                .with_context(|| format!("{} line {} is invalid", path, index + 1))?;
+            if skipped.contains(&row.exchange) {
+                let key = format!("{}|{}|{}|{}", row.exchange, row.asset_code,
+                    row.network_code.as_deref().unwrap_or(""),
+                    row.contract_address.as_deref().unwrap_or(""));
+                networks.entry(key).or_insert(row);
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn run(root: &Path) -> Result<()> {
     fs::create_dir_all(root.join("asset_metadata/normalised"))?;
 
     let mut assets = BTreeMap::new();
     let mut networks = BTreeMap::new();
     let mut audit = Vec::new();
+    let mut skipped = BTreeSet::new();
 
     // Exchange-specific field maps.
     let configs: Vec<(&str, &str, &[&str], &[&str], &[&str], &[&str], bool)> = vec![
@@ -309,11 +361,13 @@ pub fn run(root: &Path) -> Result<()> {
 
     for (exchange, prefix, codes, names, statuses, network_keys, direct) in configs {
         let Some(source) = latest_raw(root, prefix)? else {
+            skipped.insert(exchange.to_string());
             audit.push(json!({"exchange": exchange, "status": "skipped_no_raw_snapshot"}));
             continue;
         };
         let payload = load(root, &source)?;
         let rows = records(&payload);
+        if rows.is_empty() { bail!("{} metadata snapshot {} has no recognised rows; refusing to replace prior metadata", exchange, source); }
 
         let (accepted, rejected) = process_rows(
             exchange,
@@ -341,11 +395,13 @@ pub fn run(root: &Path) -> Result<()> {
     // It does not expose wallet network or withdrawal configuration.
     'cryptocom: {
         let Some(source) = latest_raw(root, "cryptocom_")? else {
+            skipped.insert("Crypto.com".to_string());
             audit.push(json!({"exchange": "Crypto.com", "status": "skipped_no_raw_snapshot"}));
             break 'cryptocom;
         };
         let payload = load(root, &source)?;
         let rows = records(&payload);
+        if rows.is_empty() { bail!("Crypto.com snapshot {} has no recognised rows", source); }
         let mut accepted = 0;
         let mut rejected = 0;
 
@@ -388,11 +444,13 @@ pub fn run(root: &Path) -> Result<()> {
     // CoinJar: product rows contain two currency objects, not asset rows.
     'coinjar: {
         let Some(source) = latest_raw(root, "coinjar_")? else {
+            skipped.insert("CoinJar".to_string());
             audit.push(json!({"exchange": "CoinJar", "status": "skipped_no_raw_snapshot"}));
             break 'coinjar;
         };
         let payload = load(root, &source)?;
         let rows = records(&payload);
+        if rows.is_empty() { bail!("CoinJar snapshot {} has no recognised rows", source); }
         let mut accepted = 0;
 
         for product in &rows {
@@ -428,6 +486,7 @@ pub fn run(root: &Path) -> Result<()> {
     // Kraken: currency codes are object keys inside result.
     'kraken: {
         let Some(source) = latest_raw(root, "kraken_")? else {
+            skipped.insert("Kraken".to_string());
             audit.push(json!({"exchange": "Kraken", "status": "skipped_no_raw_snapshot"}));
             break 'kraken;
         };
@@ -436,6 +495,7 @@ pub fn run(root: &Path) -> Result<()> {
             .get("result")
             .and_then(Value::as_object)
             .context("Kraken response has no result object")?;
+        if result.is_empty() { bail!("Kraken snapshot {} contains no asset records", source); }
 
         for (code, row) in result {
             add_asset(
@@ -459,11 +519,13 @@ pub fn run(root: &Path) -> Result<()> {
     // BTC Markets
     'btc_markets: {
         let Some(source) = latest_raw(root, "btc_markets_")? else {
+            skipped.insert("BTC Markets".to_string());
             audit.push(json!({"exchange": "BTC Markets", "status": "skipped_no_raw_snapshot"}));
             break 'btc_markets;
         };
         let payload = load(root, &source)?;
         let rows = records(&payload);
+        if rows.is_empty() { bail!("BTC Markets snapshot {} has no recognised rows", source); }
 
         let (accepted, rejected) = process_rows(
             "BTC Markets",
@@ -487,6 +549,8 @@ pub fn run(root: &Path) -> Result<()> {
         }));
     }
 
+    merge_previous_for_skipped(root, &skipped, &mut assets, &mut networks)?;
+    if assets.is_empty() { bail!("no asset metadata was collected or preserved; refusing to write empty snapshots"); }
     write_outputs(root, assets, networks, audit)
 }
 
