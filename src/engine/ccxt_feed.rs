@@ -141,7 +141,7 @@ pub fn supports_multi_symbol(venue: &str) -> bool {
 
 fn configured_chunk_size(venue: &str) -> usize {
     let key = format!("ARB_FEED_CHUNK_{}", venue.to_ascii_uppercase());
-    let default = 20usize;
+    let default = 100usize;
     std::env::var(key)
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
