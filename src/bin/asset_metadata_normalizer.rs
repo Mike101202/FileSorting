@@ -298,6 +298,204 @@ fn merge_previous_for_skipped(
     Ok(())
 }
 
+
+fn latest_v2_catalogue(root: &Path) -> Result<Option<String>> {
+    let directory = root.join("asset_metadata_v2/output");
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut files: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            (name.starts_with("exchange_catalogue_") && name.ends_with(".jsonl"))
+                .then_some(name)
+        })
+        .collect();
+    files.sort();
+    Ok(files.pop().map(|name| format!("asset_metadata_v2/output/{name}")))
+}
+
+fn add_v2_network(
+    networks: &mut BTreeMap<String, Network>,
+    exchange: &str,
+    code: &str,
+    raw: &Value,
+    source: &str,
+) {
+    let chain_id = get(raw, &["chainId", "chain_id"]);
+    let network_code = chain_id.clone().or_else(|| {
+        get(raw, &["chain", "network", "chainName", "networkName", "network_name"])
+    });
+    let network_name = get(
+        raw,
+        &["chainName", "networkName", "network_name", "network", "chain", "name"],
+    );
+    let contract = get(raw, &["contractAddress", "contract_address", "contract"]);
+    if network_code.is_none() && network_name.is_none() && contract.is_none() {
+        return;
+    }
+    let normalised = json!({
+        "chain": network_code,
+        "chainId": chain_id,
+        "chainName": network_name,
+        "contractAddress": contract,
+        "raw_record": raw
+    });
+    add_network(networks, exchange, code, &normalised, source);
+}
+
+fn add_v2_networks_for_asset(
+    networks: &mut BTreeMap<String, Network>,
+    exchange: &str,
+    code: &str,
+    raw: &Value,
+    source: &str,
+) {
+    add_v2_network(networks, exchange, code, raw, source);
+    for key in [
+        "networks",
+        "chains",
+        "networkList",
+        "chainList",
+        "supported_networks",
+        "supportedNetworks",
+    ] {
+        if let Some(array) = raw.get(key).and_then(Value::as_array) {
+            for network in array {
+                add_v2_network(networks, exchange, code, network, source);
+            }
+        } else if let Some(object) = raw.get(key).and_then(Value::as_object) {
+            for network in object.values() {
+                add_v2_network(networks, exchange, code, network, source);
+            }
+        }
+    }
+    if let Some(network) = raw.get("network").filter(|value| value.is_object()) {
+        add_v2_network(networks, exchange, code, network, source);
+    }
+}
+
+fn process_v2_catalogue_row(
+    row: &Value,
+    source: &str,
+    assets: &mut BTreeMap<(String, String), Asset>,
+    networks: &mut BTreeMap<String, Network>,
+) -> (usize, usize) {
+    let Some(exchange) = get(row, &["exchange"]) else {
+        return (0, 1);
+    };
+    let dataset = get(row, &["dataset"]).unwrap_or_default().to_ascii_lowercase();
+    let raw = row.get("raw_record").unwrap_or(row);
+    let source_file = get(row, &["source_url"]).unwrap_or_else(|| source.to_string());
+    let status = get(row, &["status"]);
+    let is_asset_dataset = [
+        "asset", "currency", "coin", "token",
+    ].iter().any(|part| dataset.contains(part));
+
+    let mut accepted = 0usize;
+    let mut rejected = 0usize;
+    let asset_code = get(row, &["asset_code"]);
+    let base_asset = get(row, &["base_asset"]);
+    let quote_asset = get(row, &["quote_asset"]);
+
+    if is_asset_dataset {
+        if add_asset(
+            assets,
+            &exchange,
+            asset_code.clone(),
+            get(row, &["asset_name"]),
+            status.clone(),
+            &source_file,
+        ).is_some() {
+            accepted += 1;
+        } else {
+            rejected += 1;
+        }
+        if let Some(code) = asset_code.as_deref() {
+            add_v2_networks_for_asset(networks, &exchange, code, raw, &source_file);
+        }
+    }
+
+    for code in [base_asset, quote_asset].into_iter().flatten() {
+        if add_asset(
+            assets,
+            &exchange,
+            Some(code.clone()),
+            None,
+            None,
+            &source_file,
+        ).is_some() {
+            accepted += 1;
+        } else {
+            rejected += 1;
+        }
+    }
+
+    // Product APIs such as CoinJar nest currency metadata rather than exposing
+    // flat asset rows. Extract those explicit currency objects without treating
+    // the product symbol itself as an asset identity.
+    for key in [
+        "base_currency",
+        "counter_currency",
+        "baseCurrency",
+        "counterCurrency",
+    ] {
+        if let Some(currency) = raw.get(key).filter(|value| value.is_object()) {
+            let code = get(currency, &["iso_code", "code", "symbol", "currency", "id"]);
+            let name = get(currency, &["name", "full_name", "fullName"]);
+            if add_asset(
+                assets,
+                &exchange,
+                code.clone(),
+                name,
+                None,
+                &source_file,
+            ).is_some() {
+                accepted += 1;
+            }
+            if let Some(code) = code.as_deref() {
+                add_v2_networks_for_asset(networks, &exchange, code, currency, &source_file);
+            }
+        }
+    }
+
+    (accepted, rejected)
+}
+
+fn process_v2_catalogue(
+    root: &Path,
+    assets: &mut BTreeMap<(String, String), Asset>,
+    networks: &mut BTreeMap<String, Network>,
+) -> Result<Value> {
+    let Some(path) = latest_v2_catalogue(root)? else {
+        return Ok(json!({"status": "skipped_no_v2_catalogue"}));
+    };
+    let content = fs::read_to_string(root.join(&path))
+        .with_context(|| format!("read v2 asset catalogue {}", path))?;
+    let mut accepted = 0usize;
+    let mut rejected = 0usize;
+    let mut rows = 0usize;
+    for (index, line) in content.lines().enumerate() {
+        if line.trim().is_empty() { continue; }
+        let row: Value = serde_json::from_str(line)
+            .with_context(|| format!("{} line {} is invalid JSON", path, index + 1))?;
+        let (a, r) = process_v2_catalogue_row(&row, &path, assets, networks);
+        accepted += a;
+        rejected += r;
+        rows += 1;
+    }
+    Ok(json!({
+        "source_file": path,
+        "source_records": rows,
+        "asset_references_added": accepted,
+        "records_without_asset_code": rejected,
+        "status": if rows == 0 { "empty_catalogue" } else { "loaded" }
+    }))
+}
+
 pub fn run(root: &Path) -> Result<()> {
     fs::create_dir_all(root.join("asset_metadata/normalised"))?;
 
@@ -555,6 +753,8 @@ pub fn run(root: &Path) -> Result<()> {
     }
 
     merge_previous_for_skipped(root, &skipped, &mut assets, &mut networks)?;
+    let v2_audit = process_v2_catalogue(root, &mut assets, &mut networks)?;
+    audit.push(json!({"exchange": "asset_metadata_v2", "catalogue": v2_audit}));
     if assets.is_empty() { bail!("no asset metadata was collected or preserved; refusing to write empty snapshots"); }
     write_outputs(root, assets, networks, audit)
 }
