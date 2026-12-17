@@ -49,6 +49,9 @@ class AssetRegistryNetworkIdentityTests(unittest.TestCase):
         row = {"network_code": "56", "network_name": "ERC20"}
         self.assertIsNone(network_identity(row))
 
+    def test_unknown_numeric_network_code_is_not_assumed_to_be_evm(self):
+        self.assertEqual(chain_id("9999"), "9999")
+
 
 if __name__ == "__main__":
     unittest.main()
