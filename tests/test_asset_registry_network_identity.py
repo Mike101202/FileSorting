@@ -27,6 +27,20 @@ class AssetRegistryNetworkIdentityTests(unittest.TestCase):
     def test_unknown_network_names_are_not_guessed(self):
         self.assertEqual(chain_id("Some Exchange Specific Chain"), "some exchange specific chain")
 
+    def test_explicit_chain_id_takes_precedence_over_unknown_display_label(self):
+        row = {
+            "network_name": "Ethereum Mainnet (ERC20)",
+            "raw_record": {"chainId": 1},
+        }
+        self.assertEqual(network_identity(row), "eip155:1")
+
+    def test_conflicting_recognised_chain_id_and_network_label_are_rejected(self):
+        row = {
+            "network_name": "ERC20",
+            "raw_record": {"chainId": 56},
+        }
+        self.assertIsNone(network_identity(row))
+
 
 if __name__ == "__main__":
     unittest.main()
