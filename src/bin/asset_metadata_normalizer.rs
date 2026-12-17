@@ -299,11 +299,11 @@ fn merge_previous_for_skipped(
 }
 
 
-fn latest_v2_catalogue(root: &Path) -> Result<Option<String>> {
+fn v2_catalogue_files(root: &Path) -> Result<Vec<String>> {
     let directory = root.join("asset_metadata_v2/output");
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error.into()),
     };
     let mut files: Vec<String> = entries
@@ -314,8 +314,52 @@ fn latest_v2_catalogue(root: &Path) -> Result<Option<String>> {
                 .then_some(name)
         })
         .collect();
-    files.sort();
-    Ok(files.pop().map(|name| format!("asset_metadata_v2/output/{name}")))
+    files.sort_by(|a, b| b.cmp(a));
+    Ok(files.into_iter()
+        .map(|name| format!("asset_metadata_v2/output/{name}"))
+        .collect())
+}
+
+fn latest_v2_successful_datasets(
+    root: &Path,
+    latest_catalogue: &str,
+) -> Result<BTreeSet<(String, String)>> {
+    let filename = Path::new(latest_catalogue)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("invalid v2 catalogue filename")?;
+    let stamp = filename
+        .strip_prefix("exchange_catalogue_")
+        .and_then(|name| name.strip_suffix(".jsonl"))
+        .context("invalid v2 catalogue timestamp")?;
+    let report_path = root.join(format!(
+        "asset_metadata_v2/output/collection_report_{stamp}.json"
+    ));
+    let report = match fs::read_to_string(&report_path) {
+        Ok(content) => serde_json::from_str::<Value>(&content)
+            .with_context(|| format!("parse v2 collection report {}", report_path.display()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(BTreeSet::new());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let mut successful = BTreeSet::new();
+    if let Some(rows) = report.as_array() {
+        for row in rows {
+            if get(row, &["status"]).as_deref() == Some("success")
+                && get(row, &["records"])
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .is_some_and(|count| count > 0)
+            {
+                if let (Some(exchange), Some(dataset)) =
+                    (get(row, &["exchange"]), get(row, &["dataset"]))
+                {
+                    successful.insert((exchange, dataset.to_ascii_lowercase()));
+                }
+            }
+        }
+    }
+    Ok(successful)
 }
 
 fn add_v2_network(
@@ -491,26 +535,47 @@ fn process_v2_catalogue(
     assets: &mut BTreeMap<(String, String), Asset>,
     networks: &mut BTreeMap<String, Network>,
 ) -> Result<Value> {
-    let Some(path) = latest_v2_catalogue(root)? else {
+    let files = v2_catalogue_files(root)?;
+    let Some(latest_path) = files.first() else {
         return Ok(json!({"status": "skipped_no_v2_catalogue"}));
     };
-    let content = fs::read_to_string(root.join(&path))
-        .with_context(|| format!("read v2 asset catalogue {}", path))?;
+    let successful_datasets = latest_v2_successful_datasets(root, latest_path)?;
+    let mut seen = BTreeSet::new();
     let mut accepted = 0usize;
     let mut rejected = 0usize;
     let mut rows = 0usize;
-    for (index, line) in content.lines().enumerate() {
-        if line.trim().is_empty() { continue; }
-        let row: Value = serde_json::from_str(line)
-            .with_context(|| format!("{} line {} is invalid JSON", path, index + 1))?;
-        let (a, r) = process_v2_catalogue_row(&row, &path, assets, networks);
-        accepted += a;
-        rejected += r;
-        rows += 1;
+    for (file_index, path) in files.iter().enumerate() {
+        let content = fs::read_to_string(root.join(path))
+            .with_context(|| format!("read v2 asset catalogue {}", path))?;
+        for (index, line) in content.lines().enumerate() {
+            if line.trim().is_empty() { continue; }
+            let row: Value = serde_json::from_str(line)
+                .with_context(|| format!("{} line {} is invalid JSON", path, index + 1))?;
+            let exchange = get(&row, &["exchange"]).unwrap_or_default();
+            let dataset = get(&row, &["dataset"]).unwrap_or_default().to_ascii_lowercase();
+            // A successful non-empty endpoint in the latest report supersedes
+            // older snapshots for that exchange/dataset. Failed or empty
+            // endpoints fall back to their most recent prior records.
+            if file_index > 0
+                && successful_datasets.contains(&(exchange.clone(), dataset.clone()))
+            {
+                continue;
+            }
+            let record_key = get(&row, &["record_key"]).unwrap_or_else(|| index.to_string());
+            if !seen.insert(format!("{exchange}|{dataset}|{record_key}")) {
+                continue;
+            }
+            let (a, r) = process_v2_catalogue_row(&row, path, assets, networks);
+            accepted += a;
+            rejected += r;
+            rows += 1;
+        }
     }
     Ok(json!({
-        "source_file": path,
-        "source_records": rows,
+        "latest_source_file": latest_path,
+        "historical_files_checked": files.len(),
+        "successful_latest_datasets": successful_datasets.len(),
+        "source_records_used": rows,
         "asset_references_added": accepted,
         "records_without_asset_code": rejected,
         "status": if rows == 0 { "empty_catalogue" } else { "loaded" }
