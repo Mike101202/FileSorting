@@ -52,6 +52,27 @@ class AssetRegistryNetworkIdentityTests(unittest.TestCase):
     def test_unknown_numeric_network_code_is_not_assumed_to_be_evm(self):
         self.assertEqual(chain_id("9999"), "9999")
 
+    def test_conflicting_raw_chain_and_network_name_are_rejected(self):
+        row = {
+            "network_name": "BEP20",
+            "raw_record": {"chain": "ERC20"},
+        }
+        self.assertIsNone(network_identity(row))
+
+    def test_conflicting_raw_chain_id_and_network_name_are_rejected(self):
+        row = {
+            "network_name": "ERC20",
+            "raw_record": {"chainId": 56},
+        }
+        self.assertIsNone(network_identity(row))
+
+    def test_unknown_display_label_does_not_override_explicit_chain_id(self):
+        row = {
+            "network_name": "Exchange Mainnet",
+            "raw_record": {"chainId": 1},
+        }
+        self.assertEqual(network_identity(row), "eip155:1")
+
 
 if __name__ == "__main__":
     unittest.main()
