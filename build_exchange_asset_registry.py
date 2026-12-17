@@ -74,50 +74,52 @@ def chain_id(value):
 
 
 def network_identity(row):
-    """Use explicit chain IDs first and reject conflicts with recognised network aliases."""
+    """Resolve network identity conservatively; reject contradictory recognised metadata."""
     raw = row.get("raw_record") if isinstance(row.get("raw_record"), dict) else {}
-    explicit_candidates = [raw.get("chainId"), raw.get("chain_id"), raw.get("network_id")]
+
+    explicit_candidates = [
+        raw.get("chainId"), raw.get("chain_id"), raw.get("network_id"),
+    ]
     normalised_code = str(row.get("network_code") or "").strip().lower()
     if normalised_code.isdigit() or normalised_code.startswith("eip155:"):
         explicit_candidates.append(row.get("network_code"))
-    explicit_chain_id = next((
+
+    explicit_ids = {
         chain_id(candidate)
         for candidate in explicit_candidates
         if candidate is not None and str(candidate).strip()
-    ), None)
-    network_label = next((
-        chain_id(candidate)
-        for candidate in (
-            row.get("network_name"), raw.get("chainName"), raw.get("networkName"),
-            raw.get("network_name"), raw.get("network"), row.get("network_code"),
-        )
-        if candidate is not None and str(candidate).strip()
-    ), None)
+    }
+    if len(explicit_ids) > 1:
+        return None
+    explicit_chain_id = next(iter(explicit_ids), None)
 
-    if explicit_chain_id and network_label:
-        known_aliases = {
-            "erc20", "eth", "ethereum", "1", "bep20", "bsc", "bnb smart chain", "56",
-            "sol", "solana", "trc20", "trx", "tron", "polygon", "matic", "137",
-            "arbitrum one", "arb", "42161", "base", "8453", "avaxc",
-            "avalanche c-chain", "43114", "optimism", "10",
-        }
-        raw_label = str(next((
-            candidate for candidate in (
-                row.get("network_name"), raw.get("chainName"), raw.get("networkName"),
-                raw.get("network_name"), raw.get("network"), row.get("network_code"),
-            ) if candidate is not None and str(candidate).strip()
-        ), "")).strip().lower()
-        label_is_known = (
-            raw_label in known_aliases
-            or raw_label.startswith("eip155:")
-            or raw_label.isdigit()
-        )
-        if label_is_known and explicit_chain_id != network_label:
+    label_candidates = [
+        row.get("network_name"),
+        raw.get("chainName"), raw.get("networkName"), raw.get("network_name"),
+        raw.get("network"), raw.get("chain"), row.get("network_code"),
+    ]
+    labels = [
+        chain_id(candidate)
+        for candidate in label_candidates
+        if candidate is not None and str(candidate).strip()
+    ]
+
+    recognised = {
+        "eip155:1", "eip155:56", "eip155:137", "eip155:42161",
+        "eip155:8453", "eip155:43114", "eip155:10", "solana", "tron",
+    }
+    recognised_labels = {label for label in labels if label in recognised or label.startswith("eip155:")}
+
+    if explicit_chain_id:
+        if any(label != explicit_chain_id for label in recognised_labels):
             return None
         return explicit_chain_id
 
-    return explicit_chain_id or network_label
-
+    if len(recognised_labels) > 1:
+        return None
+    if recognised_labels:
+        return next(iter(recognised_labels))
+    return labels[0] if labels else None
 def normalise_contract(value):
     value = str(value or "").strip()
     if not value or value.lower() in {"none", "null", "0x", "n/a"}:
