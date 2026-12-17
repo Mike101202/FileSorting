@@ -3,7 +3,7 @@ use chrono::Utc;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::fs;
+use std::{fs, path::Path};
 
 #[derive(Serialize)]
 struct Asset {
@@ -45,24 +45,29 @@ fn get(v: &Value, keys: &[&str]) -> Option<String> {
     None
 }
 
-fn latest_raw(prefix: &str) -> Result<String> {
-    let mut files: Vec<String> = std::fs::read_dir("asset_metadata/raw")?
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let n = e.file_name().to_string_lossy().to_string();
-            (n.starts_with(prefix) && n.ends_with(".json")).then_some(n)
+fn latest_raw(root: &Path, prefix: &str) -> Result<Option<String>> {
+    let directory = root.join("asset_metadata/raw");
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let mut files: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            (name.starts_with(prefix) && name.ends_with(".json")).then_some(name)
         })
         .collect();
 
     files.sort();
-    let name = files
+    Ok(files
         .pop()
-        .with_context(|| format!("No raw file for {prefix}"))?;
-    Ok(format!("asset_metadata/raw/{name}"))
+        .map(|name| format!("asset_metadata/raw/{name}")))
 }
 
-fn load(path: &str) -> Result<Value> {
-    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+fn load(root: &Path, path: &str) -> Result<Value> {
+    Ok(serde_json::from_slice(&fs::read(root.join(path))?)?)
 }
 
 fn records(root: &Value) -> Vec<Value> {
@@ -237,8 +242,8 @@ fn process_rows(
     (accepted, rejected)
 }
 
-fn main() -> Result<()> {
-    fs::create_dir_all("asset_metadata/normalised")?;
+pub fn run(root: &Path) -> Result<()> {
+    fs::create_dir_all(root.join("asset_metadata/normalised"))?;
 
     let mut assets = BTreeMap::new();
     let mut networks = BTreeMap::new();
@@ -303,9 +308,12 @@ fn main() -> Result<()> {
     ];
 
     for (exchange, prefix, codes, names, statuses, network_keys, direct) in configs {
-        let source = latest_raw(prefix)?;
-        let root = load(&source)?;
-        let rows = records(&root);
+        let Some(source) = latest_raw(root, prefix)? else {
+            audit.push(json!({"exchange": exchange, "status": "skipped_no_raw_snapshot"}));
+            continue;
+        };
+        let payload = load(root, &source)?;
+        let rows = records(&payload);
 
         let (accepted, rejected) = process_rows(
             exchange,
@@ -332,9 +340,12 @@ fn main() -> Result<()> {
     // Crypto.com public instrument metadata contains spot base/quote currency codes.
     // It does not expose wallet network or withdrawal configuration.
     {
-        let source = latest_raw("cryptocom_")?;
-        let root = load(&source)?;
-        let rows = records(&root);
+        let Some(source) = latest_raw(root, "cryptocom_")? else {
+            audit.push(json!({"exchange": "cryptocom_", "status": "skipped_no_raw_snapshot"}));
+            return write_outputs(root, assets, networks, audit);
+        };
+        let payload = load(root, &source)?;
+        let rows = records(&payload);
         let mut accepted = 0;
         let mut rejected = 0;
 
@@ -376,7 +387,10 @@ fn main() -> Result<()> {
 
     // CoinJar: product rows contain two currency objects, not asset rows.
     {
-        let source = latest_raw("coinjar_")?;
+        let Some(source) = latest_raw(root, "coinjar_")? else {
+            audit.push(json!({"exchange": "coinjar_", "status": "skipped_no_raw_snapshot"}));
+            return write_outputs(root, assets, networks, audit);
+        };
         let root = load(&source)?;
         let rows = records(&root);
         let mut accepted = 0;
@@ -413,9 +427,12 @@ fn main() -> Result<()> {
 
     // Kraken: currency codes are object keys inside result.
     {
-        let source = latest_raw("kraken_")?;
+        let Some(source) = latest_raw(root, "kraken_")? else {
+            audit.push(json!({"exchange": "kraken_", "status": "skipped_no_raw_snapshot"}));
+            return write_outputs(root, assets, networks, audit);
+        };
         let root = load(&source)?;
-        let result = root
+        let result = payload
             .get("result")
             .and_then(Value::as_object)
             .context("Kraken response has no result object")?;
@@ -441,7 +458,10 @@ fn main() -> Result<()> {
 
     // BTC Markets
     {
-        let source = latest_raw("btc_markets_")?;
+        let Some(source) = latest_raw(root, "btc_markets_")? else {
+            audit.push(json!({"exchange": "btc_markets_", "status": "skipped_no_raw_snapshot"}));
+            return write_outputs(root, assets, networks, audit);
+        };
         let root = load(&source)?;
         let rows = records(&root);
 
@@ -467,6 +487,15 @@ fn main() -> Result<()> {
         }));
     }
 
+    write_outputs(root, assets, networks, audit)
+}
+
+fn write_outputs(
+    root: &Path,
+    assets: BTreeMap<(String, String), Asset>,
+    networks: BTreeMap<String, Network>,
+    audit: Vec<Value>,
+) -> Result<()> {
     let asset_list: Vec<&Asset> = assets.values().collect();
     let network_list: Vec<&Network> = networks.values().collect();
 
@@ -480,14 +509,14 @@ fn main() -> Result<()> {
         output.push_str(&serde_json::to_string(item)?);
         output.push('\n');
     }
-    fs::write(&asset_path, output)?;
+    fs::write(root.join(&asset_path), output)?;
 
     let mut output = String::new();
     for item in &network_list {
         output.push_str(&serde_json::to_string(item)?);
         output.push('\n');
     }
-    fs::write(&network_path, output)?;
+    fs::write(root.join(&network_path), output)?;
 
     let report = json!({
         "created_at": Utc::now().to_rfc3339(),
@@ -498,12 +527,18 @@ fn main() -> Result<()> {
         "network_file": network_path
     });
 
-    fs::write(&audit_path, serde_json::to_vec_pretty(&report)?)?;
+    fs::write(root.join(&audit_path), serde_json::to_vec_pretty(&report)?)?;
 
     println!("ASSET METADATA NORMALISER");
     println!("Unique assets:   {}", asset_list.len());
     println!("Unique networks: {}", network_list.len());
-    println!("Audit: {}", audit_path);
+    println!("Audit: {}", root.join(audit_path).display());
 
     Ok(())
 }
+
+fn main() -> Result<()> {
+    run(Path::new("."))
+}
+
+
