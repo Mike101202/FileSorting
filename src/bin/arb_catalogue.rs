@@ -597,6 +597,19 @@ mod tests {
         );
     }
     #[test]
+    fn all_ten_additional_ccxt_catalogue_venues_are_registered() {
+        assert_eq!(CCXT_SOURCES.len(), 10);
+        let ids: BTreeSet<&str> = CCXT_SOURCES.iter().map(|(id, _)| *id).collect();
+        for id in [
+            "bingx", "bitfinex", "bitrue", "bitvavo", "lbank",
+            "phemex", "poloniex", "toobit", "upbit", "whitebit",
+        ] {
+            assert!(ids.contains(id), "missing CCXT catalogue venue {id}");
+            assert_ne!(display_name(id), "Unknown", "missing display name for {id}");
+        }
+    }
+
+    #[test]
     fn rejects_exchange_api_error_payloads() {
         assert!(api_error(&json!({"retCode":10001,"retMsg":"bad request"})));
         assert!(api_error(&json!({"error":["EAPI:Invalid key"]})));
