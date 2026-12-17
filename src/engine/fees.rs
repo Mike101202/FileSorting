@@ -294,7 +294,8 @@ impl FeeRegistry {
             }
         });
         if currency.to_ascii_lowercase().starts_with("third")
-            && (third_token.is_none() || r.third_token_per_quote.is_none())
+            && (third_token.is_none()
+                || r.third_token_per_quote.is_none_or(|ratio| ratio <= Decimal::ZERO))
         {
             return None;
         }
@@ -435,7 +436,8 @@ impl FeeRegistry {
             } else { None }
         });
         if currency.to_ascii_lowercase().starts_with("third")
-            && (third_token.is_none() || r.third_token_per_quote.is_none()) {
+            && (third_token.is_none()
+                || r.third_token_per_quote.is_none_or(|ratio| ratio <= Decimal::ZERO)) {
             return None;
         }
         Some(FeePolicy {
@@ -647,6 +649,29 @@ mod tests {
         assert!(registry.resolve_taker_for_account(
             "venue", "primary", "BTC/USDT", 100, None, None
         ).is_none());
+    }
+
+    #[test]
+    fn volume_tier_can_supply_rate_without_a_venue_base_rate() {
+        let mut venue = record("0.002");
+        venue.taker_rate = None;
+        venue.volume_tiers = vec![FeeVolumeTier {
+            min_30d_quote_volume: Decimal::ZERO,
+            taker_rate: Some(d("0.0015")),
+            maker_rate: None,
+            verified: true,
+            confidence: Some("verified".into()),
+        }];
+        let registry = FeeRegistry {
+            venues: BTreeMap::from([("venue".into(), venue)]),
+            accounts: BTreeMap::new(),
+        };
+        assert_eq!(
+            registry.resolve_taker_for_account(
+                "venue", "primary", "BTC/USDT", 100, None, Some(d("100"))
+            ).unwrap().rate,
+            d("0.0015")
+        );
     }
 
     #[test]
