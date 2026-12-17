@@ -29,7 +29,7 @@ use arb14_exchange_sweep::engine::{
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
     feed::{BookStore, MarketEvent},
-    fees::{FeePolicy, FeeRegistry},
+    fees::{FeePolicy, FeeRecord, FeeRegistry},
     journal::{EventJournal, JournalEvent},
     market_registry::MarketRegistry,
     monitor::JsonlTail,
@@ -977,10 +977,17 @@ fn populate_expected_fill_fee(
     let Some(market) = markets.get(&venue, &fill.market) else {
         return;
     };
+    // Reconciliation is account-aware even though route scanning still uses
+    // venue defaults until the treasury and route graph are account-isolated.
+    // Volume-tier schedules fail closed here until rolling account volume is supplied.
     let policy = if fill.liquidity.eq_ignore_ascii_case("taker") {
-        fees.resolve_taker_research(&venue, &fill.market, fill.received_at_ms, None)
+        fees.resolve_taker_research_for_account(
+            &venue, &fill.account, &fill.market, fill.received_at_ms, None, None,
+        )
     } else if fill.liquidity.eq_ignore_ascii_case("maker") {
-        fees.resolve_maker_research(&venue, &fill.market, fill.received_at_ms)
+        fees.resolve_maker_research_for_account(
+            &venue, &fill.account, &fill.market, fill.received_at_ms, None,
+        )
     } else {
         None
     };
@@ -995,7 +1002,7 @@ fn populate_expected_fill_fee(
     }
 
     let fee_currency = policy.fee_currency.to_ascii_lowercase();
-    let (fee_basis, currency) = if fee_currency == "input" {
+    let (fee_basis, currency) = if fee_currency == "input" || fee_currency == "spent" {
         if side == "buy" {
             (quote_notional, market.quote.clone())
         } else if side == "sell" {
@@ -1003,7 +1010,7 @@ fn populate_expected_fill_fee(
         } else {
             return;
         }
-    } else if fee_currency == "output" {
+    } else if fee_currency == "output" || fee_currency == "received" {
         if side == "buy" {
             (quantity, market.base.clone())
         } else if side == "sell" {
@@ -2391,5 +2398,90 @@ mod replay_timestamp_tests {
         assert!(!ledger.has_order_id("old-sell"));
         assert!(ledger.has_order_id("new-buy"));
         assert!(ledger.has_order_id("new-sell"));
+    }
+}
+
+
+#[cfg(test)]
+mod expected_fee_currency_alias_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn fee_record(currency: &str) -> FeeRecord {
+        FeeRecord {
+            taker_rate: Some("0.01".parse().unwrap()),
+            maker_rate: None,
+            verified: true,
+            confidence: "verified".into(),
+            fee_currency: currency.into(),
+            account_tier: None,
+            source: Some("unit test".into()),
+            effective_from_ms: None,
+            effective_to_ms: None,
+            version: None,
+            fee_rounding_increment: None,
+            minimum_fee: None,
+            third_token: None,
+            third_token_per_quote: None,
+            market_overrides: BTreeMap::new(),
+            volume_tiers: Vec::new(),
+        }
+    }
+
+    fn fill() -> ObservedFill {
+        ObservedFill {
+            venue: "venue".into(),
+            account: "primary".into(),
+            trade_id: "test-trade".into(),
+            order_id: "test-order".into(),
+            market: "BTC/USDT".into(),
+            side: "buy".into(),
+            liquidity: "taker".into(),
+            quantity: "2".parse().unwrap(),
+            price: "100".parse().unwrap(),
+            actual_fee: "0".parse().unwrap(),
+            actual_fee_currency: "USDT".into(),
+            expected_fee: None,
+            expected_fee_currency: None,
+            expected_fee_confidence: None,
+            expected_price: None,
+            received_at_ms: 100,
+        }
+    }
+
+    fn market_registry() -> MarketRegistry {
+        let path = std::env::temp_dir().join(format!(
+            "arb-fee-alias-market-{}.jsonl",
+            std::process::id()
+        ));
+        std::fs::write(
+            &path,
+            "{\"exchange\":\"venue\",\"native_symbol\":\"BTC/USDT\",\"base\":\"BTC\",\"quote\":\"USDT\",\"type\":\"spot\",\"status\":\"trading\"}\n",
+        ).unwrap();
+        let registry = MarketRegistry::load_jsonl(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        registry
+    }
+
+    #[test]
+    fn spent_and_received_aliases_match_fee_calculator_semantics() {
+        let markets = market_registry();
+        let mut spent_fill = fill();
+        let spent_fees = FeeRegistry {
+            venues: BTreeMap::from([("venue".into(), fee_record("spent"))]),
+            accounts: BTreeMap::new(),
+        };
+        populate_expected_fill_fee(&mut spent_fill, &spent_fees, &markets);
+        assert_eq!(spent_fill.expected_fee, Some("2".parse().unwrap()));
+        assert_eq!(spent_fill.expected_fee_currency.as_deref(), Some("USDT"));
+
+        let mut received_fill = fill();
+        let received_fees = FeeRegistry {
+            venues: BTreeMap::from([("venue".into(), fee_record("received"))]),
+            accounts: BTreeMap::new(),
+        };
+        populate_expected_fill_fee(&mut received_fill, &received_fees, &markets);
+        assert_eq!(received_fill.expected_fee, Some("0.02".parse().unwrap()));
+        assert_eq!(received_fill.expected_fee_currency.as_deref(), Some("BTC"));
     }
 }

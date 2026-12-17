@@ -105,15 +105,22 @@ The v1 collector also retrieves Crypto.com public instrument metadata and extrac
 
 ## Fee registry
 
-`config/fees.json` uses a top-level `venues` map. Each venue record supports:
+`config/fees.json` uses a top-level `venues` map for venue defaults and an optional `accounts` map keyed by venue and the user's local account label. An exact account schedule takes precedence for account-aware fill reconciliation; if none is configured, the venue default is used. The current route scanner still uses venue-level defaults because treasury and route selection are not yet isolated by account. Do not assume account-specific rates are applied to route profitability until that account-level inventory integration is completed. Account labels are local configuration identifiers, not exchange account IDs or credentials.
+
+Each schedule supports:
 
 - `taker_rate` and `maker_rate` as decimal fractions (0.001 = 0.10%)
 - `confidence` (`verified`, `estimated`, `unknown`), the backward-compatible `verified` flag, and `fee_currency` (`input`, `output`, `base`, `quote`, or a configured third-token fee)
 - account tier, source, effective dates and version
 - fee rounding increment, minimum fee, third-token conversion rate
-- per-market taker-rate and fee-currency overrides
+- per-market taker/maker-rate and fee-currency overrides; each market can also override its third-token identifier, quote conversion ratio, rounding increment and minimum fee
+- optional `volume_tiers`, selected by the account's rolling 30-day quote-volume; the highest qualifying `min_30d_quote_volume` threshold is used
 
-Estimated schedules can rank research candidates and are labelled on each simulated conversion. Only verified rates can pass the paper-trading risk gate. Do not set `verified: true` until the rate and fee currency are confirmed for the actual account, market and fee tier. Actual fills must be reconciled against these expected fees; the reconciliation ledger is part of the engine model.
+If volume tiers are configured, the resolver requires the account's rolling 30-day volume rather than guessing a tier. Market-specific taker overrides take precedence over volume tiers. The fee amount itself is calculated on each actual simulated fill, so notional size, rounding and minimum fees affect the charge. Third-token fees require a known available token balance sufficient for the simulated charge. If a market changes the fee token, configure that market override's `third_token` and `third_token_per_quote`; the market-level values take precedence over venue/account defaults. Market-level rounding and minimum-fee settings also take precedence when supplied.
+
+Estimated schedules can rank research candidates and are labelled on each simulated conversion. Only verified rates can pass the paper-trading risk gate. Do not set `verified: true` until the rate and fee currency are confirmed for the actual account, market and fee tier. Maker schedules are retained for reconciliation; the opportunity simulator remains taker-only. Actual fills must be reconciled against these expected fees; the reconciliation ledger is part of the engine model.
+
+Do not populate a venue or account rate from a generic exchange website when the actual account has a different tier, promotion, regional product or fee-token discount. Record the source and effective dates, and compare expected charges with exchange-reported fills.
 
 ## Treasury
 
