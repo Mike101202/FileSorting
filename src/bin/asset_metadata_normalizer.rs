@@ -339,10 +339,10 @@ pub fn run(root: &Path) -> Result<()> {
 
     // Crypto.com public instrument metadata contains spot base/quote currency codes.
     // It does not expose wallet network or withdrawal configuration.
-    {
+    'cryptocom: {
         let Some(source) = latest_raw(root, "cryptocom_")? else {
-            audit.push(json!({"exchange": "cryptocom_", "status": "skipped_no_raw_snapshot"}));
-            return write_outputs(root, assets, networks, audit);
+            audit.push(json!({"exchange": "Crypto.com", "status": "skipped_no_raw_snapshot"}));
+            break 'cryptocom;
         };
         let payload = load(root, &source)?;
         let rows = records(&payload);
@@ -386,13 +386,13 @@ pub fn run(root: &Path) -> Result<()> {
     }
 
     // CoinJar: product rows contain two currency objects, not asset rows.
-    {
+    'coinjar: {
         let Some(source) = latest_raw(root, "coinjar_")? else {
-            audit.push(json!({"exchange": "coinjar_", "status": "skipped_no_raw_snapshot"}));
-            return write_outputs(root, assets, networks, audit);
+            audit.push(json!({"exchange": "CoinJar", "status": "skipped_no_raw_snapshot"}));
+            break 'coinjar;
         };
-        let root = load(&source)?;
-        let rows = records(&root);
+        let payload = load(root, &source)?;
+        let rows = records(&payload);
         let mut accepted = 0;
 
         for product in &rows {
@@ -426,12 +426,12 @@ pub fn run(root: &Path) -> Result<()> {
     }
 
     // Kraken: currency codes are object keys inside result.
-    {
+    'kraken: {
         let Some(source) = latest_raw(root, "kraken_")? else {
-            audit.push(json!({"exchange": "kraken_", "status": "skipped_no_raw_snapshot"}));
-            return write_outputs(root, assets, networks, audit);
+            audit.push(json!({"exchange": "Kraken", "status": "skipped_no_raw_snapshot"}));
+            break 'kraken;
         };
-        let root = load(&source)?;
+        let payload = load(root, &source)?;
         let result = payload
             .get("result")
             .and_then(Value::as_object)
@@ -457,13 +457,13 @@ pub fn run(root: &Path) -> Result<()> {
     }
 
     // BTC Markets
-    {
+    'btc_markets: {
         let Some(source) = latest_raw(root, "btc_markets_")? else {
-            audit.push(json!({"exchange": "btc_markets_", "status": "skipped_no_raw_snapshot"}));
-            return write_outputs(root, assets, networks, audit);
+            audit.push(json!({"exchange": "BTC Markets", "status": "skipped_no_raw_snapshot"}));
+            break 'btc_markets;
         };
-        let root = load(&source)?;
-        let rows = records(&root);
+        let payload = load(root, &source)?;
+        let rows = records(&payload);
 
         let (accepted, rejected) = process_rows(
             "BTC Markets",
