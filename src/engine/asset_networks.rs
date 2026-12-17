@@ -205,7 +205,60 @@ fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
     })
 }
 
+fn same_network(source: &AssetNetworkRecord, destination: &AssetNetworkRecord) -> bool {
+    match (&source.chain_id, &destination.chain_id) {
+        (Some(source_id), Some(destination_id)) => {
+            source_id.trim().eq_ignore_ascii_case(destination_id.trim())
+        }
+        _ => source
+            .network
+            .as_deref()
+            .zip(destination.network.as_deref())
+            .is_some_and(|(a, b)| a.trim().eq_ignore_ascii_case(b.trim())),
+    }
+}
+
 impl AssetNetworkRegistry {
+    #[cfg(test)]
+    #[test]
+    fn chain_id_mismatch_rejects_same_network_label() {
+        let source = AssetNetworkRecord {
+            venue: "a".into(), asset_code: "TOKEN".into(), name: None,
+            network: Some("ERC20".into()), chain_id: Some("1".into()),
+            contract_address: None, deposit_enabled: None, withdraw_enabled: None,
+            withdrawal_fee: None, minimum_withdrawal: None, maximum_withdrawal: None,
+            confirmations: None, processing_time_seconds: None,
+        };
+        let destination = AssetNetworkRecord {
+            venue: "b".into(), asset_code: "TOKEN".into(), name: None,
+            network: Some("ERC20".into()), chain_id: Some("56".into()),
+            contract_address: None, deposit_enabled: None, withdraw_enabled: None,
+            withdrawal_fee: None, minimum_withdrawal: None, maximum_withdrawal: None,
+            confirmations: None, processing_time_seconds: None,
+        };
+        assert!(!same_network(&source, &destination));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn matching_chain_ids_allow_different_network_labels() {
+        let source = AssetNetworkRecord {
+            venue: "a".into(), asset_code: "TOKEN".into(), name: None,
+            network: Some("Ethereum".into()), chain_id: Some("1".into()),
+            contract_address: None, deposit_enabled: None, withdraw_enabled: None,
+            withdrawal_fee: None, minimum_withdrawal: None, maximum_withdrawal: None,
+            confirmations: None, processing_time_seconds: None,
+        };
+        let destination = AssetNetworkRecord {
+            venue: "b".into(), asset_code: "TOKEN".into(), name: None,
+            network: Some("ERC20".into()), chain_id: Some("1".into()),
+            contract_address: None, deposit_enabled: None, withdraw_enabled: None,
+            withdrawal_fee: None, minimum_withdrawal: None, maximum_withdrawal: None,
+            confirmations: None, processing_time_seconds: None,
+        };
+        assert!(same_network(&source, &destination));
+    }
+
     pub fn load_jsonl(path: impl AsRef<Path>) -> Result<Self> {
         let file = File::open(path.as_ref())
             .with_context(|| format!("open asset network metadata {}", path.as_ref().display()))?;
@@ -258,10 +311,7 @@ impl AssetNetworkRegistry {
             for destination in self.records.iter().filter(|candidate| {
                 candidate.venue != source.venue
                     && candidate.deposit_enabled == Some(true)
-                    && candidate
-                        .network
-                        .as_deref()
-                        .is_some_and(|n| n.eq_ignore_ascii_case(network))
+                    && same_network(source, candidate)
                     && match (&source.contract_address, &candidate.contract_address) {
                         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
                         (None, None) => true,
