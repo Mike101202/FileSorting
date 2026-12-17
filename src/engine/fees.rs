@@ -749,7 +749,7 @@ mod tests {
             effective_from_ms: None,
             effective_to_ms: None,
             third_token: Some("KCS".into()),
-            third_token_per_quote: Some(d("0.025")),
+            third_token_per_quote: Some(d("0.001")),
             fee_rounding_increment: Some(d("0.0001")),
             minimum_fee: Some(d("0.0003")),
         });
@@ -761,7 +761,7 @@ mod tests {
             "venue", "primary", "BTC/USDT", 100, Some(d("1")), None,
         ).unwrap();
         assert_eq!(policy.third_token.as_deref(), Some("KCS"));
-        assert_eq!(policy.third_token_per_quote, Some(d("0.025")));
+        assert_eq!(policy.third_token_per_quote, Some(d("0.001")));
         assert_eq!(policy.rounding_increment, Some(d("0.0001")));
         assert_eq!(policy.minimum_fee, Some(d("0.0003")));
         let charge = calculate_taker_fee(
