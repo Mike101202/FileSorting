@@ -88,13 +88,13 @@ impl FeeRegistry {
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let raw = fs::read_to_string(path.as_ref())
             .with_context(|| format!("read fee registry {}", path.as_ref().display()))?;
-        if let Ok(v) = serde_json::from_str::<FeeRegistry>(&raw) {
-            return Ok(v);
-        }
         let value: serde_json::Value = serde_json::from_str(&raw)?;
         let object = value
             .as_object()
             .context("fee registry must be an object")?;
+        if object.contains_key("venues") || object.contains_key("accounts") {
+            return Ok(serde_json::from_value(value)?);
+        }
         let mut venues = BTreeMap::new();
         for (venue, v) in object {
             let rate = v
@@ -133,10 +133,11 @@ impl FeeRegistry {
                     third_token: None,
                     third_token_per_quote: None,
                     market_overrides: BTreeMap::new(),
+                    volume_tiers: Vec::new(),
                 },
             );
         }
-        Ok(Self { venues })
+        Ok(Self { venues, accounts: BTreeMap::new() })
     }
     pub fn resolve_taker(
         &self,
@@ -171,8 +172,10 @@ impl FeeRegistry {
         available_fee_token: Option<Decimal>,
         rolling_30d_quote_volume: Option<Decimal>,
     ) -> Option<FeePolicy> {
-        let record = self.accounts.get(venue).and_then(|accounts| accounts.get(account))
-            .or_else(|| self.venues.get(venue))?;
+        let venue_key = venue.to_ascii_lowercase();
+        let account_key = account.to_ascii_lowercase();
+        let record = self.accounts.get(&venue_key).and_then(|accounts| accounts.get(&account_key))
+            .or_else(|| self.venues.get(&venue_key))?;
         self.resolve_taker_record(
             record, market, now_ms, available_fee_token,
             rolling_30d_quote_volume, false,
@@ -188,8 +191,10 @@ impl FeeRegistry {
         available_fee_token: Option<Decimal>,
         rolling_30d_quote_volume: Option<Decimal>,
     ) -> Option<FeePolicy> {
-        let record = self.accounts.get(venue).and_then(|accounts| accounts.get(account))
-            .or_else(|| self.venues.get(venue))?;
+        let venue_key = venue.to_ascii_lowercase();
+        let account_key = account.to_ascii_lowercase();
+        let record = self.accounts.get(&venue_key).and_then(|accounts| accounts.get(&account_key))
+            .or_else(|| self.venues.get(&venue_key))?;
         self.resolve_taker_record(
             record, market, now_ms, available_fee_token,
             rolling_30d_quote_volume, true,
@@ -253,7 +258,8 @@ impl FeeRegistry {
         };
         let mut rate = rate;
         let mut confidence = confidence;
-        if !r.volume_tiers.is_empty() {
+        let has_market_rate = r.market_overrides.get(market).and_then(|o| o.taker_rate).is_some();
+        if !has_market_rate && !r.volume_tiers.is_empty() {
             let volume = rolling_30d_quote_volume.filter(|v| *v >= Decimal::ZERO)?;
             let tier = r.volume_tiers.iter()
                 .filter(|tier| tier.min_30d_quote_volume <= volume)
