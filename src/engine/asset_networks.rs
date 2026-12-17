@@ -389,7 +389,7 @@ mod tests {
             asset_code: "TOKEN".into(),
             name: None,
             network: Some(network.into()),
-            chain_id: Some(chain_id.into()),
+            chain_id: (!chain_id.is_empty()).then(|| chain_id.into()),
             contract_address: None,
             deposit_enabled: None,
             withdraw_enabled: None,
