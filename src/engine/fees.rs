@@ -423,7 +423,7 @@ impl FeeRegistry {
         } else {
             r.confidence.clone()
         };
-        if !r.volume_tiers.is_empty() {
+        if o.and_then(|x| x.maker_rate).is_none() && !r.volume_tiers.is_empty() {
             let volume = rolling_30d_quote_volume.filter(|v| *v >= Decimal::ZERO)?;
             let tier = r.volume_tiers.iter()
                 .filter(|tier| tier.min_30d_quote_volume <= volume)
@@ -769,6 +769,41 @@ mod tests {
         ).unwrap();
         assert_eq!(charge.asset, "KCS");
         assert_eq!(charge.amount, d("0.0003"));
+    }
+
+    #[test]
+    fn market_maker_override_is_more_specific_than_volume_tier() {
+        let mut venue = record("0.002");
+        venue.maker_rate = Some(d("0.0015"));
+        venue.volume_tiers = vec![FeeVolumeTier {
+            min_30d_quote_volume: Decimal::ZERO,
+            taker_rate: Some(d("0.001")),
+            maker_rate: Some(d("0.0005")),
+            verified: true,
+            confidence: Some("verified".into()),
+        }];
+        venue.market_overrides.insert("BTC/USDT".into(), FeeOverride {
+            taker_rate: None,
+            maker_rate: Some(d("0.0025")),
+            fee_currency: None,
+            verified: true,
+            confidence: None,
+            maker_confidence: Some("verified".into()),
+            effective_from_ms: None,
+            effective_to_ms: None,
+            third_token: None,
+            third_token_per_quote: None,
+            fee_rounding_increment: None,
+            minimum_fee: None,
+        });
+        let registry = FeeRegistry {
+            venues: BTreeMap::from([("venue".into(), venue)]),
+            accounts: BTreeMap::new(),
+        };
+        let policy = registry.resolve_maker_research_for_account(
+            "venue", "primary", "BTC/USDT", 100, Some(d("200000")),
+        ).unwrap();
+        assert_eq!(policy.rate, d("0.0025"));
     }
 
     #[test]
