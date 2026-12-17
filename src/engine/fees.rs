@@ -19,6 +19,14 @@ pub struct FeeOverride {
     pub maker_confidence: Option<String>,
     pub effective_from_ms: Option<i64>,
     pub effective_to_ms: Option<i64>,
+    #[serde(default)]
+    pub third_token: Option<String>,
+    #[serde(default)]
+    pub third_token_per_quote: Option<Decimal>,
+    #[serde(default)]
+    pub fee_rounding_increment: Option<Decimal>,
+    #[serde(default)]
+    pub minimum_fee: Option<Decimal>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FeeRecord {
@@ -286,26 +294,31 @@ impl FeeRegistry {
         if from.is_some_and(|t| now_ms < t) || to.is_some_and(|t| now_ms > t) {
             return None;
         }
-        let third_token = r.third_token.clone().or_else(|| {
-            if currency.to_ascii_lowercase().starts_with("third:") {
-                currency.get(6..).map(str::to_owned)
-            } else {
-                None
-            }
-        });
+        let market_override = r.market_overrides.get(market);
+        let third_token = market_override.and_then(|o| o.third_token.clone())
+            .or_else(|| r.third_token.clone()).or_else(|| {
+                if currency.to_ascii_lowercase().starts_with("third:") {
+                    currency.get(6..).map(str::to_owned)
+                } else {
+                    None
+                }
+            });
+        let third_token_per_quote = market_override.and_then(|o| o.third_token_per_quote)
+            .or(r.third_token_per_quote);
         if currency.to_ascii_lowercase().starts_with("third")
             && (third_token.is_none()
-                || r.third_token_per_quote.is_none_or(|ratio| ratio <= Decimal::ZERO))
+                || third_token_per_quote.is_none_or(|ratio| ratio <= Decimal::ZERO))
         {
             return None;
         }
         Some(FeePolicy {
             rate,
             fee_currency: currency,
-            rounding_increment: r.fee_rounding_increment,
-            minimum_fee: r.minimum_fee,
+            rounding_increment: market_override.and_then(|o| o.fee_rounding_increment)
+                .or(r.fee_rounding_increment),
+            minimum_fee: market_override.and_then(|o| o.minimum_fee).or(r.minimum_fee),
             third_token,
-            third_token_per_quote: r.third_token_per_quote,
+            third_token_per_quote,
             available_fee_token,
             confidence,
             verified,
@@ -352,26 +365,30 @@ impl FeeRegistry {
         let currency = o
             .and_then(|x| x.fee_currency.clone())
             .unwrap_or_else(|| r.fee_currency.clone());
-        let third_token = r.third_token.clone().or_else(|| {
-            if currency.to_ascii_lowercase().starts_with("third:") {
-                currency.get(6..).map(str::to_owned)
-            } else {
-                None
-            }
-        });
+        let third_token = o.and_then(|x| x.third_token.clone())
+            .or_else(|| r.third_token.clone()).or_else(|| {
+                if currency.to_ascii_lowercase().starts_with("third:") {
+                    currency.get(6..).map(str::to_owned)
+                } else {
+                    None
+                }
+            });
+        let third_token_per_quote = o.and_then(|x| x.third_token_per_quote)
+            .or(r.third_token_per_quote);
         if currency.to_ascii_lowercase().starts_with("third")
             && (third_token.is_none()
-                || r.third_token_per_quote.is_none_or(|ratio| ratio <= Decimal::ZERO))
+                || third_token_per_quote.is_none_or(|ratio| ratio <= Decimal::ZERO))
         {
             return None;
         }
         Some(FeePolicy {
             rate,
             fee_currency: currency,
-            rounding_increment: r.fee_rounding_increment,
-            minimum_fee: r.minimum_fee,
+            rounding_increment: o.and_then(|x| x.fee_rounding_increment)
+                .or(r.fee_rounding_increment),
+            minimum_fee: o.and_then(|x| x.minimum_fee).or(r.minimum_fee),
             third_token,
-            third_token_per_quote: r.third_token_per_quote,
+            third_token_per_quote,
             available_fee_token: None,
             confidence,
             verified,
@@ -431,20 +448,24 @@ impl FeeRegistry {
             return None;
         }
         let currency = o.and_then(|x| x.fee_currency.clone()).unwrap_or_else(|| r.fee_currency.clone());
-        let third_token = r.third_token.clone().or_else(|| {
-            if currency.to_ascii_lowercase().starts_with("third:") {
-                currency.get(6..).map(str::to_owned)
-            } else { None }
-        });
+        let third_token = o.and_then(|x| x.third_token.clone())
+            .or_else(|| r.third_token.clone()).or_else(|| {
+                if currency.to_ascii_lowercase().starts_with("third:") {
+                    currency.get(6..).map(str::to_owned)
+                } else { None }
+            });
+        let third_token_per_quote = o.and_then(|x| x.third_token_per_quote)
+            .or(r.third_token_per_quote);
         if currency.to_ascii_lowercase().starts_with("third")
             && (third_token.is_none()
-                || r.third_token_per_quote.is_none_or(|ratio| ratio <= Decimal::ZERO)) {
+                || third_token_per_quote.is_none_or(|ratio| ratio <= Decimal::ZERO)) {
             return None;
         }
         Some(FeePolicy {
-            rate, fee_currency: currency, rounding_increment: r.fee_rounding_increment,
-            minimum_fee: r.minimum_fee, third_token,
-            third_token_per_quote: r.third_token_per_quote, available_fee_token: None,
+            rate, fee_currency: currency,
+            rounding_increment: o.and_then(|x| x.fee_rounding_increment).or(r.fee_rounding_increment),
+            minimum_fee: o.and_then(|x| x.minimum_fee).or(r.minimum_fee), third_token,
+            third_token_per_quote, available_fee_token: None,
             confidence, verified,
         })
     }
@@ -696,6 +717,10 @@ mod tests {
             maker_confidence: None,
             effective_from_ms: None,
             effective_to_ms: None,
+            third_token: None,
+            third_token_per_quote: None,
+            fee_rounding_increment: None,
+            minimum_fee: None,
         });
         let registry = FeeRegistry {
             venues: BTreeMap::from([("venue".into(), venue)]),
@@ -707,6 +732,43 @@ mod tests {
             ).unwrap().rate,
             d("0.003")
         );
+    }
+
+    #[test]
+    fn market_override_can_define_its_own_third_token_conversion_and_rounding() {
+        let mut venue = record("0.001");
+        venue.third_token = Some("BNB".into());
+        venue.third_token_per_quote = Some(d("0.01"));
+        venue.market_overrides.insert("BTC/USDT".into(), FeeOverride {
+            taker_rate: Some(d("0.002")),
+            maker_rate: None,
+            fee_currency: Some("third:KCS".into()),
+            verified: true,
+            confidence: None,
+            maker_confidence: None,
+            effective_from_ms: None,
+            effective_to_ms: None,
+            third_token: Some("KCS".into()),
+            third_token_per_quote: Some(d("0.025")),
+            fee_rounding_increment: Some(d("0.0001")),
+            minimum_fee: Some(d("0.0003")),
+        });
+        let registry = FeeRegistry {
+            venues: BTreeMap::from([("venue".into(), venue)]),
+            accounts: BTreeMap::new(),
+        };
+        let policy = registry.resolve_taker_for_account(
+            "venue", "primary", "BTC/USDT", 100, Some(d("1")), None,
+        ).unwrap();
+        assert_eq!(policy.third_token.as_deref(), Some("KCS"));
+        assert_eq!(policy.third_token_per_quote, Some(d("0.025")));
+        assert_eq!(policy.rounding_increment, Some(d("0.0001")));
+        assert_eq!(policy.minimum_fee, Some(d("0.0003")));
+        let charge = calculate_taker_fee(
+            &policy, "BTC", "USDT", "buy", d("1"), d("100"),
+        ).unwrap();
+        assert_eq!(charge.asset, "KCS");
+        assert_eq!(charge.amount, d("0.0003"));
     }
 
     #[test]
