@@ -435,9 +435,11 @@ fn process_v2_catalogue_row(
     let raw = row.get("raw_record").unwrap_or(row);
     let source_file = source.to_string();
     let status = get(row, &["status"]);
-    let is_asset_dataset = [
-        "asset", "currency", "coin", "token",
-    ].iter().any(|part| dataset.contains(part));
+    // The collector uses plural endpoint names such as "currencies" and
+    // "assets". Match the stable stems, not singular whole words.
+    let is_asset_dataset = ["asset", "currenc", "coin", "token"]
+        .iter()
+        .any(|part| dataset.contains(part));
 
     let mut accepted = 0usize;
     let mut rejected = 0usize;
@@ -966,6 +968,25 @@ mod tests {
         assert_eq!(networks.len(), 1);
         assert_eq!(networks.values().next().unwrap().network_name.as_deref(), Some("Bitcoin"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn v2_plural_currency_dataset_is_classified_as_asset_metadata() {
+        let row = serde_json::json!({
+            "exchange": "Gate.io",
+            "dataset": "currencies",
+            "asset_code": "USDT",
+            "asset_name": "Tether",
+            "raw_record": {"currency": "USDT", "name": "Tether"}
+        });
+        let mut assets = BTreeMap::new();
+        let mut networks = BTreeMap::new();
+        let (accepted, rejected) = process_v2_catalogue_row(
+            &row, "catalogue.jsonl", &mut assets, &mut networks
+        );
+        assert_eq!(accepted, 1);
+        assert_eq!(rejected, 0);
+        assert!(assets.contains_key(&("Gate.io".into(), "USDT".into())));
     }
 
     #[test]
