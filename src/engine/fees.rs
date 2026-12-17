@@ -319,6 +319,9 @@ impl FeeRegistry {
         now_ms: i64,
     ) -> Option<FeePolicy> {
         let r = self.venues.get(venue)?;
+        if !r.volume_tiers.is_empty() {
+            return None;
+        }
         let o = r.market_overrides.get(market);
         let rate = o.and_then(|x| x.maker_rate).or(r.maker_rate)?;
         let confidence = if let Some(o) = o.filter(|x| x.maker_rate.is_some()) {
@@ -388,23 +391,34 @@ impl FeeRegistry {
         let r = self.accounts.get(&venue_key).and_then(|accounts| accounts.get(&account_key))
             .or_else(|| self.venues.get(&venue_key))?;
         let o = r.market_overrides.get(market);
-        let mut rate = o.and_then(|x| x.maker_rate).or(r.maker_rate)?;
+        let mut rate = o.and_then(|x| x.maker_rate).or(r.maker_rate);
         let mut confidence = if let Some(o) = o.filter(|x| x.maker_rate.is_some()) {
-            if o.verified { "verified".to_string() } else {
+            if o.verified {
+                "verified".to_string()
+            } else {
                 o.maker_confidence.clone().or_else(|| o.confidence.clone())
                     .unwrap_or_else(|| "unknown".into())
             }
-        } else if r.verified { "verified".to_string() } else { r.confidence.clone() };
+        } else if r.verified {
+            "verified".to_string()
+        } else {
+            r.confidence.clone()
+        };
         if !r.volume_tiers.is_empty() {
             let volume = rolling_30d_quote_volume.filter(|v| *v >= Decimal::ZERO)?;
             let tier = r.volume_tiers.iter()
                 .filter(|tier| tier.min_30d_quote_volume <= volume)
                 .max_by_key(|tier| tier.min_30d_quote_volume)?;
-            rate = tier.maker_rate.or(Some(rate))?;
-            confidence = if tier.verified { "verified".to_string() } else {
-                tier.confidence.clone().unwrap_or_else(|| "unknown".into())
-            };
+            if let Some(tier_rate) = tier.maker_rate {
+                rate = Some(tier_rate);
+                confidence = if tier.verified {
+                    "verified".to_string()
+                } else {
+                    tier.confidence.clone().unwrap_or_else(|| "unknown".into())
+                };
+            }
         }
+        let rate = rate?;
         let verified = confidence == "verified";
         if (!verified && confidence != "estimated") || rate <= -Decimal::ONE || rate >= Decimal::ONE {
             return None;
