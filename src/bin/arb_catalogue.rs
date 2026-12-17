@@ -558,12 +558,23 @@ async fn main() -> Result<()> {
             return Err(error).context("read asset_metadata/raw directory");
         }
     };
-    if has_raw_metadata {
-        println!("Normalising available exchange asset metadata...");
+    let v2_output_dir = root.join("asset_metadata_v2/output");
+    let has_v2_catalogue = match fs::read_dir(&v2_output_dir) {
+        Ok(entries) => entries.filter_map(|entry| entry.ok()).any(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            name.starts_with("exchange_catalogue_") && name.ends_with(".jsonl")
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(error).context("read asset_metadata_v2/output directory");
+        }
+    };
+    if has_raw_metadata || has_v2_catalogue {
+        println!("Normalising available exchange asset metadata (v1 and/or v2)...");
         asset_metadata_normalizer::run(&root)
             .context("normalise collected exchange asset metadata")?;
     } else {
-        println!("No raw exchange asset metadata snapshots found; registry will use existing metadata files only.");
+        println!("No raw v1 or v2 exchange asset metadata snapshots found; registry will use existing metadata files only.");
     }
 
     let registry_status = Command::new("python3")
