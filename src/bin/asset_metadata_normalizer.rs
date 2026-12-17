@@ -537,6 +537,7 @@ fn write_outputs(
     Ok(())
 }
 
+#[allow(dead_code)]
 fn main() -> Result<()> {
     run(Path::new("."))
 }
