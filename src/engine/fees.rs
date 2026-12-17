@@ -535,7 +535,8 @@ pub fn calculate_taker_fee(
                 .ok_or("third-token fee has no token identifier")?;
             let ratio = policy
                 .third_token_per_quote
-                .ok_or("third-token fee has no quote conversion rate")?;
+                .filter(|ratio| *ratio > Decimal::ZERO)
+                .ok_or("third-token fee has no positive quote conversion rate")?;
             let fee = round_fee(notional * policy.rate * ratio, policy.rounding_increment)
                 .max(policy.minimum_fee.unwrap_or(Decimal::ZERO));
             ensure_fee_token_balance(policy, &token, fee)?;
