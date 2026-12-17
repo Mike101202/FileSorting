@@ -22,6 +22,16 @@ SOURCES = [
     ("KuCoin", "kucoin.json", "kucoin"),
     ("Crypto.com", "cryptocom.json", "cryptocom"),
     ("BTC Markets", "btc_markets.json", "btcmarkets"),
+    ("BingX", "bingx_ccxt.json", "ccxt"),
+    ("Bitfinex", "bitfinex_ccxt.json", "ccxt"),
+    ("Bitrue", "bitrue_ccxt.json", "ccxt"),
+    ("Bitvavo", "bitvavo_ccxt.json", "ccxt"),
+    ("LBank", "lbank_ccxt.json", "ccxt"),
+    ("Phemex", "phemex_ccxt.json", "ccxt"),
+    ("Poloniex", "poloniex_ccxt.json", "ccxt"),
+    ("Toobit", "toobit_ccxt.json", "ccxt"),
+    ("Upbit", "upbit_ccxt.json", "ccxt"),
+    ("WhiteBIT", "whitebit_ccxt.json", "ccxt"),
 ]
 
 markets = []
@@ -214,6 +224,32 @@ def extract(exchange, method, data):
                 x.get("status") == "Online", x
             )
         return len(rows)
+
+    if method == "ccxt":
+        # CCXT Rust's Market.raw retains the unified market descriptor returned
+        # by load_markets, including native ID, base/quote, activity, limits,
+        # precision, maker/taker fees and the exchange-specific raw payload.
+        rows = data.get("markets")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("CCXT catalogue has no non-empty markets array")
+        spot_rows = [
+            x for x in rows
+            if isinstance(x, dict)
+            and x.get("spot") is True
+            and str(x.get("type") or "spot").lower() == "spot"
+        ]
+        if not spot_rows:
+            raise ValueError("CCXT catalogue contains no explicitly identified spot markets")
+        for x in spot_rows:
+            active = x.get("active")
+            status = "active" if active is True else (
+                "inactive" if active is False else "unknown"
+            )
+            add_market(
+                exchange, x.get("id"), x.get("base"), x.get("quote"),
+                status, active is True, x
+            )
+        return len(spot_rows)
 
     raise ValueError(f"Unknown extraction method: {method}")
 
