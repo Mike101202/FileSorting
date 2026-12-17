@@ -367,6 +367,66 @@ impl FeeRegistry {
             verified,
         })
     }
+    /// Resolve an account's maker schedule for reconciliation. Maker rates are
+    /// never used to predict executable opportunities; when volume tiers exist,
+    /// the rolling 30-day volume is mandatory just as it is for taker fees.
+    pub fn resolve_maker_research_for_account(
+        &self,
+        venue: &str,
+        account: &str,
+        market: &str,
+        now_ms: i64,
+        rolling_30d_quote_volume: Option<Decimal>,
+    ) -> Option<FeePolicy> {
+        let venue_key = venue.to_ascii_lowercase();
+        let account_key = account.to_ascii_lowercase();
+        let r = self.accounts.get(&venue_key).and_then(|accounts| accounts.get(&account_key))
+            .or_else(|| self.venues.get(&venue_key))?;
+        let o = r.market_overrides.get(market);
+        let mut rate = o.and_then(|x| x.maker_rate).or(r.maker_rate)?;
+        let mut confidence = if let Some(o) = o.filter(|x| x.maker_rate.is_some()) {
+            if o.verified { "verified".to_string() } else {
+                o.maker_confidence.clone().or_else(|| o.confidence.clone())
+                    .unwrap_or_else(|| "unknown".into())
+            }
+        } else if r.verified { "verified".to_string() } else { r.confidence.clone() };
+        if !r.volume_tiers.is_empty() {
+            let volume = rolling_30d_quote_volume.filter(|v| *v >= Decimal::ZERO)?;
+            let tier = r.volume_tiers.iter()
+                .filter(|tier| tier.min_30d_quote_volume <= volume)
+                .max_by_key(|tier| tier.min_30d_quote_volume)?;
+            rate = tier.maker_rate.or(Some(rate))?;
+            confidence = if tier.verified { "verified".to_string() } else {
+                tier.confidence.clone().unwrap_or_else(|| "unknown".into())
+            };
+        }
+        let verified = confidence == "verified";
+        if (!verified && confidence != "estimated") || rate <= -Decimal::ONE || rate >= Decimal::ONE {
+            return None;
+        }
+        let from = o.and_then(|x| x.effective_from_ms).or(r.effective_from_ms);
+        let to = o.and_then(|x| x.effective_to_ms).or(r.effective_to_ms);
+        if from.is_some_and(|t| now_ms < t) || to.is_some_and(|t| now_ms > t) {
+            return None;
+        }
+        let currency = o.and_then(|x| x.fee_currency.clone()).unwrap_or_else(|| r.fee_currency.clone());
+        let third_token = r.third_token.clone().or_else(|| {
+            if currency.to_ascii_lowercase().starts_with("third:") {
+                currency.get(6..).map(str::to_owned)
+            } else { None }
+        });
+        if currency.to_ascii_lowercase().starts_with("third")
+            && (third_token.is_none() || r.third_token_per_quote.is_none()) {
+            return None;
+        }
+        Some(FeePolicy {
+            rate, fee_currency: currency, rounding_increment: r.fee_rounding_increment,
+            minimum_fee: r.minimum_fee, third_token,
+            third_token_per_quote: r.third_token_per_quote, available_fee_token: None,
+            confidence, verified,
+        })
+    }
+
     /// Compatibility for the original top-of-book prototype. The first full simulator
     /// only accepts output-asset fees; other fee currencies must use resolve_taker.
     pub fn verified_taker(&self, venue: &str, now_ms: i64) -> Option<Decimal> {
