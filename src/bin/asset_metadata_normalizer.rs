@@ -640,6 +640,18 @@ mod tests {
             directory.join("exchange_assets_20261217_000000.jsonl"),
             format!("{}\n", serde_json::to_string(&asset).unwrap()),
         ).unwrap();
+        let older_asset = Asset {
+            exchange: "Bitstamp".into(),
+            asset_code: "ETH".into(),
+            name: Some("Ethereum".into()),
+            status: Some("enabled".into()),
+            evidence_records: 1,
+            source_file: "older-prior.json".into(),
+        };
+        fs::write(
+            directory.join("exchange_assets_20261216_000000.jsonl"),
+            format!("{}\n", serde_json::to_string(&older_asset).unwrap()),
+        ).unwrap();
 
         let network = Network {
             exchange: "Bitstamp".into(),
@@ -663,6 +675,8 @@ mod tests {
         merge_previous_for_skipped(&root, &skipped, &mut assets, &mut networks).unwrap();
 
         assert!(assets.contains_key(&("Bitstamp".into(), "BTC".into())));
+        assert!(assets.contains_key(&("Bitstamp".into(), "ETH".into())));
+        assert_eq!(assets.len(), 2);
         assert_eq!(networks.len(), 1);
         assert_eq!(networks.values().next().unwrap().network_name.as_deref(), Some("Bitcoin"));
         fs::remove_dir_all(root).unwrap();
