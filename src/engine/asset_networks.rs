@@ -226,7 +226,35 @@ fn normalised_chain_id(value: &str) -> String {
     }
 }
 
+fn recognised_network_identity(value: &str) -> bool {
+    matches!(
+        normalised_chain_id(value).as_str(),
+        "eip155:1"
+            | "eip155:56"
+            | "eip155:137"
+            | "eip155:42161"
+            | "eip155:8453"
+            | "eip155:43114"
+            | "eip155:10"
+            | "solana"
+            | "tron"
+    ) || value.trim().to_ascii_lowercase().starts_with("eip155:")
+}
+
+fn record_network_is_consistent(record: &AssetNetworkRecord) -> bool {
+    match (record.network.as_deref(), record.chain_id.as_deref()) {
+        (Some(label), Some(chain_id)) if recognised_network_identity(label) => {
+            normalised_chain_id(label) == normalised_chain_id(chain_id)
+        }
+        _ => true,
+    }
+}
+
 fn same_network(source: &AssetNetworkRecord, destination: &AssetNetworkRecord) -> bool {
+    if !record_network_is_consistent(source) || !record_network_is_consistent(destination) {
+        return false;
+    }
+
     match (&source.chain_id, &destination.chain_id) {
         (Some(source_id), Some(destination_id)) => {
             normalised_chain_id(source_id) == normalised_chain_id(destination_id)
@@ -391,6 +419,13 @@ mod tests {
     #[test]
     fn chain_id_mismatch_rejects_same_network_label() {
         assert!(!same_network(&record("ERC20", "1"), &record("ERC20", "56")));
+    }
+
+    #[test]
+    fn conflicting_recognised_label_and_chain_id_reject_transfer() {
+        let source = record("ERC20", "56");
+        let destination = record("BEP20", "56");
+        assert!(!same_network(&source, &destination));
     }
 
     #[test]
