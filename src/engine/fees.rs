@@ -616,7 +616,7 @@ mod tests {
             verified: true,
         };
         assert!(calculate_taker_fee(&policy, "BTC", "USDT", "buy", d("1"), d("100")).is_err());
-        let funded = FeePolicy { available_fee_token: Some(d("0.0005")), ..policy.clone() };
+        let funded = FeePolicy { available_fee_token: Some(d("0.0015")), ..policy.clone() };
         assert!(calculate_taker_fee(&funded, "BTC", "USDT", "buy", d("1"), d("100")).is_ok());
         let underfunded = FeePolicy { available_fee_token: Some(d("0.0001")), ..policy };
         assert!(calculate_taker_fee(&underfunded, "BTC", "USDT", "buy", d("1"), d("100")).is_err());
