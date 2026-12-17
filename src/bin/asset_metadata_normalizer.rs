@@ -398,9 +398,14 @@ fn process_v2_catalogue_row(
     let mut accepted = 0usize;
     let mut rejected = 0usize;
     let mut seen_codes = BTreeSet::new();
-    let asset_code = get(row, &["asset_code"]);
-    let base_asset = get(row, &["base_asset"]);
-    let quote_asset = get(row, &["quote_asset"]);
+    let asset_code = get(row, &["asset_code"])
+        .or_else(|| get(raw, &["asset", "currency", "currencyCode", "coin", "code"]));
+    let base_asset = get(row, &["base_asset"]).or_else(|| {
+        get(raw, &["baseAsset", "baseCurrency", "baseCcy", "baseCoin", "base_coin", "base"])
+    });
+    let quote_asset = get(row, &["quote_asset"]).or_else(|| {
+        get(raw, &["quoteAsset", "quoteCurrency", "quoteCcy", "quoteCoin", "quote_coin", "quote"])
+    });
 
     if is_asset_dataset {
         if let Some(code) = asset_code
