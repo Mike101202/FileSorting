@@ -135,7 +135,7 @@ macro_rules! ccxt_catalogue_loader {
                 .with_context(|| format!("{} CCXT market bootstrap failed", $venue))?;
             let markets: Vec<Value> = exchange.markets().iter()
                 .filter(|market| market.spot)
-                .map(|market| market.raw.clone())
+                .map(|market| Value::from(&market.raw))
                 .collect();
             if markets.is_empty() {
                 bail!("{} CCXT returned no spot markets", $venue);
