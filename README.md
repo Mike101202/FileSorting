@@ -101,7 +101,7 @@ The collector also retrieves Crypto.com public instrument metadata and extracts 
 
 ## Fee registry
 
-`config/fees.json` uses a top-level `venues` map for venue defaults and an optional `accounts` map keyed by venue and the user's local account label. An exact account schedule takes precedence; if none is configured, the venue default is used. Account labels are local configuration identifiers, not exchange account IDs or credentials.
+`config/fees.json` uses a top-level `venues` map for venue defaults and an optional `accounts` map keyed by venue and the user's local account label. An exact account schedule takes precedence for account-aware fill reconciliation; if none is configured, the venue default is used. The current route scanner still uses venue-level defaults because treasury and route selection are not yet isolated by account. Do not assume account-specific rates are applied to route profitability until that account-level inventory integration is completed. Account labels are local configuration identifiers, not exchange account IDs or credentials.
 
 Each schedule supports:
 
