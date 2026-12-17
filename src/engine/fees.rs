@@ -226,51 +226,56 @@ impl FeeRegistry {
         rolling_30d_quote_volume: Option<Decimal>,
         allow_estimated: bool,
     ) -> Option<FeePolicy> {
-        let (rate, currency, confidence, from, to) = if let Some(o) = r.market_overrides.get(market)
-        {
-            let confidence = if o.verified {
-                "verified".to_string()
+        let (mut rate, currency, mut confidence, from, to) =
+            if let Some(o) = r.market_overrides.get(market) {
+                let confidence = if o.taker_rate.is_some() {
+                    if o.verified {
+                        "verified".to_string()
+                    } else {
+                        o.confidence.clone().unwrap_or_else(|| "unknown".into())
+                    }
+                } else if r.verified {
+                    "verified".to_string()
+                } else {
+                    r.confidence.clone()
+                };
+                (
+                    o.taker_rate.or(r.taker_rate),
+                    o.fee_currency.clone().unwrap_or_else(|| r.fee_currency.clone()),
+                    confidence,
+                    o.effective_from_ms.or(r.effective_from_ms),
+                    o.effective_to_ms.or(r.effective_to_ms),
+                )
             } else {
-                o.confidence.clone().unwrap_or_else(|| "unknown".into())
+                let confidence = if r.verified {
+                    "verified".to_string()
+                } else {
+                    r.confidence.clone()
+                };
+                (
+                    r.taker_rate,
+                    r.fee_currency.clone(),
+                    confidence,
+                    r.effective_from_ms,
+                    r.effective_to_ms,
+                )
             };
-            (
-                o.taker_rate.or(r.taker_rate)?,
-                o.fee_currency
-                    .clone()
-                    .unwrap_or_else(|| r.fee_currency.clone()),
-                confidence,
-                o.effective_from_ms.or(r.effective_from_ms),
-                o.effective_to_ms.or(r.effective_to_ms),
-            )
-        } else {
-            let confidence = if r.verified {
-                "verified".to_string()
-            } else {
-                r.confidence.clone()
-            };
-            (
-                r.taker_rate?,
-                r.fee_currency.clone(),
-                confidence,
-                r.effective_from_ms,
-                r.effective_to_ms,
-            )
-        };
-        let mut rate = rate;
-        let mut confidence = confidence;
         let has_market_rate = r.market_overrides.get(market).and_then(|o| o.taker_rate).is_some();
         if !has_market_rate && !r.volume_tiers.is_empty() {
             let volume = rolling_30d_quote_volume.filter(|v| *v >= Decimal::ZERO)?;
             let tier = r.volume_tiers.iter()
                 .filter(|tier| tier.min_30d_quote_volume <= volume)
                 .max_by_key(|tier| tier.min_30d_quote_volume)?;
-            rate = tier.taker_rate.or(Some(rate))?;
-            confidence = if tier.verified {
-                "verified".to_string()
-            } else {
-                tier.confidence.clone().unwrap_or_else(|| "unknown".into())
-            };
+            if let Some(tier_rate) = tier.taker_rate {
+                rate = Some(tier_rate);
+                confidence = if tier.verified {
+                    "verified".to_string()
+                } else {
+                    tier.confidence.clone().unwrap_or_else(|| "unknown".into())
+                };
+            }
         }
+        let rate = rate?;
         let verified = confidence == "verified";
         if (!verified && !(allow_estimated && confidence == "estimated"))
             || rate < Decimal::ZERO
