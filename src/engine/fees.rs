@@ -296,13 +296,13 @@ impl FeeRegistry {
         }
         let market_override = r.market_overrides.get(market);
         let third_token = market_override.and_then(|o| o.third_token.clone())
-            .or_else(|| r.third_token.clone()).or_else(|| {
+            .or_else(|| {
                 if currency.to_ascii_lowercase().starts_with("third:") {
                     currency.get(6..).map(str::to_owned)
                 } else {
                     None
                 }
-            });
+            }).or_else(|| r.third_token.clone());
         let third_token_per_quote = market_override.and_then(|o| o.third_token_per_quote)
             .or(r.third_token_per_quote);
         if currency.to_ascii_lowercase().starts_with("third")
@@ -366,13 +366,13 @@ impl FeeRegistry {
             .and_then(|x| x.fee_currency.clone())
             .unwrap_or_else(|| r.fee_currency.clone());
         let third_token = o.and_then(|x| x.third_token.clone())
-            .or_else(|| r.third_token.clone()).or_else(|| {
+            .or_else(|| {
                 if currency.to_ascii_lowercase().starts_with("third:") {
                     currency.get(6..).map(str::to_owned)
                 } else {
                     None
                 }
-            });
+            }).or_else(|| r.third_token.clone());
         let third_token_per_quote = o.and_then(|x| x.third_token_per_quote)
             .or(r.third_token_per_quote);
         if currency.to_ascii_lowercase().starts_with("third")
@@ -748,7 +748,7 @@ mod tests {
             maker_confidence: None,
             effective_from_ms: None,
             effective_to_ms: None,
-            third_token: Some("KCS".into()),
+            third_token: None,
             third_token_per_quote: Some(d("0.001")),
             fee_rounding_increment: Some(d("0.0001")),
             minimum_fee: Some(d("0.0003")),
