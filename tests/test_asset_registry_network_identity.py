@@ -41,6 +41,14 @@ class AssetRegistryNetworkIdentityTests(unittest.TestCase):
         }
         self.assertIsNone(network_identity(row))
 
+    def test_normalizer_network_code_is_used_as_chain_id(self):
+        row = {"network_code": "1", "network_name": "Ethereum"}
+        self.assertEqual(network_identity(row), "eip155:1")
+
+    def test_normalizer_network_code_conflict_is_rejected(self):
+        row = {"network_code": "56", "network_name": "ERC20"}
+        self.assertIsNone(network_identity(row))
+
 
 if __name__ == "__main__":
     unittest.main()
