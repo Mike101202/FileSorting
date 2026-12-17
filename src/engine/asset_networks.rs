@@ -212,7 +212,7 @@ fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
 fn normalised_chain_id(value: &str) -> String {
     let value = value.trim().to_ascii_lowercase();
     match value.as_str() {
-        "erc20" | "eth" | "ethereum" | "1" => "eip155:1".into(),
+        "erc20" | "eth" | "ethereum" | "ethereum mainnet" | "1" => "eip155:1".into(),
         "bep20" | "bsc" | "bnb smart chain" | "56" => "eip155:56".into(),
         "polygon" | "matic" | "137" => "eip155:137".into(),
         "arbitrum one" | "arb" | "42161" => "eip155:42161".into(),
@@ -263,7 +263,11 @@ fn same_network(source: &AssetNetworkRecord, destination: &AssetNetworkRecord) -
             .network
             .as_deref()
             .zip(destination.network.as_deref())
-            .is_some_and(|(a, b)| a.trim().eq_ignore_ascii_case(b.trim())),
+            .is_some_and(|(a, b)| {
+                recognised_network_identity(a)
+                    && recognised_network_identity(b)
+                    && normalised_chain_id(a) == normalised_chain_id(b)
+            }),
     }
 }
 
@@ -442,6 +446,22 @@ mod tests {
         assert!(same_network(&source, &destination));
         destination.network = Some("BEP20".into());
         assert!(!same_network(&source, &destination));
+    }
+
+    #[test]
+    fn unknown_exact_labels_are_not_verified_transfer_networks() {
+        assert!(!same_network(
+            &record("Mainnet", ""),
+            &record("Mainnet", "")
+        ));
+    }
+
+    #[test]
+    fn ethereum_mainnet_alias_matches_erc20() {
+        assert!(same_network(
+            &record("Ethereum Mainnet", ""),
+            &record("ERC20", "")
+        ));
     }
 
     #[test]
