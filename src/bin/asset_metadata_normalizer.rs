@@ -243,19 +243,24 @@ fn process_rows(
 }
 
 
-fn latest_normalised(root: &Path, prefix: &str) -> Result<Option<String>> {
+fn normalised_files(root: &Path, prefix: &str) -> Result<Vec<String>> {
     let directory = root.join("asset_metadata/normalised");
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error.into()),
     };
-    let mut files: Vec<String> = entries.filter_map(|entry| entry.ok()).filter_map(|entry| {
-        let name = entry.file_name().to_string_lossy().to_string();
-        (name.starts_with(prefix) && name.ends_with(".jsonl")).then_some(name)
-    }).collect();
-    files.sort();
-    Ok(files.pop().map(|name| format!("asset_metadata/normalised/{name}")))
+    let mut files: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            (name.starts_with(prefix) && name.ends_with(".jsonl")).then_some(name)
+        })
+        .collect();
+    files.sort_by(|a, b| b.cmp(a));
+    Ok(files.into_iter()
+        .map(|name| format!("asset_metadata/normalised/{name}"))
+        .collect())
 }
 
 fn merge_previous_for_skipped(
@@ -265,7 +270,7 @@ fn merge_previous_for_skipped(
     networks: &mut BTreeMap<String, Network>,
 ) -> Result<()> {
     if skipped.is_empty() { return Ok(()); }
-    if let Some(path) = latest_normalised(root, "exchange_assets_")? {
+    for path in normalised_files(root, "exchange_assets_")? {
         let content = fs::read_to_string(root.join(&path))?;
         for (index, line) in content.lines().enumerate() {
             if line.trim().is_empty() { continue; }
@@ -276,7 +281,7 @@ fn merge_previous_for_skipped(
             }
         }
     }
-    if let Some(path) = latest_normalised(root, "exchange_networks_")? {
+    for path in normalised_files(root, "exchange_networks_")? {
         let content = fs::read_to_string(root.join(&path))?;
         for (index, line) in content.lines().enumerate() {
             if line.trim().is_empty() { continue; }
