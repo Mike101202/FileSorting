@@ -219,46 +219,6 @@ fn same_network(source: &AssetNetworkRecord, destination: &AssetNetworkRecord) -
 }
 
 impl AssetNetworkRegistry {
-    #[cfg(test)]
-    #[test]
-    fn chain_id_mismatch_rejects_same_network_label() {
-        let source = AssetNetworkRecord {
-            venue: "a".into(), asset_code: "TOKEN".into(), name: None,
-            network: Some("ERC20".into()), chain_id: Some("1".into()),
-            contract_address: None, deposit_enabled: None, withdraw_enabled: None,
-            withdrawal_fee: None, minimum_withdrawal: None, maximum_withdrawal: None,
-            confirmations: None, processing_time_seconds: None,
-        };
-        let destination = AssetNetworkRecord {
-            venue: "b".into(), asset_code: "TOKEN".into(), name: None,
-            network: Some("ERC20".into()), chain_id: Some("56".into()),
-            contract_address: None, deposit_enabled: None, withdraw_enabled: None,
-            withdrawal_fee: None, minimum_withdrawal: None, maximum_withdrawal: None,
-            confirmations: None, processing_time_seconds: None,
-        };
-        assert!(!same_network(&source, &destination));
-    }
-
-    #[cfg(test)]
-    #[test]
-    fn matching_chain_ids_allow_different_network_labels() {
-        let source = AssetNetworkRecord {
-            venue: "a".into(), asset_code: "TOKEN".into(), name: None,
-            network: Some("Ethereum".into()), chain_id: Some("1".into()),
-            contract_address: None, deposit_enabled: None, withdraw_enabled: None,
-            withdrawal_fee: None, minimum_withdrawal: None, maximum_withdrawal: None,
-            confirmations: None, processing_time_seconds: None,
-        };
-        let destination = AssetNetworkRecord {
-            venue: "b".into(), asset_code: "TOKEN".into(), name: None,
-            network: Some("ERC20".into()), chain_id: Some("1".into()),
-            contract_address: None, deposit_enabled: None, withdraw_enabled: None,
-            withdrawal_fee: None, minimum_withdrawal: None, maximum_withdrawal: None,
-            confirmations: None, processing_time_seconds: None,
-        };
-        assert!(same_network(&source, &destination));
-    }
-
     pub fn load_jsonl(path: impl AsRef<Path>) -> Result<Self> {
         let file = File::open(path.as_ref())
             .with_context(|| format!("open asset network metadata {}", path.as_ref().display()))?;
@@ -355,5 +315,49 @@ impl AssetNetworkRegistry {
                 && a.network == b.network
         });
         routes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(network: &str, chain_id: &str) -> AssetNetworkRecord {
+        AssetNetworkRecord {
+            venue: "test".into(),
+            asset_code: "TOKEN".into(),
+            name: None,
+            network: Some(network.into()),
+            chain_id: Some(chain_id.into()),
+            contract_address: None,
+            deposit_enabled: None,
+            withdraw_enabled: None,
+            withdrawal_fee: None,
+            minimum_withdrawal: None,
+            maximum_withdrawal: None,
+            confirmations: None,
+            processing_time_seconds: None,
+        }
+    }
+
+    #[test]
+    fn chain_id_mismatch_rejects_same_network_label() {
+        assert!(!same_network(&record("ERC20", "1"), &record("ERC20", "56")));
+    }
+
+    #[test]
+    fn matching_chain_ids_allow_different_network_labels() {
+        assert!(same_network(&record("Ethereum", "1"), &record("ERC20", "1")));
+    }
+
+    #[test]
+    fn missing_chain_id_falls_back_to_exact_network_label() {
+        let mut source = record("ERC20", "1");
+        let mut destination = record("erc20", "56");
+        source.chain_id = None;
+        destination.chain_id = None;
+        assert!(same_network(&source, &destination));
+        destination.network = Some("BEP20".into());
+        assert!(!same_network(&source, &destination));
     }
 }
