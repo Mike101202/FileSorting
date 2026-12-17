@@ -1041,6 +1041,73 @@ mod tests {
     }
 
     #[test]
+    fn v2_failed_endpoint_falls_back_to_prior_rows_but_successful_endpoint_refreshes() {
+        let root = std::env::temp_dir().join(format!(
+            "asset-normalizer-v2-history-{}-{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let directory = root.join("asset_metadata_v2/output");
+        fs::create_dir_all(&directory).unwrap();
+
+        let current = serde_json::json!({
+            "exchange":"Bitstamp",
+            "dataset":"currencies",
+            "record_key":"USDT",
+            "asset_code":"USDT",
+            "asset_name":"Tether Current",
+            "raw_record":{"currency":"USDT","name":"Tether Current"}
+        });
+        let old_bitstamp = serde_json::json!({
+            "exchange":"Bitstamp",
+            "dataset":"currencies",
+            "record_key":"USDT",
+            "asset_code":"USDT",
+            "asset_name":"Tether Old",
+            "raw_record":{"currency":"USDT","name":"Tether Old"}
+        });
+        let old_gate = serde_json::json!({
+            "exchange":"Gate.io",
+            "dataset":"currencies",
+            "record_key":"USDC",
+            "asset_code":"USDC",
+            "asset_name":"USD Coin",
+            "raw_record":{"currency":"USDC","name":"USD Coin"}
+        });
+        fs::write(
+            directory.join("exchange_catalogue_20261215_210402.jsonl"),
+            format!("{}\n", serde_json::to_string(&current).unwrap()),
+        ).unwrap();
+        fs::write(
+            directory.join("exchange_catalogue_20261214_210402.jsonl"),
+            format!("{}\n{}\n",
+                serde_json::to_string(&old_bitstamp).unwrap(),
+                serde_json::to_string(&old_gate).unwrap()),
+        ).unwrap();
+        fs::write(
+            directory.join("collection_report_20261215_210402.json"),
+            serde_json::to_vec(&serde_json::json!([
+                {"exchange":"Bitstamp","dataset":"currencies","status":"success","records":1},
+                {"exchange":"Gate.io","dataset":"currencies","status":"http_error","records":0}
+            ])).unwrap(),
+        ).unwrap();
+
+        let mut assets = BTreeMap::new();
+        let mut networks = BTreeMap::new();
+        let audit = process_v2_catalogue(&root, &mut assets, &mut networks).unwrap();
+        assert_eq!(
+            assets.get(&("Bitstamp".into(), "USDT".into())).unwrap().name.as_deref(),
+            Some("Tether Current")
+        );
+        assert_eq!(
+            assets.get(&("Gate.io".into(), "USDC".into())).unwrap().name.as_deref(),
+            Some("USD Coin")
+        );
+        assert_eq!(audit["historical_files_checked"].as_u64(), Some(2));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn all_missing_snapshots_do_not_write_empty_replacement_files() {
         let root = std::env::temp_dir().join(format!(
             "asset-normalizer-empty-{}-{}",
