@@ -10,6 +10,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "asset_metadata_normalizer.rs"]
+mod asset_metadata_normalizer;
+
 #[derive(Clone, Copy)]
 enum Pagination {
     None,
@@ -542,6 +545,38 @@ async fn main() -> Result<()> {
             bail!("normalizer reported an error for selected exchange {name}; see normalized_market_data/normalization_report.json");
         }
     }
+    // Feed any previously collected exchange asset metadata into the registry.
+    // This is optional: the market catalogue remains usable when no metadata
+    // snapshots exist or when some exchanges require authenticated access.
+    let raw_metadata_dir = root.join("asset_metadata/raw");
+    let has_raw_metadata = match fs::read_dir(&raw_metadata_dir) {
+        Ok(entries) => entries.filter_map(|entry| entry.ok()).any(|entry| {
+            entry.path().extension().is_some_and(|extension| extension == "json")
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(error).context("read asset_metadata/raw directory");
+        }
+    };
+    let v2_output_dir = root.join("asset_metadata_v2/output");
+    let has_v2_catalogue = match fs::read_dir(&v2_output_dir) {
+        Ok(entries) => entries.filter_map(|entry| entry.ok()).any(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            name.starts_with("exchange_catalogue_") && name.ends_with(".jsonl")
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(error).context("read asset_metadata_v2/output directory");
+        }
+    };
+    if has_raw_metadata || has_v2_catalogue {
+        println!("Normalising available exchange asset metadata (v1 and/or v2)...");
+        asset_metadata_normalizer::run(&root)
+            .context("normalise collected exchange asset metadata")?;
+    } else {
+        println!("No raw v1 or v2 exchange asset metadata snapshots found; registry will use existing metadata files only.");
+    }
+
     let registry_status = Command::new("python3")
         .arg(root.join("build_exchange_asset_registry.py"))
         .current_dir(&root)

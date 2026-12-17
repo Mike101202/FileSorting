@@ -100,8 +100,11 @@ fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
         return None;
     }
     let raw = value.get("raw_record").unwrap_or(&Value::Null);
-    let network =
-        text(value.get("network")).or_else(|| text(first(raw, &["network", "chain", "chainName"])));
+    // The committed metadata normalizer writes network_name/network_code,
+    // while raw collectors may provide network/chainName/chainId fields.
+    let network = text(value.get("network"))
+        .or_else(|| text(value.get("network_name")))
+        .or_else(|| text(first(raw, &["network", "chain", "chainName"])));
     let contract_address = text(value.get("contract_address")).or_else(|| {
         text(first(
             raw,
@@ -109,6 +112,7 @@ fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
         ))
     });
     let chain_id = text(value.get("chain_id"))
+        .or_else(|| text(value.get("network_code")))
         .or_else(|| text(first(raw, &["chain_id", "chainId", "network_id"])));
     let deposit_enabled = status_flag(
         raw,
@@ -205,6 +209,79 @@ fn parse_record(value: &Value) -> Option<AssetNetworkRecord> {
     })
 }
 
+fn normalised_chain_id(value: &str) -> String {
+    let value = value.trim().to_ascii_lowercase();
+    match value.as_str() {
+        "erc20" | "eth" | "ethereum" | "ethereum mainnet" | "1" => "eip155:1".into(),
+        "bep20" | "bsc" | "bnb smart chain" | "56" => "eip155:56".into(),
+        "polygon" | "matic" | "137" => "eip155:137".into(),
+        "arbitrum one" | "arb" | "42161" => "eip155:42161".into(),
+        "base" | "8453" => "eip155:8453".into(),
+        "avaxc" | "avalanche c-chain" | "43114" => "eip155:43114".into(),
+        "optimism" | "10" => "eip155:10".into(),
+        "sol" | "solana" => "solana".into(),
+        "trc20" | "trx" | "tron" => "tron".into(),
+        // Do not assume every numeric network identifier is an EVM chain ID.
+        _ => value,
+    }
+}
+
+fn recognised_network_identity(value: &str) -> bool {
+    matches!(
+        normalised_chain_id(value).as_str(),
+        "eip155:1"
+            | "eip155:56"
+            | "eip155:137"
+            | "eip155:42161"
+            | "eip155:8453"
+            | "eip155:43114"
+            | "eip155:10"
+            | "solana"
+            | "tron"
+    ) || value.trim().to_ascii_lowercase().starts_with("eip155:")
+}
+
+fn usable_chain_identifier(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && (value.chars().all(|character| character.is_ascii_digit())
+            || recognised_network_identity(value)
+            || value.contains(':'))
+}
+
+fn record_network_is_consistent(record: &AssetNetworkRecord) -> bool {
+    match (record.network.as_deref(), record.chain_id.as_deref()) {
+        (Some(label), Some(chain_id)) if recognised_network_identity(label) => {
+            normalised_chain_id(label) == normalised_chain_id(chain_id)
+        }
+        _ => true,
+    }
+}
+
+fn same_network(source: &AssetNetworkRecord, destination: &AssetNetworkRecord) -> bool {
+    if !record_network_is_consistent(source) || !record_network_is_consistent(destination) {
+        return false;
+    }
+
+    match (&source.chain_id, &destination.chain_id) {
+        (Some(source_id), Some(destination_id))
+            if usable_chain_identifier(source_id)
+                && usable_chain_identifier(destination_id) =>
+        {
+            normalised_chain_id(source_id) == normalised_chain_id(destination_id)
+        }
+        _ => source
+            .network
+            .as_deref()
+            .zip(destination.network.as_deref())
+            .is_some_and(|(a, b)| {
+                recognised_network_identity(a)
+                    && recognised_network_identity(b)
+                    && normalised_chain_id(a) == normalised_chain_id(b)
+            }),
+    }
+}
+
 impl AssetNetworkRegistry {
     pub fn load_jsonl(path: impl AsRef<Path>) -> Result<Self> {
         let file = File::open(path.as_ref())
@@ -233,7 +310,15 @@ impl AssetNetworkRegistry {
             if source.withdraw_enabled != Some(true) {
                 continue;
             }
-            let Some(network) = source.network.as_deref().filter(|s| !s.is_empty()) else {
+            // Some venues publish a chain ID without a display network label.
+            // The canonical chain identity is sufficient for matching and route reporting.
+            let network = source
+                .network
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| source.chain_id.as_deref().map(normalised_chain_id));
+            let Some(network) = network else {
                 continue;
             };
             let Some(canonical) = assets.canonical_crypto(&source.venue, &source.asset_code) else {
@@ -258,10 +343,7 @@ impl AssetNetworkRegistry {
             for destination in self.records.iter().filter(|candidate| {
                 candidate.venue != source.venue
                     && candidate.deposit_enabled == Some(true)
-                    && candidate
-                        .network
-                        .as_deref()
-                        .is_some_and(|n| n.eq_ignore_ascii_case(network))
+                    && same_network(source, candidate)
                     && match (&source.contract_address, &candidate.contract_address) {
                         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
                         (None, None) => true,
@@ -280,7 +362,7 @@ impl AssetNetworkRegistry {
                     source_venue: source.venue.clone(),
                     destination_venue: destination.venue.clone(),
                     asset: canonical.into(),
-                    network: network.into(),
+                    network: network.clone(),
                     withdrawal_fee: fee,
                     minimum,
                     maximum,
@@ -305,5 +387,118 @@ impl AssetNetworkRegistry {
                 && a.network == b.network
         });
         routes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(network: &str, chain_id: &str) -> AssetNetworkRecord {
+        AssetNetworkRecord {
+            venue: "test".into(),
+            asset_code: "TOKEN".into(),
+            name: None,
+            network: Some(network.into()),
+            chain_id: (!chain_id.is_empty()).then(|| chain_id.into()),
+            contract_address: None,
+            deposit_enabled: None,
+            withdraw_enabled: None,
+            withdrawal_fee: None,
+            minimum_withdrawal: None,
+            maximum_withdrawal: None,
+            confirmations: None,
+            processing_time_seconds: None,
+        }
+    }
+
+    #[test]
+    fn parses_committed_normalizer_network_schema() {
+        let value = serde_json::json!({
+            "exchange": "Bitget",
+            "asset_code": "USDT",
+            "network_code": "1",
+            "network_name": "Ethereum",
+            "contract_address": "0xabc",
+            "deposit_enabled": "true",
+            "withdraw_enabled": "true"
+        });
+        let parsed = parse_record(&value).unwrap();
+        assert_eq!(parsed.network.as_deref(), Some("Ethereum"));
+        assert_eq!(parsed.chain_id.as_deref(), Some("1"));
+        assert_eq!(parsed.contract_address.as_deref(), Some("0xabc"));
+        assert_eq!(parsed.deposit_enabled, Some(true));
+        assert_eq!(parsed.withdraw_enabled, Some(true));
+    }
+
+    #[test]
+    fn chain_id_mismatch_rejects_same_network_label() {
+        assert!(!same_network(&record("ERC20", "1"), &record("ERC20", "56")));
+    }
+
+    #[test]
+    fn conflicting_recognised_label_and_chain_id_reject_transfer() {
+        let source = record("ERC20", "56");
+        let destination = record("BEP20", "56");
+        assert!(!same_network(&source, &destination));
+    }
+
+    #[test]
+    fn matching_chain_ids_allow_different_network_labels() {
+        assert!(same_network(&record("Ethereum", "1"), &record("ERC20", "1")));
+    }
+
+    #[test]
+    fn missing_chain_id_falls_back_to_exact_network_label() {
+        let mut source = record("ERC20", "1");
+        let mut destination = record("erc20", "56");
+        source.chain_id = None;
+        destination.chain_id = None;
+        assert!(same_network(&source, &destination));
+        destination.network = Some("BEP20".into());
+        assert!(!same_network(&source, &destination));
+    }
+
+    #[test]
+    fn unknown_exact_labels_are_not_verified_transfer_networks() {
+        assert!(!same_network(
+            &record("Mainnet", ""),
+            &record("Mainnet", "")
+        ));
+        assert!(!same_network(
+            &record("Mainnet", "Mainnet"),
+            &record("Mainnet", "Mainnet")
+        ));
+    }
+
+    #[test]
+    fn ethereum_mainnet_alias_matches_erc20() {
+        assert!(same_network(
+            &record("Ethereum Mainnet", ""),
+            &record("ERC20", "")
+        ));
+    }
+
+    #[test]
+    fn numeric_and_caip_chain_ids_match() {
+        assert_eq!(normalised_chain_id("1"), "eip155:1");
+        assert_eq!(normalised_chain_id("eip155:1"), "eip155:1");
+        assert!(same_network(&record("Ethereum", "1"), &record("ERC20", "eip155:1")));
+    }
+
+    #[test]
+    fn unknown_numeric_network_ids_are_not_assumed_to_be_evm() {
+        assert_eq!(normalised_chain_id("9999"), "9999");
+        assert_ne!(normalised_chain_id("9999"), normalised_chain_id("eip155:9999"));
+    }
+
+    #[test]
+    fn chain_id_only_records_can_match_without_network_labels() {
+        let mut source = record("", "1");
+        let mut destination = record("", "eip155:1");
+        source.network = None;
+        destination.network = None;
+        assert!(same_network(&source, &destination));
+        assert_eq!(normalised_chain_id(source.chain_id.as_deref().unwrap()), "eip155:1");
     }
 }

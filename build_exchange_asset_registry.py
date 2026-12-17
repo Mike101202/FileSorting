@@ -60,15 +60,66 @@ def venue_id(value):
 def chain_id(value):
     value = str(value or "").strip().lower()
     aliases = {
-        "erc20": "ethereum", "eth": "ethereum", "ethereum": "ethereum",
-        "bep20": "bsc", "bsc": "bsc", "bnb smart chain": "bsc",
+        "erc20": "eip155:1", "eth": "eip155:1", "ethereum": "eip155:1",
+        "1": "eip155:1", "bep20": "eip155:56", "bsc": "eip155:56",
+        "bnb smart chain": "eip155:56", "56": "eip155:56",
         "sol": "solana", "solana": "solana", "trc20": "tron", "trx": "tron",
-        "polygon": "polygon", "matic": "polygon", "arbitrum one": "arbitrum",
-        "arb": "arbitrum", "base": "base", "avaxc": "avalanche",
-        "avalanche c-chain": "avalanche", "optimism": "optimism",
+        "polygon": "eip155:137", "matic": "eip155:137", "137": "eip155:137",
+        "arbitrum one": "eip155:42161", "arb": "eip155:42161", "42161": "eip155:42161",
+        "base": "eip155:8453", "8453": "eip155:8453",
+        "avaxc": "eip155:43114", "avalanche c-chain": "eip155:43114",
+        "43114": "eip155:43114", "optimism": "eip155:10", "10": "eip155:10",
     }
     return aliases.get(value, value)
 
+
+def network_identity(row):
+    """Resolve network identity conservatively; reject contradictory recognised metadata."""
+    raw = row.get("raw_record") if isinstance(row.get("raw_record"), dict) else {}
+
+    explicit_candidates = [
+        raw.get("chainId"), raw.get("chain_id"), raw.get("network_id"),
+    ]
+    normalised_code = str(row.get("network_code") or "").strip().lower()
+    if normalised_code.isdigit() or normalised_code.startswith("eip155:"):
+        explicit_candidates.append(row.get("network_code"))
+
+    explicit_ids = {
+        chain_id(candidate)
+        for candidate in explicit_candidates
+        if candidate is not None and str(candidate).strip()
+    }
+    if len(explicit_ids) > 1:
+        return None
+    explicit_chain_id = next(iter(explicit_ids), None)
+
+    label_candidates = [
+        row.get("network_name"),
+        raw.get("chainName"), raw.get("networkName"), raw.get("network_name"),
+        raw.get("network"), raw.get("chain"), row.get("network_code"),
+    ]
+    labels = [
+        chain_id(candidate)
+        for candidate in label_candidates
+        if candidate is not None and str(candidate).strip()
+    ]
+
+    recognised = {
+        "eip155:1", "eip155:56", "eip155:137", "eip155:42161",
+        "eip155:8453", "eip155:43114", "eip155:10", "solana", "tron",
+    }
+    recognised_labels = {label for label in labels if label in recognised or label.startswith("eip155:")}
+
+    if explicit_chain_id:
+        if any(label != explicit_chain_id for label in recognised_labels):
+            return None
+        return explicit_chain_id
+
+    if len(recognised_labels) > 1:
+        return None
+    if recognised_labels:
+        return next(iter(recognised_labels))
+    return labels[0] if labels else None
 def normalise_contract(value):
     value = str(value or "").strip()
     if not value or value.lower() in {"none", "null", "0x", "n/a"}:
@@ -173,7 +224,7 @@ def main():
         venue = venue_id(row.get("exchange"))
         code = str(row.get("asset_code") or "").upper()
         contract = normalise_contract(row.get("contract_address"))
-        chain = chain_id(row.get("network_code") or row.get("network_name"))
+        chain = network_identity(row)
         if not venue or not code or not contract or not chain:
             continue
         identity = (chain, contract)
@@ -296,7 +347,7 @@ def main():
             handle.write(json.dumps(row, separators=(",", ":")) + "\n")
 
     audit = {
-        "schema_version": 2,
+        "schema_version": 3,
         "asset_records": len(records),
         "verified_records": sum(1 for row in records if row["identity_verified"]),
         "unresolved_records": len(unresolved),
@@ -309,7 +360,11 @@ def main():
         "records_with_exchange_names": sum(1 for row in records if row["name_source"] == "exchange_metadata"),
         "records_with_reference_display_names": sum(1 for row in records if row["name_source"] == "external_unique_symbol_candidate_display_only"),
         "records_still_without_names": sum(1 for row in records if not row["name"]),
-        "override_source": str(OVERRIDES),
+        "override_source": str(OVERRIDES) if OVERRIDES.exists() else None,
+        "override_file_configured": str(OVERRIDES),
+        "override_file_loaded": OVERRIDES.exists(),
+        "override_records_loaded": len(read_jsonl(OVERRIDES)) if OVERRIDES.exists() else 0,
+        "network_identity_preference": "network name first; raw network fields and chain ID fallback",
         "ticker_equality_used_as_identity_proof": False,
     }
     (OUT / "asset_identity_audit.json").write_text(json.dumps(audit, indent=2) + "\n")
