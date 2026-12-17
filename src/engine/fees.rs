@@ -409,12 +409,13 @@ pub fn calculate_taker_fee(
     if !side.eq_ignore_ascii_case("buy") && !side.eq_ignore_ascii_case("sell") {
         return Err("trade side must be buy or sell".into());
     }
+    let is_buy = side.eq_ignore_ascii_case("buy");
     let notional = qty * price;
     let (asset, basis) = match policy.fee_currency.to_ascii_lowercase().as_str() {
         "base" => (base.to_string(), qty),
         "quote" => (quote.to_string(), notional),
         "input" | "spent" => {
-            if side == "buy" {
+            if is_buy {
                 (quote.to_string(), notional)
             } else {
                 (base.to_string(), qty)
@@ -480,4 +481,179 @@ fn ensure_fee_token_balance(
         ));
     }
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(value: &str) -> Decimal { value.parse().unwrap() }
+
+    fn record(rate: &str) -> FeeRecord {
+        FeeRecord {
+            taker_rate: Some(d(rate)),
+            maker_rate: None,
+            verified: true,
+            confidence: "verified".into(),
+            fee_currency: "quote".into(),
+            account_tier: None,
+            source: Some("test fixture".into()),
+            effective_from_ms: None,
+            effective_to_ms: None,
+            version: None,
+            fee_rounding_increment: None,
+            minimum_fee: None,
+            third_token: None,
+            third_token_per_quote: None,
+            market_overrides: BTreeMap::new(),
+            volume_tiers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn account_schedule_takes_precedence_over_venue_default() {
+        let registry = FeeRegistry {
+            venues: BTreeMap::from([("venue".into(), record("0.002"))]),
+            accounts: BTreeMap::from([(
+                "venue".into(),
+                BTreeMap::from([("primary".into(), record("0.001"))]),
+            )]),
+        };
+        let policy = registry.resolve_taker_for_account(
+            "venue", "primary", "BTC/USDT", 100, None, None
+        ).unwrap();
+        assert_eq!(policy.rate, d("0.001"));
+        let fallback = registry.resolve_taker_for_account(
+            "venue", "secondary", "BTC/USDT", 100, None, None
+        ).unwrap();
+        assert_eq!(fallback.rate, d("0.002"));
+    }
+
+    #[test]
+    fn volume_tier_uses_highest_qualifying_30_day_threshold() {
+        let mut venue = record("0.002");
+        venue.volume_tiers = vec![
+            FeeVolumeTier {
+                min_30d_quote_volume: d("0"),
+                taker_rate: Some(d("0.002")),
+                maker_rate: None,
+                verified: true,
+                confidence: Some("verified".into()),
+            },
+            FeeVolumeTier {
+                min_30d_quote_volume: d("100000"),
+                taker_rate: Some(d("0.001")),
+                maker_rate: None,
+                verified: true,
+                confidence: Some("verified".into()),
+            },
+        ];
+        let registry = FeeRegistry {
+            venues: BTreeMap::from([("venue".into(), venue)]),
+            accounts: BTreeMap::new(),
+        };
+        assert_eq!(
+            registry.resolve_taker_for_account(
+                "venue", "primary", "BTC/USDT", 100, None, Some(d("150000"))
+            ).unwrap().rate,
+            d("0.001")
+        );
+        assert_eq!(
+            registry.resolve_taker_for_account(
+                "venue", "primary", "BTC/USDT", 100, None, Some(d("50000"))
+            ).unwrap().rate,
+            d("0.002")
+        );
+        assert!(registry.resolve_taker_for_account(
+            "venue", "primary", "BTC/USDT", 100, None, None
+        ).is_none());
+    }
+
+    #[test]
+    fn market_override_rate_is_more_specific_than_volume_tier() {
+        let mut venue = record("0.002");
+        venue.volume_tiers = vec![FeeVolumeTier {
+            min_30d_quote_volume: Decimal::ZERO,
+            taker_rate: Some(d("0.001")),
+            maker_rate: None,
+            verified: true,
+            confidence: Some("verified".into()),
+        }];
+        venue.market_overrides.insert("BTC/USDT".into(), FeeOverride {
+            taker_rate: Some(d("0.003")),
+            maker_rate: None,
+            fee_currency: None,
+            verified: true,
+            confidence: None,
+            maker_confidence: None,
+            effective_from_ms: None,
+            effective_to_ms: None,
+        });
+        let registry = FeeRegistry {
+            venues: BTreeMap::from([("venue".into(), venue)]),
+            accounts: BTreeMap::new(),
+        };
+        assert_eq!(
+            registry.resolve_taker_for_account(
+                "venue", "primary", "BTC/USDT", 100, None, Some(d("200000"))
+            ).unwrap().rate,
+            d("0.003")
+        );
+    }
+
+    #[test]
+    fn third_token_fee_requires_known_sufficient_balance() {
+        let policy = FeePolicy {
+            rate: d("0.001"),
+            fee_currency: "third:BNB".into(),
+            rounding_increment: None,
+            minimum_fee: None,
+            third_token: Some("BNB".into()),
+            third_token_per_quote: Some(d("0.01")),
+            available_fee_token: None,
+            confidence: "verified".into(),
+            verified: true,
+        };
+        assert!(calculate_taker_fee(&policy, "BTC", "USDT", "buy", d("1"), d("100")).is_err());
+        let funded = FeePolicy { available_fee_token: Some(d("0.0005")), ..policy.clone() };
+        assert!(calculate_taker_fee(&funded, "BTC", "USDT", "buy", d("1"), d("100")).is_ok());
+        let underfunded = FeePolicy { available_fee_token: Some(d("0.0001")), ..policy };
+        assert!(calculate_taker_fee(&underfunded, "BTC", "USDT", "buy", d("1"), d("100")).is_err());
+    }
+
+    #[test]
+    fn trade_side_is_case_insensitive_and_invalid_inputs_are_rejected() {
+        let policy = FeePolicy {
+            rate: d("0.01"),
+            fee_currency: "input".into(),
+            rounding_increment: None,
+            minimum_fee: None,
+            third_token: None,
+            third_token_per_quote: None,
+            available_fee_token: None,
+            confidence: "verified".into(),
+            verified: true,
+        };
+        assert_eq!(
+            calculate_taker_fee(&policy, "BTC", "USDT", "BUY", d("2"), d("100")).unwrap().asset,
+            "USDT"
+        );
+        assert!(calculate_taker_fee(&policy, "BTC", "USDT", "buy", d("0"), d("100")).is_err());
+        assert!(calculate_taker_fee(&policy, "BTC", "USDT", "hold", d("1"), d("100")).is_err());
+    }
+
+    #[test]
+    fn legacy_venue_map_is_loaded_instead_of_becoming_an_empty_registry() {
+        let path = std::env::temp_dir().join(format!(
+            "arb-fees-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::write(&path, r#"{"venue":{"taker_rate":"0.001","verified":true,"fee_currency":"quote"}}"#).unwrap();
+        let registry = FeeRegistry::load(&path).unwrap();
+        assert!(registry.venues.contains_key("venue"));
+        assert_eq!(registry.venues["venue"].taker_rate, Some(d("0.001")));
+        fs::remove_file(path).unwrap();
+    }
 }
