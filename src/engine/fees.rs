@@ -43,10 +43,28 @@ pub struct FeeRecord {
     pub third_token_per_quote: Option<Decimal>,
     #[serde(default)]
     pub market_overrides: BTreeMap<String, FeeOverride>,
+    #[serde(default)]
+    pub volume_tiers: Vec<FeeVolumeTier>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FeeVolumeTier {
+    /// Rolling 30-day traded quote volume required to qualify for this rate.
+    pub min_30d_quote_volume: Decimal,
+    pub taker_rate: Option<Decimal>,
+    pub maker_rate: Option<Decimal>,
+    pub verified: bool,
+    #[serde(default)]
+    pub confidence: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FeeRegistry {
+    #[serde(default)]
     pub venues: BTreeMap<String, FeeRecord>,
+    /// Account-specific schedules keyed by venue, then the user's local account label.
+    /// Exact account schedules take precedence over venue defaults.
+    #[serde(default)]
+    pub accounts: BTreeMap<String, BTreeMap<String, FeeRecord>>,
 }
 #[derive(Clone, Debug)]
 pub struct FeePolicy {
@@ -127,7 +145,7 @@ impl FeeRegistry {
         now_ms: i64,
         available_fee_token: Option<Decimal>,
     ) -> Option<FeePolicy> {
-        self.resolve_taker_internal(venue, market, now_ms, available_fee_token, false)
+        self.resolve_taker_internal(venue, market, now_ms, available_fee_token, None, false)
     }
     /// Research mode accepts explicitly estimated schedules so candidate
     /// opportunities remain visible. The returned policy carries confidence and
@@ -139,17 +157,70 @@ impl FeeRegistry {
         now_ms: i64,
         available_fee_token: Option<Decimal>,
     ) -> Option<FeePolicy> {
-        self.resolve_taker_internal(venue, market, now_ms, available_fee_token, true)
+        self.resolve_taker_internal(venue, market, now_ms, available_fee_token, None, true)
     }
+    /// Resolve the actual account schedule. If a venue has volume tiers, the
+    /// caller must supply the account's rolling 30-day quote volume; guessing
+    /// a tier would make the route's net return unreliable.
+    pub fn resolve_taker_for_account(
+        &self,
+        venue: &str,
+        account: &str,
+        market: &str,
+        now_ms: i64,
+        available_fee_token: Option<Decimal>,
+        rolling_30d_quote_volume: Option<Decimal>,
+    ) -> Option<FeePolicy> {
+        let record = self.accounts.get(venue).and_then(|accounts| accounts.get(account))
+            .or_else(|| self.venues.get(venue))?;
+        self.resolve_taker_record(
+            record, market, now_ms, available_fee_token,
+            rolling_30d_quote_volume, false,
+        )
+    }
+
+    pub fn resolve_taker_research_for_account(
+        &self,
+        venue: &str,
+        account: &str,
+        market: &str,
+        now_ms: i64,
+        available_fee_token: Option<Decimal>,
+        rolling_30d_quote_volume: Option<Decimal>,
+    ) -> Option<FeePolicy> {
+        let record = self.accounts.get(venue).and_then(|accounts| accounts.get(account))
+            .or_else(|| self.venues.get(venue))?;
+        self.resolve_taker_record(
+            record, market, now_ms, available_fee_token,
+            rolling_30d_quote_volume, true,
+        )
+    }
+
     fn resolve_taker_internal(
         &self,
         venue: &str,
         market: &str,
         now_ms: i64,
         available_fee_token: Option<Decimal>,
+        rolling_30d_quote_volume: Option<Decimal>,
         allow_estimated: bool,
     ) -> Option<FeePolicy> {
         let r = self.venues.get(venue)?;
+        self.resolve_taker_record(
+            r, market, now_ms, available_fee_token,
+            rolling_30d_quote_volume, allow_estimated,
+        )
+    }
+
+    fn resolve_taker_record(
+        &self,
+        r: &FeeRecord,
+        market: &str,
+        now_ms: i64,
+        available_fee_token: Option<Decimal>,
+        rolling_30d_quote_volume: Option<Decimal>,
+        allow_estimated: bool,
+    ) -> Option<FeePolicy> {
         let (rate, currency, confidence, from, to) = if let Some(o) = r.market_overrides.get(market)
         {
             let confidence = if o.verified {
@@ -180,6 +251,20 @@ impl FeeRegistry {
                 r.effective_to_ms,
             )
         };
+        let mut rate = rate;
+        let mut confidence = confidence;
+        if !r.volume_tiers.is_empty() {
+            let volume = rolling_30d_quote_volume.filter(|v| *v >= Decimal::ZERO)?;
+            let tier = r.volume_tiers.iter()
+                .filter(|tier| tier.min_30d_quote_volume <= volume)
+                .max_by_key(|tier| tier.min_30d_quote_volume)?;
+            rate = tier.taker_rate.or(Some(rate))?;
+            confidence = if tier.verified {
+                "verified".to_string()
+            } else {
+                tier.confidence.clone().unwrap_or_else(|| "unknown".into())
+            };
+        }
         let verified = confidence == "verified";
         if (!verified && !(allow_estimated && confidence == "estimated"))
             || rate < Decimal::ZERO
@@ -312,6 +397,12 @@ pub fn calculate_taker_fee(
     if policy.rate < Decimal::ZERO || policy.rate >= Decimal::ONE {
         return Err("invalid fee rate".into());
     }
+    if qty <= Decimal::ZERO || price <= Decimal::ZERO {
+        return Err("trade quantity and price must be positive".into());
+    }
+    if !side.eq_ignore_ascii_case("buy") && !side.eq_ignore_ascii_case("sell") {
+        return Err("trade side must be buy or sell".into());
+    }
     let notional = qty * price;
     let (asset, basis) = match policy.fee_currency.to_ascii_lowercase().as_str() {
         "base" => (base.to_string(), qty),
@@ -340,6 +431,7 @@ pub fn calculate_taker_fee(
                 .ok_or("third-token fee has no quote conversion rate")?;
             let fee = round_fee(notional * policy.rate * ratio, policy.rounding_increment)
                 .max(policy.minimum_fee.unwrap_or(Decimal::ZERO));
+            ensure_fee_token_balance(policy, &token, fee)?;
             return Ok(FeeCharge {
                 asset: token,
                 amount: fee,
@@ -356,6 +448,7 @@ pub fn calculate_taker_fee(
                 .ok_or("third-token fee has no quote conversion rate")?;
             let fee = round_fee(notional * policy.rate * ratio, policy.rounding_increment)
                 .max(policy.minimum_fee.unwrap_or(Decimal::ZERO));
+            ensure_fee_token_balance(policy, &token, fee)?;
             return Ok(FeeCharge {
                 asset: token,
                 amount: fee,
@@ -366,4 +459,19 @@ pub fn calculate_taker_fee(
     let fee = round_fee(basis * policy.rate, policy.rounding_increment)
         .max(policy.minimum_fee.unwrap_or(Decimal::ZERO));
     Ok(FeeCharge { asset, amount: fee })
+}
+
+fn ensure_fee_token_balance(
+    policy: &FeePolicy,
+    token: &str,
+    required: Decimal,
+) -> Result<(), String> {
+    let available = policy.available_fee_token
+        .ok_or_else(|| format!("available balance for fee token {token} is unknown"))?;
+    if available < required {
+        return Err(format!(
+            "insufficient fee token {token}: need {required}, available {available}"
+        ));
+    }
+    Ok(())
 }
