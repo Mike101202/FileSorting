@@ -883,6 +883,78 @@ mod tests {
     }
 
     #[test]
+    fn v2_currency_rows_preserve_chain_ids_and_contract_addresses() {
+        let row = serde_json::json!({
+            "exchange": "Gate.io",
+            "dataset": "currencies",
+            "source_url": "https://example.invalid/currencies",
+            "asset_code": "USDT",
+            "asset_name": "Tether",
+            "raw_record": {
+                "currency": "USDT",
+                "chains": [{
+                    "chain": "ERC20",
+                    "chainId": 1,
+                    "chainName": "Ethereum",
+                    "contractAddress": "0xabc123"
+                }]
+            }
+        });
+        let mut assets = BTreeMap::new();
+        let mut networks = BTreeMap::new();
+        let (accepted, rejected) = process_v2_catalogue_row(
+            &row, "catalogue.jsonl", &mut assets, &mut networks
+        );
+        assert_eq!(accepted, 1);
+        assert_eq!(rejected, 0);
+        assert_eq!(
+            assets.get(&("Gate.io".into(), "USDT".into())).unwrap().name.as_deref(),
+            Some("Tether")
+        );
+        let network = networks.values().next().unwrap();
+        assert_eq!(network.network_code.as_deref(), Some("1"));
+        assert_eq!(network.network_name.as_deref(), Some("Ethereum"));
+        assert_eq!(network.contract_address.as_deref(), Some("0xabc123"));
+    }
+
+    #[test]
+    fn v2_market_rows_add_base_and_quote_assets_not_market_symbol_as_asset() {
+        let row = serde_json::json!({
+            "exchange": "Binance",
+            "dataset": "spot_markets",
+            "asset_code": "BTCUSDT",
+            "base_asset": "BTC",
+            "quote_asset": "USDT",
+            "raw_record": {"symbol":"BTCUSDT","baseAsset":"BTC","quoteAsset":"USDT"}
+        });
+        let mut assets = BTreeMap::new();
+        let mut networks = BTreeMap::new();
+        process_v2_catalogue_row(&row, "catalogue.jsonl", &mut assets, &mut networks);
+        assert!(assets.contains_key(&("Binance".into(), "BTC".into())));
+        assert!(assets.contains_key(&("Binance".into(), "USDT".into())));
+        assert!(!assets.contains_key(&("Binance".into(), "BTCUSDT".into())));
+    }
+
+    #[test]
+    fn v2_product_rows_extract_nested_coinjar_currency_objects() {
+        let row = serde_json::json!({
+            "exchange": "CoinJar",
+            "dataset": "products",
+            "asset_code": "BTC-AUD",
+            "raw_record": {
+                "base_currency": {"iso_code":"BTC","name":"Bitcoin"},
+                "counter_currency": {"iso_code":"AUD","name":"Australian Dollar"}
+            }
+        });
+        let mut assets = BTreeMap::new();
+        let mut networks = BTreeMap::new();
+        process_v2_catalogue_row(&row, "catalogue.jsonl", &mut assets, &mut networks);
+        assert!(assets.contains_key(&("CoinJar".into(), "BTC".into())));
+        assert!(assets.contains_key(&("CoinJar".into(), "AUD".into())));
+        assert!(!assets.contains_key(&("CoinJar".into(), "BTC-AUD".into())));
+    }
+
+    #[test]
     fn all_missing_snapshots_do_not_write_empty_replacement_files() {
         let root = std::env::temp_dir().join(format!(
             "asset-normalizer-empty-{}-{}",
