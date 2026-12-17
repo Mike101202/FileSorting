@@ -727,6 +727,14 @@ mod tests {
         assert!(calculate_taker_fee(&funded, "BTC", "USDT", "buy", d("1"), d("100")).is_ok());
         let underfunded = FeePolicy { available_fee_token: Some(d("0.0001")), ..policy };
         assert!(calculate_taker_fee(&underfunded, "BTC", "USDT", "buy", d("1"), d("100")).is_err());
+        let invalid_ratio = FeePolicy {
+            third_token_per_quote: Some(Decimal::ZERO),
+            available_fee_token: Some(d("1")),
+            ..underfunded
+        };
+        assert!(calculate_taker_fee(
+            &invalid_ratio, "BTC", "USDT", "buy", d("1"), d("100")
+        ).is_err());
     }
 
     #[test]
