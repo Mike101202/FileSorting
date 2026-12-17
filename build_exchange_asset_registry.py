@@ -76,9 +76,13 @@ def chain_id(value):
 def network_identity(row):
     """Use explicit chain IDs first and reject conflicts with recognised network aliases."""
     raw = row.get("raw_record") if isinstance(row.get("raw_record"), dict) else {}
+    explicit_candidates = [raw.get("chainId"), raw.get("chain_id"), raw.get("network_id")]
+    normalised_code = str(row.get("network_code") or "").strip().lower()
+    if normalised_code.isdigit() or normalised_code.startswith("eip155:"):
+        explicit_candidates.append(row.get("network_code"))
     explicit_chain_id = next((
         chain_id(candidate)
-        for candidate in (raw.get("chainId"), raw.get("chain_id"), raw.get("network_id"))
+        for candidate in explicit_candidates
         if candidate is not None and str(candidate).strip()
     ), None)
     network_label = next((
@@ -103,7 +107,12 @@ def network_identity(row):
                 raw.get("network_name"), raw.get("network"), row.get("network_code"),
             ) if candidate is not None and str(candidate).strip()
         ), "")).strip().lower()
-        if raw_label in known_aliases and explicit_chain_id != network_label:
+        label_is_known = (
+            raw_label in known_aliases
+            or raw_label.startswith("eip155:")
+            or raw_label.isdigit()
+        )
+        if label_is_known and explicit_chain_id != network_label:
             return None
         return explicit_chain_id
 
