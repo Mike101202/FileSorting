@@ -221,7 +221,7 @@ fn normalised_chain_id(value: &str) -> String {
         "optimism" | "10" => "eip155:10".into(),
         "sol" | "solana" => "solana".into(),
         "trc20" | "trx" | "tron" => "tron".into(),
-        _ if value.chars().all(|c| c.is_ascii_digit()) => format!("eip155:{value}"),
+        // Do not assume every numeric network identifier is an EVM chain ID.
         _ => value,
     }
 }
@@ -414,6 +414,12 @@ mod tests {
         assert_eq!(normalised_chain_id("1"), "eip155:1");
         assert_eq!(normalised_chain_id("eip155:1"), "eip155:1");
         assert!(same_network(&record("Ethereum", "1"), &record("ERC20", "eip155:1")));
+    }
+
+    #[test]
+    fn unknown_numeric_network_ids_are_not_assumed_to_be_evm() {
+        assert_eq!(normalised_chain_id("9999"), "9999");
+        assert_ne!(normalised_chain_id("9999"), normalised_chain_id("eip155:9999"));
     }
 
     #[test]
