@@ -389,7 +389,7 @@ fn process_v2_catalogue_row(
     };
     let dataset = get(row, &["dataset"]).unwrap_or_default().to_ascii_lowercase();
     let raw = row.get("raw_record").unwrap_or(row);
-    let source_file = get(row, &["source_url"]).unwrap_or_else(|| source.to_string());
+    let source_file = source.to_string();
     let status = get(row, &["status"]);
     let is_asset_dataset = [
         "asset", "currency", "coin", "token",
@@ -397,33 +397,45 @@ fn process_v2_catalogue_row(
 
     let mut accepted = 0usize;
     let mut rejected = 0usize;
+    let mut seen_codes = BTreeSet::new();
     let asset_code = get(row, &["asset_code"]);
     let base_asset = get(row, &["base_asset"]);
     let quote_asset = get(row, &["quote_asset"]);
 
     if is_asset_dataset {
-        if add_asset(
-            assets,
-            &exchange,
-            asset_code.clone(),
-            get(row, &["asset_name"]),
-            status.clone(),
-            &source_file,
-        ).is_some() {
-            accepted += 1;
+        if let Some(code) = asset_code
+            .as_deref()
+            .map(|value| value.trim().to_ascii_uppercase())
+            .filter(|value| !value.is_empty())
+        {
+            seen_codes.insert(code.clone());
+            if add_asset(
+                assets,
+                &exchange,
+                Some(code.clone()),
+                get(row, &["asset_name"]),
+                status.clone(),
+                &source_file,
+            ).is_some() {
+                accepted += 1;
+            } else {
+                rejected += 1;
+            }
+            add_v2_networks_for_asset(networks, &exchange, &code, raw, &source_file);
         } else {
             rejected += 1;
-        }
-        if let Some(code) = asset_code.as_deref() {
-            add_v2_networks_for_asset(networks, &exchange, code, raw, &source_file);
         }
     }
 
     for code in [base_asset, quote_asset].into_iter().flatten() {
+        let code = code.trim().to_ascii_uppercase();
+        if code.is_empty() || !seen_codes.insert(code.clone()) {
+            continue;
+        }
         if add_asset(
             assets,
             &exchange,
-            Some(code.clone()),
+            Some(code),
             None,
             None,
             &source_file,
@@ -444,20 +456,24 @@ fn process_v2_catalogue_row(
         "counterCurrency",
     ] {
         if let Some(currency) = raw.get(key).filter(|value| value.is_object()) {
-            let code = get(currency, &["iso_code", "code", "symbol", "currency", "id"]);
+            let code = get(currency, &["iso_code", "code", "symbol", "currency", "id"])
+                .map(|value| value.trim().to_ascii_uppercase())
+                .filter(|value| !value.is_empty());
             let name = get(currency, &["name", "full_name", "fullName"]);
-            if add_asset(
-                assets,
-                &exchange,
-                code.clone(),
-                name,
-                None,
-                &source_file,
-            ).is_some() {
-                accepted += 1;
-            }
-            if let Some(code) = code.as_deref() {
-                add_v2_networks_for_asset(networks, &exchange, code, currency, &source_file);
+            if let Some(code) = code {
+                if seen_codes.insert(code.clone()) {
+                    if add_asset(
+                        assets,
+                        &exchange,
+                        Some(code.clone()),
+                        name,
+                        None,
+                        &source_file,
+                    ).is_some() {
+                        accepted += 1;
+                    }
+                }
+                add_v2_networks_for_asset(networks, &exchange, &code, currency, &source_file);
             }
         }
     }
