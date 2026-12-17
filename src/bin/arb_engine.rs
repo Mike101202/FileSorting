@@ -977,10 +977,17 @@ fn populate_expected_fill_fee(
     let Some(market) = markets.get(&venue, &fill.market) else {
         return;
     };
+    // Reconciliation is account-aware even though route scanning still uses
+    // venue defaults until the treasury and route graph are account-isolated.
+    // Volume-tier schedules fail closed here until rolling account volume is supplied.
     let policy = if fill.liquidity.eq_ignore_ascii_case("taker") {
-        fees.resolve_taker_research(&venue, &fill.market, fill.received_at_ms, None)
+        fees.resolve_taker_research_for_account(
+            &venue, &fill.account, &fill.market, fill.received_at_ms, None, None,
+        )
     } else if fill.liquidity.eq_ignore_ascii_case("maker") {
-        fees.resolve_maker_research(&venue, &fill.market, fill.received_at_ms)
+        fees.resolve_maker_research_for_account(
+            &venue, &fill.account, &fill.market, fill.received_at_ms, None,
+        )
     } else {
         None
     };
