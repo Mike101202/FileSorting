@@ -5,10 +5,10 @@ use crate::engine::{
     Book, BookHealth, Level, MarketKey,
 };
 use chrono::{DateTime, Utc};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, future::Future, str::FromStr, time::Duration};
+use std::{collections::BTreeMap, future::Future, panic::AssertUnwindSafe, str::FromStr, time::Duration};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
@@ -506,7 +506,7 @@ async fn coinjar_stream(
         .map_err(|e| fault(venue, "connect", e))?;
     let (mut write, mut read) = socket.split();
     let mut ref_id = 1u64;
-    let mut local: BTreeMap<String, (BTreeMap<Decimal, Decimal>, BTreeMap<Decimal, Decimal>)> =
+    let mut local: BTreeMap<String, (BTreeMap<Decimal, Decimal>, BTreeMap<Decimal, Decimal>, bool)> =
         BTreeMap::new();
     for topic in lookup.keys() {
         let msg = json!({"topic":topic,"event":"phx_join","payload":{},"ref":ref_id});
@@ -537,24 +537,44 @@ async fn coinjar_stream(
             let received=Utc::now().timestamp_millis();
             if event=="init"||event=="snapshot"{
              let bids=level_map(&payload["bids"]);let asks=level_map(&payload["asks"]);
+             let complete=!bids.is_empty()&&!asks.is_empty();
              let book=coinjar_book(market,&bids,&asks,received);
-             if let Err(error)=book.validate(2_000,received){return Err(fault(venue,"invalid_snapshot",error));}
-             let complete=!book.bids.is_empty()&&!book.asks.is_empty();
-             if !complete{return Err(fault(venue,"incomplete_snapshot",topic));}
-             local.insert(topic.to_string(),(bids,asks));
-             tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:None,complete,checksum_valid:true,raw_payload:Some(v.clone())}).await
-              .map_err(|e|fault(venue,"event_channel",e))?;
+             // CoinJar can publish a one-sided initial book for an illiquid market.
+             // Keep its local state and wait for the missing side instead of
+             // restarting the entire venue connection.
+             local.insert(topic.to_string(),(bids,asks,complete));
+             if complete {
+              if let Err(error)=book.validate(2_000,received){return Err(fault(venue,"invalid_snapshot",error));}
+              tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:None,complete:true,checksum_valid:true,raw_payload:Some(v.clone())}).await
+               .map_err(|e|fault(venue,"event_channel",e))?;
+             }
             }else if event=="update"{
              let bid_updates=updates(&payload["bids"]);let ask_updates=updates(&payload["asks"]);
-             let Some((local_bids,local_asks))=local.get_mut(topic)else{
+             let Some((local_bids,local_asks,published))=local.get_mut(topic)else{
               return Err(fault(venue,"update_before_snapshot",topic));
              };
              apply_map(local_bids,&bid_updates);apply_map(local_asks,&ask_updates);
              let book=coinjar_book(market,local_bids,local_asks,received);
+             let complete=!book.bids.is_empty()&&!book.asks.is_empty();
+             if !complete {
+              if *published {
+               // Invalidate the previous book until both sides are available again.
+               tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:None,complete:false,checksum_valid:true,raw_payload:Some(v.clone())}).await
+                .map_err(|e|fault(venue,"event_channel",e))?;
+               *published=false;
+              }
+              continue;
+             }
              if let Err(error)=book.validate(2_000,received){return Err(fault(venue,"invalid_delta",error));}
-             tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:None,received_at_ms:received,
-              sequence:None,previous_sequence:None,bids:bid_updates,asks:ask_updates,checksum_valid:true,raw_payload:Some(v.clone())}).await
-              .map_err(|e|fault(venue,"event_channel",e))?;
+             if !*published {
+              tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:None,complete:true,checksum_valid:true,raw_payload:Some(v.clone())}).await
+               .map_err(|e|fault(venue,"event_channel",e))?;
+              *published=true;
+             } else {
+              tx.send(MarketEvent::Delta{market:market.clone(),exchange_ts_ms:None,received_at_ms:received,
+               sequence:None,previous_sequence:None,bids:bid_updates,asks:ask_updates,checksum_valid:true,raw_payload:Some(v.clone())}).await
+               .map_err(|e|fault(venue,"event_channel",e))?;
+             }
             }
            }
            Message::Ping(p)=>write.send(Message::Pong(p)).await.map_err(|e|fault(venue,"pong",e))?,
@@ -1260,14 +1280,18 @@ async fn supervise_native<F, Fut>(
     let mut delay = Duration::from_millis(500);
     loop {
         let started = std::time::Instant::now();
-        let run = runner(subs.clone(), tx.clone());
+        let run = AssertUnwindSafe(runner(subs.clone(), tx.clone())).catch_unwind();
         tokio::pin!(run);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let e = loop {
             tokio::select! {
              result=&mut run=>{
-              break result.err().unwrap_or_else(||fault(&venue,"stream_ended","native feed ended"));
+              break match result {
+               Ok(Ok(()))=>fault(&venue,"stream_ended","native feed ended"),
+               Ok(Err(error))=>error,
+               Err(payload)=>fault(&venue,"task_panic",panic_detail(payload)),
+              };
              }
              _=heartbeat.tick()=>{
               let _=tx.send(MarketEvent::Heartbeat{venue:venue.clone(),received_at_ms:Utc::now().timestamp_millis()}).await;
@@ -1289,6 +1313,16 @@ async fn supervise_native<F, Fut>(
         delay = (delay * 2).min(Duration::from_secs(30));
     }
 }
+fn panic_detail(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "native feed panicked with a non-string payload".into()
+    }
+}
+
 fn mexc_chunk_size() -> usize {
     std::env::var("ARB_FEED_CHUNK_MEXC")
         .ok()
@@ -1302,7 +1336,7 @@ fn native_chunk_size(venue: &str) -> usize {
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|v| (1..=100).contains(v))
-        .unwrap_or(20)
+        .unwrap_or(100)
 }
 pub fn launch_native_feeds(
     markets: &MarketRegistry,
