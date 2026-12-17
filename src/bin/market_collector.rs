@@ -32,8 +32,8 @@ extern "C" fn request_shutdown(_: libc::c_int) {
 #[cfg(unix)]
 fn install_signal_handlers() {
     unsafe {
-        libc::signal(libc::SIGINT, request_shutdown as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, request_shutdown as libc::sighandler_t);
+        libc::signal(libc::SIGINT, request_shutdown as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, request_shutdown as *const () as libc::sighandler_t);
     }
 }
 
