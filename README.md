@@ -24,6 +24,7 @@ See **[docs/RUN_DISCOVERY.md](docs/RUN_DISCOVERY.md)** for the exact preparation
 
 ```bash
 cp -n config/setup.example.json config/setup.json
+python3 scripts/expand_catalogue_setup.py
 cargo run --release --locked --bin arb_catalogue
 bash scripts/run_discovery.sh
 ```
