@@ -28,7 +28,7 @@ cargo run --release --locked --bin arb_catalogue
 bash scripts/run_discovery.sh
 ```
 
-The catalogue step requires public network access and Python 3. It downloads and normalises the 13 catalogue sources in config/setup.json and builds the exchange asset registry. Review the catalogue and asset identity audit before starting collection.
+The catalogue step requires public network access and Python 3. It downloads and normalises the 13 native-API catalogue sources plus ten additional CCXT Rust catalogue sources (23 venues total when all are selected in config/setup.example.json), then builds the exchange asset registry. The ten CCXT sources preserve unified market metadata, raw exchange fields, limits and precision; only explicitly identified spot markets are included, and markets with unknown activity are retained as non-tradable rather than assumed active. Review the catalogue and asset identity audit before starting collection.
 
 The standard run script builds the release collector and enables the ten additional REST discovery pollers by default. To disable REST polling and use the bounded single-symbol WebSocket sample instead:
 
