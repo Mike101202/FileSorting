@@ -241,6 +241,14 @@ fn recognised_network_identity(value: &str) -> bool {
     ) || value.trim().to_ascii_lowercase().starts_with("eip155:")
 }
 
+fn usable_chain_identifier(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && (value.chars().all(|character| character.is_ascii_digit())
+            || recognised_network_identity(value)
+            || value.contains(':'))
+}
+
 fn record_network_is_consistent(record: &AssetNetworkRecord) -> bool {
     match (record.network.as_deref(), record.chain_id.as_deref()) {
         (Some(label), Some(chain_id)) if recognised_network_identity(label) => {
@@ -256,7 +264,10 @@ fn same_network(source: &AssetNetworkRecord, destination: &AssetNetworkRecord) -
     }
 
     match (&source.chain_id, &destination.chain_id) {
-        (Some(source_id), Some(destination_id)) => {
+        (Some(source_id), Some(destination_id))
+            if usable_chain_identifier(source_id)
+                && usable_chain_identifier(destination_id) =>
+        {
             normalised_chain_id(source_id) == normalised_chain_id(destination_id)
         }
         _ => source
@@ -453,6 +464,10 @@ mod tests {
         assert!(!same_network(
             &record("Mainnet", ""),
             &record("Mainnet", "")
+        ));
+        assert!(!same_network(
+            &record("Mainnet", "Mainnet"),
+            &record("Mainnet", "Mainnet")
         ));
     }
 
