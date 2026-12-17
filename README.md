@@ -97,7 +97,11 @@ python3 enrich_asset_names.py
 python3 build_exchange_asset_registry.py
 ```
 
-The collector also retrieves Crypto.com public instrument metadata and extracts spot base/quote currencies; it does not infer wallet networks from trading instruments. Binance capital configuration, Bybit coin/network information, OKX currency configuration and Crypto.com wallet network data require authenticated access. The display-name enrichment compares exchange metadata with CoinPaprika and CoinLore catalogues. A unique symbol/name candidate may fill a missing display label, but it never verifies an asset identity or creates a canonical cross-exchange mapping. Ambiguous symbols remain unassigned. CoinLore reference data is provided by [CoinLore](https://www.coinlore.com/); retain this attribution when redistributing derived catalogue data.
+The normalizer also ingests the JSONL catalogue produced by the local v2 exchange collector when `asset_metadata_v2/output/exchange_catalogue_*.jsonl` is present. It extracts explicit asset/currency rows, market base and quote assets, nested CoinJar currency objects, and available chain/contract fields while retaining the raw exchange record as evidence. The local `exchange_catalogue_collector.rs` source remains a separate local file and is not included in this repository change; the normalizer consumes its documented output format.
+
+Missing v1 source snapshots retain the last-known records for those venues, and empty/unrecognised snapshots are rejected rather than replacing good metadata. Historical normalised snapshots are searched newest-first when recovering skipped venues. The v2 catalogue is additive and does not itself verify canonical asset identity.
+
+The v1 collector also retrieves Crypto.com public instrument metadata and extracts spot base/quote currencies; it does not infer wallet networks from trading instruments. Binance capital configuration, Bybit coin/network information, OKX currency configuration and some wallet network details require authenticated access. The display-name enrichment compares exchange metadata with CoinPaprika and CoinLore catalogues. A unique symbol/name candidate may fill a missing display label, but it never verifies an asset identity or creates a canonical cross-exchange mapping. Ambiguous symbols remain unassigned. CoinLore reference data is provided by [CoinLore](https://www.coinlore.com/); retain this attribution when redistributing derived catalogue data.
 
 ## Fee registry
 
