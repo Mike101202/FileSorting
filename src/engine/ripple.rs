@@ -296,22 +296,29 @@ mod cross_venue_lag_tests {
                 base: "BTC".into(),
                 quote: "USDT".into(),
             },
-            bids: vec![crate::engine::Level { price: Decimal::from(100), amount: Decimal::ONE }],
-            asks: vec![crate::engine::Level { price: Decimal::from(100), amount: Decimal::ONE }],
+            bids: vec![crate::engine::Level {
+                price: "99.99".parse().unwrap(),
+                amount: Decimal::ONE,
+            }],
+            asks: vec![crate::engine::Level {
+                price: "100.01".parse().unwrap(),
+                amount: Decimal::ONE,
+            }],
             received_at_ms: 1_000,
             sequence: Some(1),
             health: crate::engine::BookHealth::Online,
         };
         assert!(detector.on_book(&book, 1_000, &cfg).is_none());
         for (sequence, price) in [(2, "100.10"), (3, "100.20"), (4, "100.30")] {
-            book.bids[0].price = price.parse().unwrap();
-            book.asks[0].price = price.parse().unwrap();
+            let mid: Decimal = price.parse().unwrap();
+            book.bids[0].price = mid - "0.01".parse::<Decimal>().unwrap();
+            book.asks[0].price = mid + "0.01".parse::<Decimal>().unwrap();
             book.received_at_ms += 100;
             book.sequence = Some(sequence);
             assert!(detector.on_book(&book, book.received_at_ms, &cfg).is_none());
         }
-        book.bids[0].price = "100.40".parse().unwrap();
-        book.asks[0].price = "100.40".parse().unwrap();
+        book.bids[0].price = "100.39".parse().unwrap();
+        book.asks[0].price = "100.41".parse().unwrap();
         book.received_at_ms += 100;
         book.sequence = Some(5);
         let shock = detector.on_book(&book, book.received_at_ms, &cfg).unwrap();
