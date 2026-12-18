@@ -314,6 +314,17 @@ mod tests {
         (books, fees, BTreeMap::new(), assets, treasury)
     }
     #[test]
+    fn pair_selector_collects_the_same_canonical_pair_across_venues() {
+        let (books, _fees, _rules, assets, _treasury) = fixture();
+        let selected = books_for_pair(&books, &assets, "BTC", "USDT");
+        assert_eq!(selected.len(), 2);
+        assert_eq!(
+            selected.iter().map(|book| book.market.venue.as_str()).collect::<BTreeSet<_>>(),
+            BTreeSet::from(["buy", "sell"])
+        );
+    }
+
+    #[test]
     fn direct_scan_requires_verified_identity_and_prepositioned_inventory() {
         let (books, fees, rules, assets, treasury) = fixture();
         let found = scan_direct(
