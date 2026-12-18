@@ -525,7 +525,8 @@ mod tests {
             &[first, second], 5, d("10"),
         );
         assert_eq!(routes.len(), 1);
-        assert_eq!(routes[0].trading_legs, 2);
+        assert_eq!(routes[0].pair_opportunities, 2);
+        assert_eq!(routes[0].exchange_orders, 4);
         assert_eq!(routes[0].input_amount, d("100"));
         assert_eq!(routes[0].output_amount, d("113"));
         assert_eq!(routes[0].profit, d("13"));
@@ -555,7 +556,7 @@ mod tests {
         let routes = crate::engine::route::find_linked_inventory_routes(
             &candidates, 5, d("0"),
         );
-        assert!(routes.iter().any(|route| route.trading_legs == 5));
+        assert!(routes.iter().any(|route| route.pair_opportunities == 5 && route.exchange_orders == 10));
     }
 
     #[test]
