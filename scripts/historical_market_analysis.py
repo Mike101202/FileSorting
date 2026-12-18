@@ -138,10 +138,12 @@ def main():
         points.sort(key=lambda x: x[0])
         by_time = defaultdict(list)
         for ts, base, pct, symbol, row in points:
-            # Round into alignment buckets; timestamps remain explicit in output.
             bucket = ts // args.alignment_ms
-            by_time[bucket].append((ts, base, pct, symbol))
-        for bucket, group in by_time.items():
+            # Retain only the latest observation for each market in each bucket.
+            by_time[bucket] = by_time.get(bucket, {})
+            by_time[bucket][symbol] = (ts, base, pct, symbol)
+        for group_map in by_time.values():
+            group = list(group_map.values())
             if len(group) < 2:
                 continue
             for a in range(len(group)):
@@ -178,12 +180,21 @@ def main():
                 if abs(change) >= Decimal("0.10"):
                     reactions.append((cur["ts"], venue, symbol, change))
         reactions.sort()
-        for i, (ts, venue, symbol, change) in enumerate(reactions):
-            for later_ts, later_venue, later_symbol, later_change in reactions[i + 1:]:
-                if later_ts - ts > 60_000:
-                    break
-                if later_venue == venue or (change > 0) != (later_change > 0):
+        # For each reaction, retain only the first same-direction response from
+        # each other venue within 60 seconds; avoids quadratic duplicate output.
+        venue_reactions = defaultdict(list)
+        for reaction in reactions:
+            venue_reactions[reaction[1]].append(reaction)
+        for ts, venue, symbol, change in reactions:
+            for later_venue, candidates in venue_reactions.items():
+                if later_venue == venue:
                     continue
+                first = next((r for r in candidates
+                              if ts < r[0] <= ts + 60_000
+                              and (change > 0) == (r[3] > 0)), None)
+                if first is None:
+                    continue
+                later_ts, _, later_symbol, later_change = first
                 cross_lags.append({
                     "base": base, "quote": quote, "leader_venue": venue,
                     "leader_market": symbol, "leader_change_pct": str(change),
