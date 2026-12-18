@@ -1494,8 +1494,6 @@ fn append_direct_opportunities(
                     rules,
                     assets,
                     treasury,
-                    &base_id,
-                    &quote_id,
                     risk_config.max_book_age_ms,
                     now_ms,
                     risk_config.min_net_return_pct,
