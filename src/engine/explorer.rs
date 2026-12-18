@@ -1,11 +1,9 @@
 //! Explorer: interval-based historical exchange/pair scoring.
 //!
 //! This module screens markets only. It does not select or execute trades.
-//! A positive score rewards the venue offering the strongest executable bid;
-//! a negative score rewards the venue offering the strongest executable ask.
-//! A pair is scored only when the best bid and best ask are on different
-//! venues and their gross gap exceeds the configured minimum cutoff.
-
+//! Positive points reward the venue with the strongest bid; negative points
+//! reward the venue with the strongest ask. A score is awarded only when the
+//! best bid and ask are on different venues and exceed the configured cutoff.
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,173 +11,114 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const EXPLORER_SCORE: i64 = 3;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
-pub struct PairKey {
-    pub base: String,
-    pub quote: String,
-}
-
+pub struct PairKey { pub base: String, pub quote: String }
 impl PairKey {
     pub fn new(base: impl Into<String>, quote: impl Into<String>) -> Self {
         Self { base: base.into().to_ascii_uppercase(), quote: quote.into().to_ascii_uppercase() }
     }
 }
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketObservation {
-    pub venue: String,
-    pub pair: PairKey,
-    pub bid: Decimal,
-    pub ask: Decimal,
+    pub venue: String, pub pair: PairKey, pub bid: Decimal, pub ask: Decimal,
     pub received_at_ms: i64,
 }
-
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct VenueScore {
-    pub positive_points: i64,
-    pub negative_points: i64,
-    pub positive_awards: u64,
-    pub negative_awards: u64,
+    pub positive_points: i64, pub negative_points: i64,
+    pub positive_awards: u64, pub negative_awards: u64,
 }
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PairScore {
-    pub pair: PairKey,
-    pub venue: String,
-    pub positive_points: i64,
-    pub negative_points: i64,
-    pub positive_awards: u64,
-    pub negative_awards: u64,
+    pub pair: PairKey, pub venue: String,
+    pub positive_points: i64, pub negative_points: i64,
+    pub positive_awards: u64, pub negative_awards: u64,
 }
-
 #[derive(Clone, Debug)]
-struct IntervalWinner {
-    positive_venue: String,
-    negative_venue: String,
-    gap_pct: Decimal,
-}
-
+struct IntervalWinner { positive_venue: String, negative_venue: String, gap_pct: Decimal }
 #[derive(Clone, Debug)]
 pub struct ExplorerConfig {
-    /// Length of a scoring interval in milliseconds.
     pub interval_ms: i64,
-    /// Minimum bid/ask gap, expressed as percentage (e.g. 0.20 = 0.20%).
+    /// Minimum bid/ask gap as a percentage (0.20 means 0.20%).
     pub minimum_gap_pct: Decimal,
-    /// Empty means all venues/pairs are accepted.
+    /// Empty sets mean all venues/pairs.
     pub venues: BTreeSet<String>,
     pub pairs: BTreeSet<PairKey>,
 }
-
 impl Default for ExplorerConfig {
     fn default() -> Self {
-        Self {
-            interval_ms: 60_000,
-            minimum_gap_pct: Decimal::ZERO,
-            venues: BTreeSet::new(),
-            pairs: BTreeSet::new(),
-        }
+        Self { interval_ms: 60_000, minimum_gap_pct: Decimal::ZERO,
+            venues: BTreeSet::new(), pairs: BTreeSet::new() }
     }
 }
-
 #[derive(Clone, Debug)]
 pub struct Explorer {
-    config: ExplorerConfig,
-    running: bool,
-    interval_started_ms: Option<i64>,
+    config: ExplorerConfig, running: bool, interval_started_ms: Option<i64>,
     latest: BTreeMap<(PairKey, String), MarketObservation>,
     interval_winners: BTreeMap<PairKey, IntervalWinner>,
     scoreboard: BTreeMap<(PairKey, String), VenueScore>,
 }
-
 impl Explorer {
     pub fn new(config: ExplorerConfig) -> Self {
-        Self {
-            config,
-            running: false,
-            interval_started_ms: None,
-            latest: BTreeMap::new(),
-            interval_winners: BTreeMap::new(),
-            scoreboard: BTreeMap::new(),
-        }
+        Self { config, running: false, interval_started_ms: None,
+            latest: BTreeMap::new(), interval_winners: BTreeMap::new(),
+            scoreboard: BTreeMap::new() }
     }
-
     pub fn start(&mut self, now_ms: i64) {
-        if !self.running {
-            self.running = true;
-            self.interval_started_ms.get_or_insert(now_ms);
-        }
+        if !self.running { self.running = true; self.interval_started_ms.get_or_insert(now_ms); }
     }
-
-    /// Stop scanning without clearing the cumulative scoreboard.
-    pub fn stop(&mut self) {
-        self.running = false;
-    }
-
+    /// Stop scanning without clearing cumulative scores.
+    pub fn stop(&mut self) { self.running = false; }
     pub fn is_running(&self) -> bool { self.running }
-
-    pub fn observe(&mut self, observation: MarketObservation) {
-        if !self.running || !self.accepts(&observation) { return; }
-        if observation.bid <= Decimal::ZERO || observation.ask <= Decimal::ZERO
-            || observation.bid > observation.ask
-        {
-            return;
-        }
-        let key = (observation.pair.clone(), observation.venue.clone());
-        self.latest.insert(key, observation);
-        self.recalculate_pair(&self.latest.keys().next().map(|(p, _)| p.clone()).unwrap_or_else(|| PairKey::new("", "")));
-        // Recalculate the pair just updated (kept separately to avoid scanning all pairs).
-        let pair = self.latest.values().last().map(|o| o.pair.clone());
-        if let Some(pair) = pair { self.recalculate_pair(&pair); }
-    }
-
     fn accepts(&self, o: &MarketObservation) -> bool {
         (self.config.venues.is_empty() || self.config.venues.contains(&o.venue))
             && (self.config.pairs.is_empty() || self.config.pairs.contains(&o.pair))
     }
-
+    pub fn observe(&mut self, observation: MarketObservation) {
+        if !self.running || !self.accepts(&observation) { return; }
+        if observation.bid <= Decimal::ZERO || observation.ask <= Decimal::ZERO
+            || observation.bid > observation.ask { return; }
+        let pair = observation.pair.clone();
+        let key = (pair.clone(), observation.venue.clone());
+        self.latest.insert(key, observation);
+        self.recalculate_pair(&pair);
+    }
     fn recalculate_pair(&mut self, pair: &PairKey) {
         let rows: Vec<&MarketObservation> = self.latest.values()
             .filter(|o| &o.pair == pair).collect();
         if rows.len() < 2 { self.interval_winners.remove(pair); return; }
-
-        let mut best: Option<(String, Decimal, String, Decimal, Decimal)> = None;
+        let mut best: Option<(String, String, Decimal)> = None;
         for bid in &rows {
             for ask in &rows {
                 if bid.venue == ask.venue { continue; }
-                let gap_pct = (bid.bid / ask.ask - Decimal::ONE) * Decimal::from(100);
-                if gap_pct <= Decimal::ZERO { continue; }
-                let replace = best.as_ref().map(|(_, _, _, _, old_gap)| gap_pct > *old_gap).unwrap_or(true);
-                if replace {
-                    best = Some((bid.venue.clone(), bid.bid, ask.venue.clone(), ask.ask, gap_pct));
+                let gap = (bid.bid / ask.ask - Decimal::ONE) * Decimal::from(100);
+                if gap <= Decimal::ZERO { continue; }
+                if best.as_ref().map(|(_, _, old)| gap > *old).unwrap_or(true) {
+                    best = Some((bid.venue.clone(), ask.venue.clone(), gap));
                 }
             }
         }
-        if let Some((positive_venue, _, negative_venue, _, gap_pct)) = best {
+        if let Some((positive_venue, negative_venue, gap_pct)) = best {
             if gap_pct >= self.config.minimum_gap_pct {
                 let replace = self.interval_winners.get(pair)
                     .map(|old| gap_pct > old.gap_pct).unwrap_or(true);
                 if replace {
-                    self.interval_winners.insert(pair.clone(), IntervalWinner {
-                        positive_venue, negative_venue, gap_pct
-                    });
+                    self.interval_winners.insert(pair.clone(),
+                        IntervalWinner { positive_venue, negative_venue, gap_pct });
                 }
             }
         }
     }
-
-    /// Close a scoring interval. Interval market history is discarded;
-    /// cumulative venue/pair scores remain.
+    /// Close an elapsed interval, award at most one +3/-3 pair of points per
+    /// pair, purge interval observations, and retain the cumulative scoreboard.
     pub fn close_interval(&mut self, now_ms: i64) -> bool {
         let Some(started) = self.interval_started_ms else {
-            self.interval_started_ms = Some(now_ms);
-            return false;
+            self.interval_started_ms = Some(now_ms); return false;
         };
         if now_ms.saturating_sub(started) < self.config.interval_ms { return false; }
-
         for (pair, winner) in std::mem::take(&mut self.interval_winners) {
             let positive = self.scoreboard.entry((pair.clone(), winner.positive_venue)).or_default();
             positive.positive_points += EXPLORER_SCORE;
             positive.positive_awards += 1;
-
             let negative = self.scoreboard.entry((pair, winner.negative_venue)).or_default();
             negative.negative_points -= EXPLORER_SCORE;
             negative.negative_awards += 1;
@@ -188,18 +127,13 @@ impl Explorer {
         self.interval_started_ms = Some(now_ms);
         true
     }
-
     pub fn scoreboard(&self) -> Vec<PairScore> {
         self.scoreboard.iter().map(|((pair, venue), score)| PairScore {
-            pair: pair.clone(),
-            venue: venue.clone(),
-            positive_points: score.positive_points,
-            negative_points: score.negative_points,
-            positive_awards: score.positive_awards,
-            negative_awards: score.negative_awards,
+            pair: pair.clone(), venue: venue.clone(),
+            positive_points: score.positive_points, negative_points: score.negative_points,
+            positive_awards: score.positive_awards, negative_awards: score.negative_awards,
         }).collect()
     }
-
     pub fn interval_started_ms(&self) -> Option<i64> { self.interval_started_ms }
 }
 
@@ -207,18 +141,13 @@ impl Explorer {
 mod tests {
     use super::*;
     fn obs(venue: &str, bid: &str, ask: &str, t: i64) -> MarketObservation {
-        MarketObservation {
-            venue: venue.into(), pair: PairKey::new("BTC", "ETH"),
-            bid: bid.parse().unwrap(), ask: ask.parse().unwrap(), received_at_ms: t,
-        }
+        MarketObservation { venue: venue.into(), pair: PairKey::new("BTC", "ETH"),
+            bid: bid.parse().unwrap(), ask: ask.parse().unwrap(), received_at_ms: t }
     }
-
     #[test]
-    fn awards_three_positive_and_three_negative_points_after_interval() {
-        let mut e = Explorer::new(ExplorerConfig {
-            interval_ms: 1_000, minimum_gap_pct: "0.1".parse().unwrap(),
-            ..Default::default()
-        });
+    fn awards_three_positive_and_negative_points_after_interval() {
+        let mut e = Explorer::new(ExplorerConfig { interval_ms: 1_000,
+            minimum_gap_pct: "0.1".parse().unwrap(), ..Default::default() });
         e.start(0);
         e.observe(obs("A", "10.20", "10.30", 10));
         e.observe(obs("B", "10.00", "10.05", 11));
@@ -228,20 +157,16 @@ mod tests {
         assert_eq!(scores.iter().find(|s| s.venue == "A").unwrap().positive_points, 3);
         assert_eq!(scores.iter().find(|s| s.venue == "B").unwrap().negative_points, -3);
     }
-
     #[test]
     fn below_cutoff_does_not_score() {
-        let mut e = Explorer::new(ExplorerConfig {
-            interval_ms: 100, minimum_gap_pct: "1.0".parse().unwrap(),
-            ..Default::default()
-        });
+        let mut e = Explorer::new(ExplorerConfig { interval_ms: 100,
+            minimum_gap_pct: "1.0".parse().unwrap(), ..Default::default() });
         e.start(0);
         e.observe(obs("A", "10.01", "10.02", 1));
         e.observe(obs("B", "10.00", "10.03", 2));
         assert!(e.close_interval(100));
         assert!(e.scoreboard().is_empty());
     }
-
     #[test]
     fn stop_preserves_scores_and_prevents_new_observations() {
         let mut e = Explorer::new(ExplorerConfig { interval_ms: 10, ..Default::default() });
