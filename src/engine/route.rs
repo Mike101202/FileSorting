@@ -189,8 +189,9 @@ fn linked_inventory_edge_profit(
 
 /// Link ranked pair opportunities into venue-to-venue quote-currency cycles.
 /// Negative-return legs are allowed when the complete cycle remains profitable.
-/// Rebalance costs are included per edge; this may conservatively overprice a
-/// route when adjacent edges can reuse quote proceeds without a withdrawal.
+/// Each edge pays the verified base-asset restoration fee; quote proceeds stay
+/// at the sell venue and fund the next edge, returning to the start venue when
+/// the cycle closes. No quote principal is double-counted as a transfer.
 pub fn find_linked_inventory_routes(
     candidates: &[crate::engine::direct::DirectOpportunity],
     max_legs: usize,
