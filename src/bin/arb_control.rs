@@ -110,7 +110,7 @@ impl Controller {
 fn tail_text(path: &Path, max_bytes: usize) -> String {
     let Ok(content) = std::fs::read_to_string(path) else { return String::new() };
     let start = content.len().saturating_sub(max_bytes);
-    content[start..].to_string()
+    String::from_utf8_lossy(&content.as_bytes()[start..]).into_owned()
 }
 
 fn tail_jsonl(path: &Path, limit: usize) -> Vec<serde_json::Value> {
