@@ -46,14 +46,20 @@ impl RippleEngine {
         let ask = book.asks.first()?.price;
         let mid = (bid + ask) / Decimal::from(2);
         let key = (book.market.venue.clone(), book.market.native_symbol.clone());
-        let old = self.previous.insert(key, mid)?;
+        let Some(old) = self.previous.get(&key).copied() else {
+            self.previous.insert(key, mid);
+            return None;
+        };
         if old <= Decimal::ZERO {
+            self.previous.insert(key, mid);
             return None;
         }
         let pct = (mid - old) / old * Decimal::from(100);
         if pct.abs() < cfg.shock_threshold_pct {
+            // Keep the last shock baseline so small consecutive moves accumulate.
             return None;
         }
+        self.previous.insert(key, mid);
         Some(Shock {
             venue: book.market.venue.clone(),
             market: book.market.native_symbol.clone(),
@@ -276,6 +282,49 @@ mod cross_venue_lag_tests {
             received_ts_ms: received,
         }
     }
+    #[test]
+    fn small_book_moves_accumulate_until_the_shock_threshold_is_crossed() {
+        let mut detector = RippleEngine::default();
+        let cfg = RippleConfig {
+            shock_threshold_pct: "0.35".parse().unwrap(),
+            max_book_age_ms: 2_000,
+        };
+        let mut book = Book {
+            market: crate::engine::MarketKey {
+                venue: "venue_a".into(),
+                native_symbol: "BTC/USDT".into(),
+                base: "BTC".into(),
+                quote: "USDT".into(),
+            },
+            bids: vec![crate::engine::Level { price: Decimal::from(100), amount: Decimal::ONE }],
+            asks: vec![crate::engine::Level { price: Decimal::from(100), amount: Decimal::ONE }],
+            received_at_ms: 1_000,
+            sequence: Some(1),
+            health: crate::engine::BookHealth::Online,
+        };
+        assert!(detector.on_book(&book, 1_000, &cfg).is_none());
+        for (sequence, price) in [(2, "100.10"), (3, "100.20"), (4, "100.30")] {
+            book.bids[0].price = price.parse().unwrap();
+            book.asks[0].price = price.parse().unwrap();
+            book.received_at_ms += 100;
+            book.sequence = Some(sequence);
+            assert!(detector.on_book(&book, book.received_at_ms, &cfg).is_none());
+        }
+        book.bids[0].price = "100.40".parse().unwrap();
+        book.asks[0].price = "100.40".parse().unwrap();
+        book.received_at_ms += 100;
+        book.sequence = Some(5);
+        let shock = detector.on_book(&book, book.received_at_ms, &cfg).unwrap();
+        assert!(shock.change_pct > "0.35".parse().unwrap());
+        assert_eq!(shock.previous_mid, Decimal::from(100));
+        assert_eq!(shock.current_mid, "100.40".parse().unwrap());
+        // The baseline resets only after a shock, preventing duplicate emission
+        // for the same cumulative move on the next unchanged update.
+        book.received_at_ms += 100;
+        book.sequence = Some(6);
+        assert!(detector.on_book(&book, book.received_at_ms, &cfg).is_none());
+    }
+
     #[test]
     fn measures_cross_venue_lag_for_btc_stablecoin_leading_markets() {
         let mut study = RippleStudy::default();
