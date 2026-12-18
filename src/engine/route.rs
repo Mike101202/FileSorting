@@ -173,7 +173,8 @@ pub struct LinkedInventoryRoute {
     pub output_amount: Decimal,
     pub profit: Decimal,
     pub net_return_pct: Decimal,
-    pub trading_legs: usize,
+    pub pair_opportunities: usize,
+    pub exchange_orders: usize,
     pub steps: Vec<crate::engine::direct::DirectOpportunity>,
 }
 
@@ -264,7 +265,8 @@ pub fn find_linked_inventory_routes(
                         output_amount: next_amount,
                         profit: next_amount - initial,
                         net_return_pct: pct,
-                        trading_legs: path.len(),
+                        pair_opportunities: path.len(),
+                        exchange_orders: path.len() * 2,
                         steps: path.iter().map(|i| candidates[*i].clone()).collect(),
                     });
                 }
