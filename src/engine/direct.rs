@@ -62,8 +62,30 @@ pub fn scan_pair_direct(
     now_ms: i64,
     min_return_pct: Decimal,
 ) -> Vec<DirectOpportunity> {
+    let mut candidates = scan_pair_direct_candidates(
+        pair_books, fees, rules, assets, transfers, treasury, max_age_ms, now_ms,
+    );
+    candidates.retain(|candidate| {
+        !candidate.route_cost.rebalance_cost_complete || candidate.net_return_pct >= min_return_pct
+    });
+    candidates
+}
+
+/// Return every executable size candidate for a selected pair, including
+/// negative-return legs. The route linker needs those alternatives because a
+/// losing intermediate leg can still belong to a profitable complete cycle.
+pub fn scan_pair_direct_candidates(
+    pair_books: &[Book],
+    fees: &BTreeMap<(String, String), FeePolicy>,
+    rules: &BTreeMap<(String, String), MarketRules>,
+    assets: &AssetRegistry,
+    transfers: &[TransferRoute],
+    treasury: &Treasury,
+    max_age_ms: i64,
+    now_ms: i64,
+) -> Vec<DirectOpportunity> {
     let mut candidates = scan_direct(
-        pair_books, fees, rules, assets, treasury, max_age_ms, now_ms, min_return_pct,
+        pair_books, fees, rules, assets, treasury, max_age_ms, now_ms, Decimal::MIN,
     );
     for candidate in &mut candidates {
         let base_scale = assets
@@ -92,9 +114,6 @@ pub fn scan_pair_direct(
             candidate.net_return_pct = candidate.profit / candidate.quote_cost * Decimal::from(100);
         }
     }
-    candidates.retain(|candidate| {
-        !candidate.route_cost.rebalance_cost_complete || candidate.net_return_pct >= min_return_pct
-    });
     candidates.sort_by(|a, b| {
         b.net_return_pct
             .cmp(&a.net_return_pct)
