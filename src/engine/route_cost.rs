@@ -130,6 +130,56 @@ pub fn summarize_multi_venue_steps(steps: &[MultiVenueRouteStep]) -> RouteCostSu
     summary
 }
 
+/// Price only the base-asset inventory movement needed by a linked cycle.
+/// Quote proceeds remain at the sell venue and fund the next edge, so a quote
+/// withdrawal is not required unless the cycle is broken before it closes.
+pub fn estimate_base_rebalance_cost(
+    transfers: &[crate::engine::transfer::TransferRoute],
+    buy_venue: &str,
+    sell_venue: &str,
+    base_asset: &str,
+    base_quantity: Decimal,
+    base_source_available: Decimal,
+    base_quote_rate: Decimal,
+    base_unit_scale: Decimal,
+    quote_unit_scale: Decimal,
+) -> Result<(Decimal, Decimal), String> {
+    if base_quantity <= Decimal::ZERO
+        || base_source_available <= Decimal::ZERO
+        || base_quote_rate <= Decimal::ZERO
+        || base_unit_scale <= Decimal::ZERO
+        || quote_unit_scale <= Decimal::ZERO
+    {
+        return Err("invalid base rebalance amounts or conversion scales".into());
+    }
+    let mut best: Option<(Decimal, Decimal)> = None;
+    for route in transfers.iter().filter(|route| {
+        route.source_venue == buy_venue
+            && route.destination_venue == sell_venue
+            && route.asset == base_asset
+            && route.enabled
+            && route.verified
+    }) {
+        let requested = base_quantity + route.withdrawal_fee;
+        if requested > base_source_available {
+            continue;
+        }
+        let Ok(simulation) = route.simulate(requested) else {
+            continue;
+        };
+        if simulation.received < base_quantity {
+            continue;
+        }
+        let quote_cost = simulation.fee * base_quote_rate * quote_unit_scale / base_unit_scale;
+        if best.map_or(true, |current| quote_cost < current.0) {
+            best = Some((quote_cost, simulation.fee));
+        }
+    }
+    best.ok_or_else(|| {
+        format!("no feasible verified base rebalance from {buy_venue} to {sell_venue} for {base_asset}")
+    })
+}
+
 /// Estimate the cost of restoring a direct cross-venue trade's inventory
 /// distribution by moving the acquired base asset back to the sell venue and
 /// enough quote asset back to the buy venue. Both transfer routes must be
