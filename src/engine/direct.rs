@@ -7,7 +7,7 @@ use crate::engine::{
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// Select the live books for one canonical asset pair across every venue.
 /// Identity is resolved per venue; matching ticker text alone is never sufficient.
@@ -242,6 +242,7 @@ pub fn scan_direct(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use crate::engine::{
         assets::{AssetClass, AssetMapping},
         fees::FeePolicy,
