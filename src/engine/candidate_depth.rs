@@ -11,6 +11,7 @@ use crate::engine::{
     discovery::PriceDifference,
     execution::{simulate, MarketRules, Side},
     fees::FeeRegistry,
+    market_registry::MarketRegistry,
     Book, BookHealth, Level, MarketKey,
 };
 
@@ -129,6 +130,7 @@ pub async fn verify(
     quote_budget: Decimal,
     max_age_ms: i64,
     fees: &FeeRegistry,
+    markets: &MarketRegistry,
 ) -> anyhow::Result<DepthVerification> {
     if quote_budget <= Decimal::ZERO { anyhow::bail!("quote budget must be positive"); }
     let (buy, sell) = tokio::try_join!(
@@ -171,15 +173,24 @@ pub async fn verify(
     };
     let buy_book = to_book(&buy);
     let sell_book = to_book(&sell);
-    let rules = MarketRules::default();
+    let buy_rules = markets.find_by_assets(
+        &candidate.buy_venue, &candidate.pair.base, &candidate.pair.quote
+    ).map(|m| m.rules.clone()).ok_or_else(|| anyhow::anyhow!(
+        "no catalogue market rules for {} {}", candidate.buy_venue, candidate.buy_symbol
+    ))?;
+    let sell_rules = markets.find_by_assets(
+        &candidate.sell_venue, &candidate.pair.base, &candidate.pair.quote
+    ).map(|m| m.rules.clone()).ok_or_else(|| anyhow::anyhow!(
+        "no catalogue market rules for {} {}", candidate.sell_venue, candidate.sell_symbol
+    ))?;
     let buy_result = simulate(
-        &buy_book, Side::BuyBase, quote_budget, &buy_policy, &rules, max_age_ms, now
+        &buy_book, Side::BuyBase, quote_budget, &buy_policy, &buy_rules, max_age_ms, now
     ).map_err(|e| anyhow::anyhow!("buy-side execution simulation: {e}"))?;
     if buy_result.unfilled_input > Decimal::ZERO {
         anyhow::bail!("buy-side depth cannot consume the configured quote budget");
     }
     let sell_result = simulate(
-        &sell_book, Side::SellBase, buy_result.output_amount, &sell_policy, &rules, max_age_ms, now
+        &sell_book, Side::SellBase, buy_result.output_amount, &sell_policy, &sell_rules, max_age_ms, now
     ).map_err(|e| anyhow::anyhow!("sell-side execution simulation: {e}"))?;
     if sell_result.unfilled_input > Decimal::ZERO {
         anyhow::bail!("sell-side depth cannot liquidate the acquired base quantity");
