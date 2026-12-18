@@ -270,6 +270,43 @@ mod tests {
     }
 
     #[test]
+    fn direct_rebalance_cost_prices_both_verified_transfer_fees() {
+        let mut summary = summarize_conversions(&[conversion("buy", "BTC", "0.001")]);
+        let transfers = vec![
+            crate::engine::transfer::TransferRoute {
+                source_venue: "buy".into(), destination_venue: "sell".into(),
+                asset: "BTC".into(), network: "chain".into(),
+                withdrawal_fee: d("0.001"), minimum: d("0.001"), maximum: None,
+                estimated_seconds: 60, enabled: true, verified: true,
+            },
+            crate::engine::transfer::TransferRoute {
+                source_venue: "sell".into(), destination_venue: "buy".into(),
+                asset: "USDT".into(), network: "chain".into(),
+                withdrawal_fee: d("0.1"), minimum: d("0.1"), maximum: None,
+                estimated_seconds: 60, enabled: true, verified: true,
+            },
+        ];
+        let cost = estimate_direct_rebalance_cost(
+            &mut summary, &transfers, "buy", "sell", "BTC", "USDT",
+            d("0.5"), d("50"), d("55"), d("100"), Decimal::ONE, Decimal::ONE,
+        ).unwrap();
+        assert_eq!(cost, d("0.2"));
+        assert!(summary.rebalance_cost_complete);
+        assert_eq!(summary.estimated_rebalance_cost.unwrap().asset, "USDT");
+    }
+
+    #[test]
+    fn direct_rebalance_cost_requires_both_verified_directions() {
+        let mut summary = summarize_conversions(&[conversion("buy", "BTC", "0.001")]);
+        let error = estimate_direct_rebalance_cost(
+            &mut summary, &[], "buy", "sell", "BTC", "USDT",
+            d("0.5"), d("50"), d("55"), d("100"), Decimal::ONE, Decimal::ONE,
+        );
+        assert!(error.is_err());
+        assert!(!summary.rebalance_cost_complete);
+    }
+
+    #[test]
     fn rebalancing_estimate_is_separate_and_cannot_be_negative() {
         let mut result = summarize_conversions(&[conversion("a", "USDT", "0.01")]);
         assert!(!result.rebalance_cost_complete);
