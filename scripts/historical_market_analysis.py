@@ -185,13 +185,21 @@ def main():
         venue_reactions = defaultdict(list)
         for reaction in reactions:
             venue_reactions[reaction[1]].append(reaction)
+        venue_times = {v: [r[0] for r in rows]
+                       for v, rows in venue_reactions.items()}
         for ts, venue, symbol, change in reactions:
             for later_venue, candidates in venue_reactions.items():
                 if later_venue == venue:
                     continue
-                first = next((r for r in candidates
-                              if ts < r[0] <= ts + 60_000
-                              and (change > 0) == (r[3] > 0)), None)
+                times = venue_times[later_venue]
+                pos = bisect_right(times, ts)
+                first = None
+                while pos < len(candidates) and candidates[pos][0] <= ts + 60_000:
+                    candidate = candidates[pos]
+                    if (change > 0) == (candidate[3] > 0):
+                        first = candidate
+                        break
+                    pos += 1
                 if first is None:
                     continue
                 later_ts, _, later_symbol, later_change = first
