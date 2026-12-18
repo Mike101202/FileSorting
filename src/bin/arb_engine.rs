@@ -1516,7 +1516,7 @@ fn append_direct_opportunities(
                     let count = retained_by_venue_pair
                         .entry((candidate.buy_venue.clone(), candidate.sell_venue.clone()))
                         .or_insert(0);
-                    if *count >= 10 {
+                    if *count >= 5 {
                         false
                     } else {
                         *count += 1;
@@ -1538,6 +1538,16 @@ fn append_direct_opportunities(
                         now_ms.saturating_sub(*updated)
                             <= risk_config.max_book_age_ms.saturating_mul(3)
                     });
+                    while cache.len() > 64 {
+                        let oldest = cache.iter()
+                            .min_by_key(|(_, (updated, _))| *updated)
+                            .map(|(key, _)| key.clone());
+                        if let Some(key) = oldest {
+                            cache.remove(&key);
+                        } else {
+                            break;
+                        }
+                    }
                     let all_candidates: Vec<DirectOpportunity> = cache
                         .values()
                         .flat_map(|(_, candidates)| candidates.iter().cloned())
