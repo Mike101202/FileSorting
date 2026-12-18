@@ -17,7 +17,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use arb14_exchange_sweep::engine::{
     allocation::{select_paper_candidates, AllocationPolicy},
@@ -622,6 +622,7 @@ fn load_trade_control(path: &Path) -> TradeControl {
 
 fn launch_opportunity_monitor(
     journal_path: PathBuf,
+    mut journal_updates: watch::Receiver<u64>,
     assets: AssetRegistry,
     fees: FeeRegistry,
     rules: BTreeMap<(String, String), MarketRules>,
@@ -676,9 +677,10 @@ fn launch_opportunity_monitor(
                 }
             }
         };
-        let mut interval = tokio::time::interval(Duration::from_millis(100));
         loop {
-            interval.tick().await;
+            if journal_updates.changed().await.is_err() {
+                break;
+            }
             let records = match tail.read_new::<JournalEvent>() {
                 Ok(records) => records,
                 Err(error) => {
@@ -856,6 +858,7 @@ fn launch_opportunity_monitor(
 }
 
 fn launch_ripple_monitor(
+    mut journal_updates: watch::Receiver<u64>,
     journal_path: PathBuf,
     assets: AssetRegistry,
     fees: FeeRegistry,
@@ -2190,8 +2193,13 @@ async fn main() -> Result<()> {
         max_inventory_age_ms,
     )?;
 
+    // Notify both analysis tasks immediately after each durable journal batch.
+    // The journal remains the recovery/replay source; monitors no longer poll it.
+    let (journal_update_tx, journal_update_rx) = watch::channel(0u64);
+
     let _opportunity_monitor_task = launch_opportunity_monitor(
         journal_path.clone(),
+        journal_update_rx.clone(),
         assets.clone(),
         fees.clone(),
         rules.clone(),
@@ -2208,6 +2216,7 @@ async fn main() -> Result<()> {
         blocked_markets.clone(),
     )?;
     let _ripple_monitor_task = launch_ripple_monitor(
+        journal_update_rx.clone(),
         journal_path.clone(),
         assets.clone(),
         fees.clone(),
@@ -2266,6 +2275,7 @@ async fn main() -> Result<()> {
             .map(|(event, ingest_ns)| journal_event(event, *ingest_ns))
             .collect::<Result<Vec<_>>>()?;
         journal.append_batch(&journal_events)?;
+        journal_update_tx.send_modify(|version| *version = version.wrapping_add(1));
         for (event, _) in batch {
             match event {
                 MarketEvent::Snapshot {
