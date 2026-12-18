@@ -409,7 +409,7 @@ mod tests {
         assets.insert(mapping("other", "USDT", AssetClass::Stablecoin));
         let pair_books = books_for_pair(&books, &assets, "BTC", "USDT");
         let found = scan_pair_direct(
-            &pair_books, &fees, &rules, &assets, &treasury, 2_000, 10_000, d("0")
+            &pair_books, &fees, &rules, &assets, &[], &treasury, 2_000, 10_000, d("0")
         );
         assert!(found.len() > 1);
         assert!(found.iter().all(|candidate| candidate.base == "BTC" && candidate.quote == "USDT"));
