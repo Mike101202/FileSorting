@@ -2345,18 +2345,20 @@ async fn main() -> Result<()> {
         .ok().and_then(|v| v.parse::<i64>().ok())
         .filter(|v| (250..=10_000).contains(v)).unwrap_or(2_000);
     let (depth_tx, mut depth_rx) = mpsc::channel::<PriceDifference>(128);
+    let depth_fees = fees.clone();
     tokio::spawn(async move {
         // One candidate at a time prevents a burst of noisy ticker spreads
         // from creating an unbounded REST request storm. Each candidate's
         // buy and sell books are fetched concurrently.
         while let Some(candidate) = depth_rx.recv().await {
-            match verify_candidate_depth(candidate, depth_quote_budget, max_depth_age_ms).await {
+            match verify_candidate_depth(candidate, depth_quote_budget, max_depth_age_ms, &depth_fees).await {
                 Ok(result) => eprintln!(
-                    "DEPTH_VERIFIED pair={}/{} buy={} sell={} quote_spent={} base_qty={} quote_received={} gross_profit={} gross_profit_pct={} buy_book_age_ms={} sell_book_age_ms={} FEES_NOT_INCLUDED",
+                    "DEPTH_VERIFIED pair={}/{} buy={} sell={} quote_spent={} base_qty={} quote_received={} net_profit={} net_profit_pct={} buy_fee_confidence={} sell_fee_confidence={} fees_verified={} buy_book_age_ms={} sell_book_age_ms=",
                     result.candidate.pair.base, result.candidate.pair.quote,
                     result.candidate.buy_venue, result.candidate.sell_venue,
                     result.quote_spent, result.base_quantity, result.quote_received,
-                    result.gross_profit, result.gross_profit_pct,
+                    result.net_profit, result.net_profit_pct,
+                    result.buy_fee_confidence, result.sell_fee_confidence, result.fees_verified,
                     result.buy_book_age_ms, result.sell_book_age_ms
                 ),
                 Err(error) => eprintln!(
