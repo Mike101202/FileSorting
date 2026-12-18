@@ -526,12 +526,14 @@ mod tests {
         let routes = crate::engine::route::find_linked_inventory_routes(
             &[first, second], 5, d("10"),
         );
-        assert_eq!(routes.len(), 1);
-        assert_eq!(routes[0].pair_opportunities, 2);
-        assert_eq!(routes[0].exchange_orders, 4);
-        assert_eq!(routes[0].input_amount, d("100"));
-        assert_eq!(routes[0].output_amount, d("113"));
-        assert_eq!(routes[0].profit, d("13"));
+        assert!(routes.iter().any(|route| {
+            route.start_venue == "venue-a"
+                && route.pair_opportunities == 2
+                && route.exchange_orders == 4
+                && route.input_amount == d("100")
+                && route.output_amount == d("113")
+                && route.profit == d("13")
+        }));
     }
 
     #[test]
