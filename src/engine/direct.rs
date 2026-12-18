@@ -2,7 +2,7 @@ use crate::engine::{
     assets::AssetRegistry,
     execution::{simulate, Conversion, MarketRules, Side},
     fees::FeePolicy,
-    route_cost::{estimate_direct_rebalance_cost, summarize_conversions, RouteCostSummary},
+    route_cost::{estimate_base_rebalance_cost, estimate_direct_rebalance_cost, summarize_conversions, RouteCostSummary},
     transfer::TransferRoute,
     treasury::Treasury,
     Book,
@@ -42,6 +42,8 @@ pub struct DirectOpportunity {
     pub quote_proceeds: Decimal,
     pub profit: Decimal,
     pub net_return_pct: Decimal,
+    pub base_rebalance_cost_quote: Option<Decimal>,
+    pub base_rebalance_cost_complete: bool,
     /// Trading fees are itemised; false rebalance completeness means the
     /// displayed return is not yet a fully rebalanced portfolio return.
     pub route_cost: RouteCostSummary,
@@ -96,6 +98,24 @@ pub fn scan_pair_direct_candidates(
             .get(&candidate.buy_venue, &candidate.buy.input_asset)
             .map(|mapping| mapping.unit_scale)
             .unwrap_or(Decimal::ONE);
+        let base_source_available = (treasury.available(
+            &candidate.buy_venue,
+            &candidate.buy.output_asset,
+        ) + candidate.buy.output_amount) * base_scale;
+        if let Ok((base_cost, _base_fee)) = estimate_base_rebalance_cost(
+            transfers,
+            &candidate.buy_venue,
+            &candidate.sell_venue,
+            &candidate.base,
+            candidate.base_quantity,
+            base_source_available,
+            candidate.buy.vwap,
+            base_scale,
+            quote_scale,
+        ) {
+            candidate.base_rebalance_cost_quote = Some(base_cost);
+            candidate.base_rebalance_cost_complete = true;
+        }
         if let Ok(rebalance_cost) = estimate_direct_rebalance_cost(
             &mut candidate.route_cost,
             transfers,
@@ -104,8 +124,7 @@ pub fn scan_pair_direct_candidates(
             &candidate.base,
             &candidate.quote,
             candidate.base_quantity,
-            (treasury.available(&candidate.buy_venue, &candidate.buy.output_asset)
-                + candidate.buy.output_amount) * base_scale,
+            base_source_available,
             candidate.quote_cost,
             candidate.quote_proceeds,
             candidate.buy.vwap,
@@ -281,7 +300,10 @@ pub fn scan_direct(
                         sell_venue: sell_book.market.venue.clone(),
                         base_quantity: sell.filled_base * sell_base_scale,
                         quote_cost: cost, quote_proceeds: proceeds, profit,
-                        net_return_pct: pct, route_cost, buy, sell,
+                        net_return_pct: pct,
+                        base_rebalance_cost_quote: None,
+                        base_rebalance_cost_complete: false,
+                        route_cost, buy, sell,
                     });
                 }
             }
@@ -485,7 +507,8 @@ mod tests {
         first.quote_cost = d("100");
         first.profit = d("-2");
         first.net_return_pct = d("-2");
-        first.route_cost.rebalance_cost_complete = true;
+        first.base_rebalance_cost_quote = Some(d("0"));
+        first.base_rebalance_cost_complete = true;
 
         let mut second = first.clone();
         second.buy_venue = "venue-b".into();
@@ -520,7 +543,8 @@ mod tests {
             candidate.quote_cost = d("100");
             candidate.profit = d("1");
             candidate.net_return_pct = d("1");
-            candidate.route_cost.rebalance_cost_complete = true;
+            candidate.base_rebalance_cost_quote = Some(d("0"));
+            candidate.base_rebalance_cost_complete = true;
             candidates.push(candidate);
         }
         let routes = crate::engine::route::find_linked_inventory_routes(
