@@ -188,7 +188,7 @@ pub fn estimate_direct_rebalance_cost(
                 continue;
             }
             let total = base_fee_in_quote + quote_transfer.fee;
-            if best_cost.is_none_or(|current| total < current) {
+            if best_cost.map_or(true, |current| total < current) {
                 best_cost = Some(total);
             }
         }
