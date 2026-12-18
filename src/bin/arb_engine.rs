@@ -870,9 +870,10 @@ fn launch_ripple_monitor(
         let mut books = BookStore::default();
         let mut detector = RippleEngine::default();
         let mut study = RippleStudy::default();
-        let mut interval = tokio::time::interval(Duration::from_millis(100));
         loop {
-            interval.tick().await;
+            if journal_updates.changed().await.is_err() {
+                break;
+            }
             let records = match tail.read_new::<JournalEvent>() {
                 Ok(records) => records,
                 Err(error) => {
