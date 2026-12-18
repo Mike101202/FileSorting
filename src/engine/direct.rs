@@ -2,7 +2,8 @@ use crate::engine::{
     assets::AssetRegistry,
     execution::{simulate, Conversion, MarketRules, Side},
     fees::FeePolicy,
-    route_cost::{summarize_conversions, RouteCostSummary},
+    route_cost::{estimate_direct_rebalance_cost, summarize_conversions, RouteCostSummary},
+    transfer::TransferRoute,
     treasury::Treasury,
     Book,
 };
@@ -55,21 +56,51 @@ pub fn scan_pair_direct(
     fees: &BTreeMap<(String, String), FeePolicy>,
     rules: &BTreeMap<(String, String), MarketRules>,
     assets: &AssetRegistry,
+    transfers: &[TransferRoute],
     treasury: &Treasury,
     max_age_ms: i64,
     now_ms: i64,
     min_return_pct: Decimal,
 ) -> Vec<DirectOpportunity> {
-    scan_direct(
-        pair_books,
-        fees,
-        rules,
-        assets,
-        treasury,
-        max_age_ms,
-        now_ms,
-        min_return_pct,
-    )
+    let mut candidates = scan_direct(
+        pair_books, fees, rules, assets, treasury, max_age_ms, now_ms, min_return_pct,
+    );
+    for candidate in &mut candidates {
+        let base_scale = assets
+            .get(&candidate.buy_venue, &candidate.buy.output_asset)
+            .map(|mapping| mapping.unit_scale)
+            .unwrap_or(Decimal::ONE);
+        let quote_scale = assets
+            .get(&candidate.buy_venue, &candidate.buy.input_asset)
+            .map(|mapping| mapping.unit_scale)
+            .unwrap_or(Decimal::ONE);
+        if let Ok(rebalance_cost) = estimate_direct_rebalance_cost(
+            &mut candidate.route_cost,
+            transfers,
+            &candidate.buy_venue,
+            &candidate.sell_venue,
+            &candidate.base,
+            &candidate.quote,
+            candidate.base_quantity,
+            candidate.quote_cost,
+            candidate.quote_proceeds,
+            candidate.buy.vwap,
+            base_scale,
+            quote_scale,
+        ) {
+            candidate.profit -= rebalance_cost;
+            candidate.net_return_pct = candidate.profit / candidate.quote_cost * Decimal::from(100);
+        }
+    }
+    candidates.retain(|candidate| {
+        !candidate.route_cost.rebalance_cost_complete || candidate.net_return_pct >= min_return_pct
+    });
+    candidates.sort_by(|a, b| {
+        b.net_return_pct
+            .cmp(&a.net_return_pct)
+            .then_with(|| b.profit.cmp(&a.profit))
+    });
+    candidates
 }
 
 pub fn scan_direct(
