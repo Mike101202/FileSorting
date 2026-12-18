@@ -42,7 +42,9 @@ pub struct DirectOpportunity {
     pub quote_proceeds: Decimal,
     pub profit: Decimal,
     pub net_return_pct: Decimal,
+    #[serde(default)]
     pub base_rebalance_cost_quote: Option<Decimal>,
+    #[serde(default)]
     pub base_rebalance_cost_complete: bool,
     /// Trading fees are itemised; false rebalance completeness means the
     /// displayed return is not yet a fully rebalanced portfolio return.
