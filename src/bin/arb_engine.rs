@@ -25,6 +25,8 @@ use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
+    ccxt_ticker_feed::launch_ccxt_ticker_feeds,
+    discovery::{PairKey, PriceIndex, TickerQuote},
     direct::{books_for_pair, scan_direct, scan_pair_direct_candidates, DirectOpportunity},
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
@@ -2324,13 +2326,60 @@ async fn main() -> Result<()> {
         response_path,
     )?;
 
-    let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
+    // Broad discovery uses compact ticker streams. Full depth feeds are
+    // deliberately opt-in: depth belongs to candidate verification, not the
+    // market-wide discovery layer.
+    let (ticker_tx, mut ticker_rx) = mpsc::channel::<TickerQuote>(50_000);
+    let ticker_tasks = launch_ccxt_ticker_feeds(&markets, &feed_assets, ticker_tx);
+    let min_spread = env::var("ARB_MIN_GROSS_SPREAD_PCT")
+        .ok().and_then(|v| Decimal::from_str(&v).ok())
+        .filter(|v| *v >= Decimal::ZERO).unwrap_or(Decimal::new(15, 2));
+    let max_ticker_age_ms = env::var("ARB_TICKER_MAX_AGE_MS")
+        .ok().and_then(|v| v.parse::<i64>().ok())
+        .filter(|v| (250..=60_000).contains(v)).unwrap_or(3_000);
+    tokio::spawn(async move {
+        let mut prices = PriceIndex::default();
+        let mut last_reported: BTreeMap<(PairKey, String, String), Decimal> = BTreeMap::new();
+        while let Some(quote) = ticker_rx.recv().await {
+            let now = Utc::now().timestamp_millis();
+            prices.retain_fresh(now, max_ticker_age_ms);
+            if let Err(error) = prices.update(quote, now, max_ticker_age_ms) {
+                eprintln!("TICKER_REJECTED {error}");
+                continue;
+            }
+            for candidate in prices.candidates(now, max_ticker_age_ms, min_spread) {
+                let key = (candidate.pair.clone(), candidate.buy_venue.clone(), candidate.sell_venue.clone());
+                let changed = last_reported.get(&key)
+                    .map(|old| (candidate.gross_spread_pct - *old).abs() >= Decimal::new(5, 2))
+                    .unwrap_or(true);
+                if changed {
+                    eprintln!(
+                        "PRICE_DIFFERENCE pair={}/{} buy={} ask={} sell={} bid={} gross_spread_pct={} (depth/fees/inventory NOT yet verified)",
+                        candidate.pair.base, candidate.pair.quote,
+                        candidate.buy_venue, candidate.buy_ask,
+                        candidate.sell_venue, candidate.sell_bid,
+                        candidate.gross_spread_pct
+                    );
+                    last_reported.insert(key, candidate.gross_spread_pct);
+                }
+            }
+        }
+    });
 
-    // Independent venue tasks: a failure or reconnect at one exchange does not
-    // stop the other feeds. Each adapter owns its own connection lifecycle.
-    let ccxt_tasks = launch_ccxt_feeds(&markets, &feed_assets, tx.clone());
-    let native_tasks = launch_native_feeds(&markets, &feed_assets, tx.clone());
-    let ccxt_pro_tasks = launch_ccxt_pro_single_symbol_feeds(&markets, &feed_assets, tx.clone());
+    // Legacy full-book feeds are retained for controlled testing, but are
+    // not started by default. Set ARB_ENABLE_BOOK_FEEDS=1 to opt in.
+    let book_feeds_enabled = env::var("ARB_ENABLE_BOOK_FEEDS").as_deref() == Ok("1");
+    let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
+    let (ccxt_tasks, native_tasks, ccxt_pro_tasks) = if book_feeds_enabled {
+        (
+            launch_ccxt_feeds(&markets, &feed_assets, tx.clone()),
+            launch_native_feeds(&markets, &feed_assets, tx.clone()),
+            launch_ccxt_pro_single_symbol_feeds(&markets, &feed_assets, tx.clone()),
+        )
+    } else {
+        eprintln!("BOOK_FEEDS_DISABLED broad discovery is ticker-only; candidate depth verification is not yet wired.");
+        (Vec::new(), Vec::new(), Vec::new())
+    };
     drop(tx);
 
     let subscriptions: usize = arb14_exchange_sweep::engine::planned_venues()
@@ -2339,7 +2388,7 @@ async fn main() -> Result<()> {
         .sum();
     eprintln!(
         "ARB engine started: {} market records, {} non-fiat crypto/crypto subscriptions, {} venue feed tasks ({} CCXT multi-symbol, {} native plus CCXT Pro single-symbol). Mode={:?}; live order placement is disabled.",
-        markets.len(), subscriptions, ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len(),
+        markets.len(), subscriptions, ticker_tasks.len() + ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len(),
         ccxt_tasks.len(), native_tasks.len() + ccxt_pro_tasks.len(), control.mode
     );
     if assets.len() == 0 {
@@ -2358,7 +2407,7 @@ async fn main() -> Result<()> {
 
     let counters = Arc::new(EngineCounters::default());
     let status_counters = counters.clone();
-    let feed_task_count = ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len();
+    let feed_task_count = ticker_tasks.len() + ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len();
     let market_count = markets.len();
     let subscription_count = subscriptions;
     tokio::spawn(async move {
