@@ -353,6 +353,25 @@ mod tests {
     }
 
     #[test]
+    fn base_rebalance_requires_inventory_for_the_withdrawal_fee() {
+        let transfers = vec![crate::engine::transfer::TransferRoute {
+            source_venue: "buy".into(), destination_venue: "sell".into(),
+            asset: "BTC".into(), network: "chain".into(),
+            withdrawal_fee: d("0.001"), minimum: d("0.001"), maximum: None,
+            estimated_seconds: 60, enabled: true, verified: true,
+        }];
+        let priced = estimate_base_rebalance_cost(
+            &transfers, "buy", "sell", "BTC", d("0.5"), d("0.501"),
+            d("100"), Decimal::ONE, Decimal::ONE,
+        ).unwrap();
+        assert_eq!(priced, (d("0.1"), d("0.001")));
+        assert!(estimate_base_rebalance_cost(
+            &transfers, "buy", "sell", "BTC", d("0.5"), d("0.5"),
+            d("100"), Decimal::ONE, Decimal::ONE,
+        ).is_err());
+    }
+
+    #[test]
     fn direct_rebalance_cost_prices_both_verified_transfer_fees() {
         let mut summary = summarize_conversions(&[conversion("buy", "BTC", "0.001")]);
         let transfers = vec![
