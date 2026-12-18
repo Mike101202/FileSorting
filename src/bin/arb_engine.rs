@@ -1533,13 +1533,31 @@ fn append_direct_opportunities(
                             "0.50",
                         ),
                     };
-                    select_paper_candidates(
-                        &opportunities,
+                    let eligible_indices: Vec<usize> = opportunities
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, candidate)| {
+                            candidate.route_cost.rebalance_cost_complete.then_some(index)
+                        })
+                        .collect();
+                    let eligible: Vec<DirectOpportunity> = eligible_indices
+                        .iter()
+                        .map(|index| opportunities[*index].clone())
+                        .collect();
+                    let selected = select_paper_candidates(
+                        &eligible,
                         treasury,
                         assets,
                         risk_config.min_net_return_pct,
                         &policy,
-                    )
+                    );
+                    eligible_indices
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(eligible_index, original_index)| {
+                            selected.contains(&eligible_index).then_some(original_index)
+                        })
+                        .collect()
                 } else {
                     BTreeSet::new()
                 };
