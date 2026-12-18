@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arbitrage Control</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui,sans-serif;background:#10151d;color:#e7edf5}
+body{max-width:1250px;margin:28px auto;padding:0 18px}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+h1{margin:0;font-size:1.8rem}h2{font-size:1.05rem;margin:0 0 12px}
+.muted{color:#9eacbd}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;margin:18px 0}
+.panel{background:#192331;border:1px solid #344357;border-radius:12px;padding:17px;min-width:0}
+.status{display:flex;align-items:center;gap:10px;font-weight:650}
+.dot{width:10px;height:10px;border-radius:50%;background:#d59b39}.dot.on{background:#35bd82}
+button{border:0;border-radius:8px;padding:10px 16px;font-weight:650;cursor:pointer}
+.start{background:#21865f;color:white}.stop{background:#a63d48;color:white}.secondary{background:#344357;color:#edf3fa}
+button:disabled{opacity:.45;cursor:wait}.controls{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#111923;border-radius:8px;padding:10px;max-height:380px;overflow:auto;font-size:12px}
+.metric{font-size:1.5rem;font-weight:700}.small{font-size:.85rem}.wide{grid-column:1/-1}
+#message{min-height:1.5em;color:#e5c77d}
+</style>
+</head>
+<body>
+<header><div><h1>Arbitrage control</h1><div class="muted">Local engine supervisor · discovery and paper monitoring</div></div><div class="status"><span id="dot" class="dot"></span><span id="state">Checking engine…</span></div></header>
+<div class="grid">
+<section class="panel"><h2>Engine</h2><div class="metric" id="uptime">—</div><div class="muted small" id="pid">Process not yet checked</div><div class="controls"><button class="start" id="start">Start engine</button><button class="stop" id="stop">Stop engine</button><button class="secondary" id="refresh">Refresh</button></div><p id="message" role="status"></p></section>
+<section class="panel"><h2>Safety mode</h2><div class="metric">Discovery only</div><p class="muted">This controller starts and stops the scanner process. It does not enable live orders, withdrawals or transfers. Live order placement remains disabled in this build.</p></section>
+<section class="panel"><h2>Runtime</h2><div id="root" class="small muted">—</div><p class="muted small">The control service binds to localhost only. Do not expose this port to the internet.</p><div id="exit" class="small muted"></div></section>
+<section class="panel wide"><h2>Recent direct opportunities</h2><pre id="direct">No records yet.</pre></section>
+<section class="panel"><h2>Recent same-exchange cycles</h2><pre id="cycles">No records yet.</pre></section>
+<section class="panel"><h2>Recent multi-venue routes</h2><pre id="multi">No records yet.</pre></section>
+<section class="panel wide"><h2>Engine log</h2><pre id="log">No engine log yet.</pre></section>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+async function request(path,method="GET"){
+ const r=await fetch(path,{method,cache:"no-store"});
+ const data=await r.json();if(!r.ok)throw Error(data.error||("HTTP "+r.status));return data;
+}
+function showRows(id,rows){$(id).textContent=rows&&rows.length?rows.map(x=>JSON.stringify(x)).join("\n"):"No records yet."}
+async function refresh(){
+ try{
+  const s=await request("/api/status");
+  $("dot").className="dot"+(s.running?" on":"");
+  $("state").textContent=s.running?"Engine running":"Engine stopped";
+  $("uptime").textContent=s.running?(s.uptime_seconds+" sec"):"Stopped";
+  $("pid").textContent=s.running?("Process ID: "+s.pid):"No engine process";
+  $("root").textContent=s.root;
+  $("exit").textContent=s.last_exit?("Last exit: "+s.last_exit):"";
+  $("start").disabled=s.running;$("stop").disabled=!s.running;
+  showRows("direct",s.opportunities.direct);showRows("cycles",s.opportunities.cycles);showRows("multi",s.opportunities.multi_venue);$("log").textContent=s.engine_log||"No engine log yet.";
+ }catch(e){$("state").textContent="Control server error";$("message").textContent=e.message}
+}
+$("start").onclick=async()=>{try{$("message").textContent=(await request("/api/start","POST")).message;await refresh()}catch(e){$("message").textContent=e.message}};
+$("stop").onclick=async()=>{try{$("message").textContent=(await request("/api/stop","POST")).message;await refresh()}catch(e){$("message").textContent=e.message}};
+$("refresh").onclick=refresh;
+refresh();setInterval(refresh,2000);
+</script>
+</body></html>
