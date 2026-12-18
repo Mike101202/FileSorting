@@ -463,6 +463,54 @@ mod tests {
     }
 
     #[test]
+    fn linked_inventory_cycle_can_include_a_negative_intermediate_leg() {
+        let (books, fees, rules, assets, treasury) = fixture();
+        let mut first = scan_direct(
+            &books, &fees, &rules, &assets, &treasury, 2_000, 10_000, Decimal::MIN,
+        ).into_iter().next().unwrap();
+        first.buy_venue = "venue-a".into();
+        first.sell_venue = "venue-b".into();
+        first.quote_cost = d("100");
+        first.profit = d("-2");
+        first.net_return_pct = d("-2");
+        first.route_cost.rebalance_cost_complete = true;
+
+        let mut second = first.clone();
+        second.buy_venue = "venue-b".into();
+        second.sell_venue = "venue-a".into();
+        second.quote_cost = d("98");
+        second.profit = d("15");
+        second.net_return_pct = d("15.306122448979591836734693877");
+
+        let routes = crate::engine::route::find_linked_inventory_routes(
+            &[first, second], 5, d("10"),
+        );
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].trading_legs, 2);
+        assert_eq!(routes[0].input_amount, d("100"));
+        assert_eq!(routes[0].output_amount, d("113"));
+        assert_eq!(routes[0].profit, d("13"));
+    }
+
+    #[test]
+    fn linked_inventory_cycle_rejects_unpriced_rebalancing() {
+        let (books, fees, rules, assets, treasury) = fixture();
+        let mut first = scan_direct(
+            &books, &fees, &rules, &assets, &treasury, 2_000, 10_000, Decimal::MIN,
+        ).into_iter().next().unwrap();
+        first.buy_venue = "venue-a".into();
+        first.sell_venue = "venue-b".into();
+        first.profit = d("5");
+        let mut second = first.clone();
+        second.buy_venue = "venue-b".into();
+        second.sell_venue = "venue-a".into();
+        let routes = crate::engine::route::find_linked_inventory_routes(
+            &[first, second], 5, d("0"),
+        );
+        assert!(routes.is_empty());
+    }
+
+    #[test]
     fn direct_scan_requires_verified_identity_and_prepositioned_inventory() {
         let (books, fees, rules, assets, treasury) = fixture();
         let found = scan_direct(
