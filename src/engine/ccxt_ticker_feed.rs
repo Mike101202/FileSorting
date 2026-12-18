@@ -58,10 +58,14 @@ macro_rules! ticker_stream {
                     let (Some(bid), Some(ask)) = (ticker.bid.and_then(decimal), ticker.ask.and_then(decimal)) else { continue; };
                     if bid > ask { continue; }
                     let exchange_at_ms = ticker.timestamp.filter(|ts| *ts > 0);
+                    // CCXT's unified symbol normalises venue-specific asset
+                    // aliases (for example Kraken XBT -> BTC). Use it for pair
+                    // identity rather than raw catalogue asset codes.
+                    let Some((base, quote_asset)) = sub.ccxt_symbol.split_once('/') else { continue; };
                     let quote = TickerQuote {
                         venue: venue.into(),
                         symbol: ticker.symbol,
-                        pair: PairKey::new(sub.market.base.clone(), sub.market.quote.clone()),
+                        pair: PairKey::new(base, quote_asset),
                         bid,
                         ask,
                         received_at_ms: received,
