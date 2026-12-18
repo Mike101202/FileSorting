@@ -40,7 +40,7 @@ macro_rules! ticker_stream {
             tx: mpsc::Sender<TickerQuote>,
         ) -> anyhow::Result<()> {
             let venue = $venue;
-            let lookup: BTreeMap<String, MarketSubscription> =
+            let lookup: BTreeMap<String, TickerSubscription> =
                 subs.into_iter().map(|s| (s.ccxt_symbol.clone(), s)).collect();
             let symbols: Vec<String> = lookup.keys().cloned().collect();
             if symbols.is_empty() { return Ok(()); }
@@ -90,11 +90,11 @@ ticker_stream!(ticker_cryptocom, ccxt_pro::Cryptocom, "cryptocom");
 
 async fn supervise<F, Fut>(
     venue: String,
-    subs: Vec<MarketSubscription>,
+    subs: Vec<TickerSubscription>,
     tx: mpsc::Sender<TickerQuote>,
     runner: F,
 ) where
-    F: Fn(Vec<MarketSubscription>, mpsc::Sender<TickerQuote>) -> Fut + Copy + Send + 'static,
+    F: Fn(Vec<TickerSubscription>, mpsc::Sender<TickerQuote>) -> Fut + Copy + Send + 'static,
     Fut: std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
 {
     let mut delay = Duration::from_millis(500);
