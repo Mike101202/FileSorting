@@ -54,6 +54,16 @@ static DIRECT_BEST: OnceLock<Mutex<BTreeMap<(String, String), (i64, Option<Direc
     OnceLock::new();
 static LAST_STATUS_PRINT_MS: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Default)]
+struct EngineCounters {
+    events: AtomicU64,
+    snapshots: AtomicU64,
+    deltas: AtomicU64,
+    faults: AtomicU64,
+    last_event_ns: AtomicU64,
+    queue_depth: AtomicU64,
+}
+
 fn monotonic_ns() -> u64 {
     PROCESS_START
         .get_or_init(Instant::now)
@@ -2257,6 +2267,43 @@ async fn main() -> Result<()> {
         eprintln!("INFO: working inventory is empty. Market data and ripple research run; inventory-funded opportunities remain disabled.");
     }
 
+    let counters = Arc::new(EngineCounters::default());
+    let status_counters = counters.clone();
+    let feed_task_count = ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len();
+    let market_count = markets.len();
+    let subscription_count = subscriptions;
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(5));
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let elapsed = PROCESS_START
+                .get_or_init(Instant::now)
+                .elapsed()
+                .as_secs();
+            let events = status_counters.events.load(Ordering::Relaxed);
+            let last_ns = status_counters.last_event_ns.load(Ordering::Relaxed);
+            let age = if last_ns == 0 {
+                "no market updates received".to_owned()
+            } else {
+                format!("last update {:.1}s ago", monotonic_ns().saturating_sub(last_ns) as f64 / 1_000_000_000.0)
+            };
+            eprintln!(
+                "STATUS | uptime {}s | feed tasks launched {}/{} | subscriptions {} | events {} (snapshots {}, deltas {}, faults {}) | queue {} | {} | live orders DISABLED",
+                elapsed,
+                feed_task_count,
+                feed_task_count,
+                subscription_count,
+                events,
+                status_counters.snapshots.load(Ordering::Relaxed),
+                status_counters.deltas.load(Ordering::Relaxed),
+                status_counters.faults.load(Ordering::Relaxed),
+                status_counters.queue_depth.load(Ordering::Relaxed),
+                age
+            );
+        }
+    });
+
     let mut feed_books = BookStore::default();
 
     while let Some(first) = rx.recv().await {
@@ -2271,6 +2318,24 @@ async fn main() -> Result<()> {
                 Err(_) => break,
             }
         }
+        let mut snapshots_in_batch = 0u64;
+        let mut deltas_in_batch = 0u64;
+        let mut faults_in_batch = 0u64;
+        for (event, _) in &batch {
+            match event {
+                MarketEvent::Snapshot { .. } => snapshots_in_batch += 1,
+                MarketEvent::Delta { .. } => deltas_in_batch += 1,
+                MarketEvent::Fault { .. } => faults_in_batch += 1,
+                MarketEvent::Heartbeat { .. } => {}
+            }
+        }
+        counters.events.fetch_add(batch.len() as u64, Ordering::Relaxed);
+        counters.snapshots.fetch_add(snapshots_in_batch, Ordering::Relaxed);
+        counters.deltas.fetch_add(deltas_in_batch, Ordering::Relaxed);
+        counters.faults.fetch_add(faults_in_batch, Ordering::Relaxed);
+        counters.last_event_ns.store(monotonic_ns(), Ordering::Relaxed);
+        counters.queue_depth.store(rx.len() as u64, Ordering::Relaxed);
+
         let journal_events = batch
             .iter()
             .map(|(event, ingest_ns)| journal_event(event, *ingest_ns))
