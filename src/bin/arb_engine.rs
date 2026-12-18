@@ -26,7 +26,8 @@ use arb14_exchange_sweep::engine::{
     ccxt_feed::launch_ccxt_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
     ccxt_ticker_feed::launch_ccxt_ticker_feeds,
-    discovery::{PairKey, PriceIndex, TickerQuote},
+    discovery::{PairKey, PriceIndex, PriceDifference, TickerQuote},
+    candidate_depth::verify as verify_candidate_depth,
     direct::{books_for_pair, scan_direct, scan_pair_direct_candidates, DirectOpportunity},
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
@@ -2337,6 +2338,35 @@ async fn main() -> Result<()> {
     let max_ticker_age_ms = env::var("ARB_TICKER_MAX_AGE_MS")
         .ok().and_then(|v| v.parse::<i64>().ok())
         .filter(|v| (250..=60_000).contains(v)).unwrap_or(3_000);
+    let depth_quote_budget = env::var("ARB_DEPTH_QUOTE_BUDGET")
+        .ok().and_then(|v| Decimal::from_str(&v).ok())
+        .filter(|v| *v > Decimal::ZERO).unwrap_or(Decimal::from(1_000));
+    let max_depth_age_ms = env::var("ARB_DEPTH_MAX_AGE_MS")
+        .ok().and_then(|v| v.parse::<i64>().ok())
+        .filter(|v| (250..=10_000).contains(v)).unwrap_or(2_000);
+    let (depth_tx, mut depth_rx) = mpsc::channel::<PriceDifference>(128);
+    tokio::spawn(async move {
+        // One candidate at a time prevents a burst of noisy ticker spreads
+        // from creating an unbounded REST request storm. Each candidate's
+        // buy and sell books are fetched concurrently.
+        while let Some(candidate) = depth_rx.recv().await {
+            match verify_candidate_depth(candidate, depth_quote_budget, max_depth_age_ms).await {
+                Ok(result) => eprintln!(
+                    "DEPTH_VERIFIED pair={}/{} buy={} sell={} quote_spent={} base_qty={} quote_received={} gross_profit={} gross_profit_pct={} buy_book_age_ms={} sell_book_age_ms={} FEES_NOT_INCLUDED",
+                    result.candidate.pair.base, result.candidate.pair.quote,
+                    result.candidate.buy_venue, result.candidate.sell_venue,
+                    result.quote_spent, result.base_quantity, result.quote_received,
+                    result.gross_profit, result.gross_profit_pct,
+                    result.buy_book_age_ms, result.sell_book_age_ms
+                ),
+                Err(error) => eprintln!(
+                    "DEPTH_REJECTED pair={}/{} buy={} sell={} reason={}",
+                    candidate.pair.base, candidate.pair.quote,
+                    candidate.buy_venue, candidate.sell_venue, error
+                ),
+            }
+        }
+    });
     tokio::spawn(async move {
         let mut prices = PriceIndex::default();
         let mut last_reported: BTreeMap<(PairKey, String, String), Decimal> = BTreeMap::new();
@@ -2354,13 +2384,18 @@ async fn main() -> Result<()> {
                     .unwrap_or(true);
                 if changed {
                     eprintln!(
-                        "PRICE_DIFFERENCE pair={}/{} buy={} ask={} sell={} bid={} gross_spread_pct={} (depth/fees/inventory NOT yet verified)",
+                        "PRICE_DIFFERENCE pair={}/{} buy={} ask={} sell={} bid={} gross_spread_pct={}",
                         candidate.pair.base, candidate.pair.quote,
                         candidate.buy_venue, candidate.buy_ask,
                         candidate.sell_venue, candidate.sell_bid,
                         candidate.gross_spread_pct
                     );
                     last_reported.insert(key, candidate.gross_spread_pct);
+                    if depth_tx.try_send(candidate.clone()).is_err() {
+                        eprintln!("DEPTH_QUEUE_FULL candidate={}/{} buy={} sell={}",
+                            candidate.pair.base, candidate.pair.quote,
+                            candidate.buy_venue, candidate.sell_venue);
+                    }
                 }
             }
         }
@@ -2377,7 +2412,7 @@ async fn main() -> Result<()> {
             launch_ccxt_pro_single_symbol_feeds(&markets, &feed_assets, tx.clone()),
         )
     } else {
-        eprintln!("BOOK_FEEDS_DISABLED broad discovery is ticker-only; candidate depth verification is not yet wired.");
+        eprintln!("BOOK_FEEDS_DISABLED market-wide order books are off; candidate-only REST depth checks are active.");
         (Vec::new(), Vec::new(), Vec::new())
     };
     // Keep the legacy market-event receiver alive in ticker-only mode. Without
