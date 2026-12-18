@@ -493,6 +493,8 @@ mod tests {
             &books, &fees, &rules, &assets, &transfers, &treasury, 2_000, 10_000, d("0")
         );
         assert!(!priced.is_empty());
+        assert!(priced.iter().all(|candidate| candidate.base_rebalance_cost_complete));
+        assert!(priced.iter().all(|candidate| candidate.base_rebalance_cost_quote.is_some()));
         assert!(priced.iter().all(|candidate| candidate.route_cost.rebalance_cost_complete));
         assert!(priced[0].net_return_pct < raw[0].net_return_pct);
         assert_eq!(priced[0].route_cost.transfer_hops, 2);
