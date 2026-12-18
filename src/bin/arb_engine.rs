@@ -2363,11 +2363,15 @@ async fn main() -> Result<()> {
         // from creating an unbounded REST request storm. Each candidate's
         // buy and sell books are fetched concurrently.
         while let Some(candidate) = depth_rx.recv().await {
-            let Some(quote_budget) = depth_quote_budgets.get(&candidate.pair.quote).copied() else {
+            let quote_code = candidate.buy_symbol
+                .split_once('/')
+                .map(|(_, quote)| quote.to_ascii_uppercase())
+                .unwrap_or_default();
+            let Some(quote_budget) = depth_quote_budgets.get(&quote_code).copied() else {
                 eprintln!(
-                    "DEPTH_REJECTED pair={}/{} buy={} sell={} reason=no positive ARB_DEPTH_QUOTE_BUDGETS entry for quote currency",
+                    "DEPTH_REJECTED pair={}/{} buy={} sell={} quote_code={} reason=no positive ARB_DEPTH_QUOTE_BUDGETS entry for quote currency",
                     candidate.pair.base, candidate.pair.quote,
-                    candidate.buy_venue, candidate.sell_venue
+                    candidate.buy_venue, candidate.sell_venue, quote_code
                 );
                 continue;
             };
