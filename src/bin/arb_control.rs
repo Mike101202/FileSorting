@@ -6,7 +6,7 @@ use std::{
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     fs::{self, OpenOptions},
-    process::{Child, Command},
+    process::{Child, Command, ExitStatus},
     sync::{Arc, Mutex},
     thread,
     time::{Duration, SystemTime},
@@ -73,8 +73,7 @@ impl Controller {
     fn stop(&mut self) -> Result<()> {
         self.refresh()?;
         if let Some(mut child) = self.engine.take() {
-            child.kill().context("send stop signal to engine")?;
-            let status = child.wait().context("wait for engine to stop")?;
+            let status = terminate_child(&mut child)?;
             self.last_exit = Some(status.to_string());
         }
         Ok(())
@@ -105,6 +104,21 @@ impl Controller {
             }
         }))
     }
+}
+
+#[cfg(unix)]
+fn terminate_child(child: &mut Child) -> Result<ExitStatus> {
+    let result = unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error()).context("send SIGTERM to engine");
+    }
+    child.wait().context("wait for engine to stop")
+}
+
+#[cfg(windows)]
+fn terminate_child(child: &mut Child) -> Result<ExitStatus> {
+    child.kill().context("terminate engine process")?;
+    child.wait().context("wait for engine to stop")
 }
 
 fn tail_text(path: &Path, max_bytes: usize) -> String {
@@ -150,6 +164,30 @@ fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<(
         request.push(byte[0]);
     }
     let line = String::from_utf8_lossy(&request);
+    let host = line.lines().find_map(|line| {
+        line.split_once(':')
+            .filter(|(name, _)| name.eq_ignore_ascii_case("host"))
+            .map(|(_, value)| value.trim().to_ascii_lowercase())
+    });
+    if !host.as_deref().is_some_and(|value| {
+        value.starts_with("127.0.0.1:") || value.starts_with("localhost:")
+            || value.starts_with("[::1]:")
+    }) {
+        anyhow::bail!("request Host header is not a loopback host");
+    }
+    let origin = line.lines().find_map(|line| {
+        line.split_once(':')
+            .filter(|(name, _)| name.eq_ignore_ascii_case("origin"))
+            .map(|(_, value)| value.trim().to_ascii_lowercase())
+    });
+    if let Some(origin) = origin {
+        if !(origin.starts_with("http://127.0.0.1:")
+            || origin.starts_with("http://localhost:")
+            || origin.starts_with("http://[::1]:"))
+        {
+            anyhow::bail!("cross-origin control request rejected");
+        }
+    }
     let mut parts = line.lines().next().unwrap_or("").split_whitespace();
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("");
