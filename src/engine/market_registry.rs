@@ -360,6 +360,37 @@ impl MarketRegistry {
             })
             .collect()
     }
+    /// Ticker discovery includes fiat-quoted spot markets (e.g. BTC/USD,
+    /// ETH/AUD) while excluding fiat-base markets. The legacy subscription
+    /// method remains crypto/crypto-only for the existing book scanners.
+    pub fn ticker_subscriptions_for_venue(
+        &self,
+        venue_id: &str,
+        assets: &AssetRegistry,
+    ) -> Vec<MarketSubscription> {
+        self.markets
+            .values()
+            .filter(|m| {
+                m.venue == venue_id
+                    && m.spot
+                    && m.tradable
+                    && !assets.is_fiat(&m.venue, &m.base)
+            })
+            .map(|m| {
+                let base = ccxt_asset(&m.base);
+                let quote = ccxt_asset(&m.quote);
+                MarketSubscription {
+                    ccxt_symbol: format!("{base}/{quote}"),
+                    market: MarketKey {
+                        venue: m.venue.clone(),
+                        native_symbol: m.native_symbol.clone(),
+                        base: m.base.clone(),
+                        quote: m.quote.clone(),
+                    },
+                }
+            })
+            .collect()
+    }
     pub fn len(&self) -> usize {
         self.markets.len()
     }
