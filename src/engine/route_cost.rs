@@ -157,37 +157,47 @@ pub fn estimate_direct_rebalance_cost(
     {
         return Err("invalid direct-route amounts or conversion scales".into());
     }
-    let base_route = transfers
-        .iter()
-        .find(|route| route.source_venue == buy_venue
+    let mut best_cost: Option<Decimal> = None;
+    for base_route in transfers.iter().filter(|route| {
+        route.source_venue == buy_venue
             && route.destination_venue == sell_venue
             && route.asset == base_asset
-            && route.enabled && route.verified)
-        .ok_or_else(|| format!("no verified {base_asset} rebalance route from {buy_venue} to {sell_venue}"))?;
-    let quote_route = transfers
-        .iter()
-        .find(|route| route.source_venue == sell_venue
-            && route.destination_venue == buy_venue
-            && route.asset == quote_asset
-            && route.enabled && route.verified)
-        .ok_or_else(|| format!("no verified {quote_asset} rebalance route from {sell_venue} to {buy_venue}"))?;
-
-    // The base withdrawal moves the bought quantity; its deducted fee is the
-    // base-asset inventory loss. The quote withdrawal must deliver the original
-    // quote spend back to the buy venue, so its request includes the withdrawal fee.
-    let base_transfer = base_route.simulate(base_quantity)?;
-    let quote_request = quote_cost + quote_route.withdrawal_fee;
-    if quote_request > quote_proceeds {
-        return Err("quote proceeds cannot fund quote rebalancing and its withdrawal fee".into());
+            && route.enabled
+            && route.verified
+    }) {
+        let Ok(base_transfer) = base_route.simulate(base_quantity) else {
+            continue;
+        };
+        let base_fee_in_quote = base_transfer.fee * base_quote_rate
+            * quote_unit_scale / base_unit_scale;
+        for quote_route in transfers.iter().filter(|route| {
+            route.source_venue == sell_venue
+                && route.destination_venue == buy_venue
+                && route.asset == quote_asset
+                && route.enabled
+                && route.verified
+        }) {
+            let quote_request = quote_cost + quote_route.withdrawal_fee;
+            if quote_request > quote_proceeds {
+                continue;
+            }
+            let Ok(quote_transfer) = quote_route.simulate(quote_request) else {
+                continue;
+            };
+            if quote_transfer.received < quote_cost {
+                continue;
+            }
+            let total = base_fee_in_quote + quote_transfer.fee;
+            if best_cost.is_none_or(|current| total < current) {
+                best_cost = Some(total);
+            }
+        }
     }
-    let quote_transfer = quote_route.simulate(quote_request)?;
-    if quote_transfer.received < quote_cost {
-        return Err("quote rebalance transfer does not restore the spent quote amount".into());
-    }
-
-    let base_fee_in_quote = base_transfer.fee * base_quote_rate
-        * quote_unit_scale / base_unit_scale;
-    let total_quote_cost = base_fee_in_quote + quote_transfer.fee;
+    let total_quote_cost = best_cost.ok_or_else(|| {
+        format!(
+            "no feasible verified two-way rebalance for {base_asset}/{quote_asset} between {buy_venue} and {sell_venue}"
+        )
+    })?;
     set_rebalance_estimate(summary, quote_asset, total_quote_cost)?;
     Ok(total_quote_cost)
 }
