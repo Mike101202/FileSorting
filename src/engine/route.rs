@@ -177,6 +177,16 @@ pub struct LinkedInventoryRoute {
     pub steps: Vec<crate::engine::direct::DirectOpportunity>,
 }
 
+fn linked_inventory_edge_profit(
+    candidate: &crate::engine::direct::DirectOpportunity,
+) -> Option<Decimal> {
+    if !candidate.base_rebalance_cost_complete {
+        return None;
+    }
+    let base_cost = candidate.base_rebalance_cost_quote?;
+    Some(candidate.quote_proceeds - candidate.quote_cost - base_cost)
+}
+
 /// Link ranked pair opportunities into venue-to-venue quote-currency cycles.
 /// Negative-return legs are allowed when the complete cycle remains profitable.
 /// Rebalance costs are included per edge; this may conservatively overprice a
@@ -189,7 +199,8 @@ pub fn find_linked_inventory_routes(
     let max_legs = max_legs.clamp(2, 5);
     let mut by_buy_venue: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     for (index, candidate) in candidates.iter().enumerate() {
-        if candidate.route_cost.rebalance_cost_complete
+        if candidate.base_rebalance_cost_complete
+            && candidate.base_rebalance_cost_quote.is_some()
             && candidate.quote_cost > Decimal::ZERO
             && candidate.buy_venue != candidate.sell_venue
         {
@@ -229,7 +240,10 @@ pub fn find_linked_inventory_routes(
             if candidate.quote_cost > amount {
                 continue;
             }
-            let next_amount = amount + candidate.profit;
+            let Some(edge_profit) = linked_inventory_edge_profit(candidate) else {
+                continue;
+            };
+            let next_amount = amount + edge_profit;
             if next_amount <= Decimal::ZERO {
                 continue;
             }
@@ -271,7 +285,8 @@ pub fn find_linked_inventory_routes(
 
     let mut out = Vec::new();
     for (index, candidate) in candidates.iter().enumerate() {
-        if !candidate.route_cost.rebalance_cost_complete
+        if !candidate.base_rebalance_cost_complete
+            || candidate.base_rebalance_cost_quote.is_none()
             || candidate.quote_cost <= Decimal::ZERO
             || candidate.buy_venue == candidate.sell_venue
         {
@@ -283,7 +298,10 @@ pub fn find_linked_inventory_routes(
             candidate.buy_venue.clone(),
             candidate.sell_venue.clone(),
         ]);
-        let next_amount = candidate.quote_cost + candidate.profit;
+        let Some(edge_profit) = linked_inventory_edge_profit(candidate) else {
+            continue;
+        };
+        let next_amount = candidate.quote_cost + edge_profit;
         if next_amount <= Decimal::ZERO {
             continue;
         }
