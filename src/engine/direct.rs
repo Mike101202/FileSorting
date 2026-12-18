@@ -2,6 +2,7 @@ use crate::engine::{
     assets::AssetRegistry,
     execution::{simulate, Conversion, MarketRules, Side},
     fees::FeePolicy,
+    route_cost::{summarize_conversions, RouteCostSummary},
     treasury::Treasury,
     Book,
 };
@@ -40,6 +41,9 @@ pub struct DirectOpportunity {
     pub quote_proceeds: Decimal,
     pub profit: Decimal,
     pub net_return_pct: Decimal,
+    /// Trading fees are itemised; false rebalance completeness means the
+    /// displayed return is not yet a fully rebalanced portfolio return.
+    pub route_cost: RouteCostSummary,
     pub buy: Conversion,
     pub sell: Conversion,
 }
@@ -218,13 +222,14 @@ pub fn scan_direct(
                 let profit = proceeds - cost;
                 let pct = profit / cost * Decimal::from(100);
                 if pct >= min_return_pct {
+                    let route_cost = summarize_conversions(&[buy.clone(), sell.clone()]);
                     out.push(DirectOpportunity {
                         base: base_id.into(), quote: quote_id.into(),
                         buy_venue: buy_book.market.venue.clone(),
                         sell_venue: sell_book.market.venue.clone(),
                         base_quantity: sell.filled_base * sell_base_scale,
                         quote_cost: cost, quote_proceeds: proceeds, profit,
-                        net_return_pct: pct, buy, sell,
+                        net_return_pct: pct, route_cost, buy, sell,
                     });
                 }
             }
