@@ -507,6 +507,7 @@ mod tests {
         first.buy_venue = "venue-a".into();
         first.sell_venue = "venue-b".into();
         first.quote_cost = d("100");
+        first.quote_proceeds = d("98");
         first.profit = d("-2");
         first.net_return_pct = d("-2");
         first.base_rebalance_cost_quote = Some(d("0"));
@@ -516,6 +517,7 @@ mod tests {
         second.buy_venue = "venue-b".into();
         second.sell_venue = "venue-a".into();
         second.quote_cost = d("98");
+        second.quote_proceeds = d("113");
         second.profit = d("15");
         second.net_return_pct = d("15.306122448979591836734693877");
 
@@ -543,6 +545,7 @@ mod tests {
             candidate.sell_venue = venues[(index + 1) % venues.len()].into();
             candidate.base = format!("COIN{index}");
             candidate.quote_cost = d("100");
+            candidate.quote_proceeds = d("101");
             candidate.profit = d("1");
             candidate.net_return_pct = d("1");
             candidate.base_rebalance_cost_quote = Some(d("0"));
