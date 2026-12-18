@@ -157,7 +157,7 @@ pub fn estimate_direct_rebalance_cost(
     {
         return Err("invalid direct-route amounts or conversion scales".into());
     }
-    let mut best_cost: Option<Decimal> = None;
+    let mut best: Option<(Decimal, Decimal, Decimal, u64)> = None;
     for base_route in transfers.iter().filter(|route| {
         route.source_venue == buy_venue
             && route.destination_venue == sell_venue
@@ -188,17 +188,28 @@ pub fn estimate_direct_rebalance_cost(
                 continue;
             }
             let total = base_fee_in_quote + quote_transfer.fee;
-            if best_cost.map_or(true, |current| total < current) {
-                best_cost = Some(total);
+            if best.map_or(true, |current| total < current.0) {
+                best = Some((
+                    total,
+                    base_transfer.fee,
+                    quote_transfer.fee,
+                    base_route.estimated_seconds.saturating_add(quote_route.estimated_seconds),
+                ));
             }
         }
     }
-    let total_quote_cost = best_cost.ok_or_else(|| {
+    let (total_quote_cost, base_fee, quote_fee, estimated_seconds) = best.ok_or_else(|| {
         format!(
             "no feasible verified two-way rebalance for {base_asset}/{quote_asset} between {buy_venue} and {sell_venue}"
         )
     })?;
     set_rebalance_estimate(summary, quote_asset, total_quote_cost)?;
+    summary.transfer_hops = 2;
+    summary.estimated_transfer_seconds = estimated_seconds;
+    summary.transfer_fees_by_asset = costs(BTreeMap::from([
+        (base_asset.to_owned(), base_fee),
+        (quote_asset.to_owned(), quote_fee),
+    ]));
     Ok(total_quote_cost)
 }
 
