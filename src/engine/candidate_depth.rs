@@ -7,7 +7,12 @@ use ccxt::{ExchangeRuntime, Params};
 use rust_decimal::Decimal;
 use std::str::FromStr;
 
-use crate::engine::discovery::PriceDifference;
+use crate::engine::{
+    discovery::PriceDifference,
+    execution::{simulate, MarketRules, Side},
+    fees::FeeRegistry,
+    Book, BookHealth, Level, MarketKey,
+};
 
 #[derive(Clone, Debug)]
 pub struct DepthLevel {
@@ -114,12 +119,16 @@ pub struct DepthVerification {
     pub gross_profit_pct: Decimal,
     pub buy_book_age_ms: i64,
     pub sell_book_age_ms: i64,
+    pub buy_fee_confidence: String,
+    pub sell_fee_confidence: String,
+    pub fees_verified: bool,
 }
 
 pub async fn verify(
     candidate: PriceDifference,
     quote_budget: Decimal,
     max_age_ms: i64,
+    fees: &FeeRegistry,
 ) -> anyhow::Result<DepthVerification> {
     if quote_budget <= Decimal::ZERO { anyhow::bail!("quote budget must be positive"); }
     let (buy, sell) = tokio::try_join!(
@@ -127,34 +136,69 @@ pub async fn verify(
         fetch_depth(&candidate.sell_venue, &candidate.sell_symbol)
     )?;
     let now = chrono::Utc::now().timestamp_millis();
-    if buy.bids.is_empty() || buy.asks.is_empty() || sell.bids.is_empty() || sell.asks.is_empty() {
-        anyhow::bail!("candidate depth snapshot has an empty side");
-    }
     for book in [&buy, &sell] {
+        if book.bids.is_empty() || book.asks.is_empty() {
+            anyhow::bail!("candidate depth snapshot has an empty side");
+        }
         if now.saturating_sub(book.received_at_ms) > max_age_ms {
             anyhow::bail!("candidate depth snapshot is stale");
         }
     }
-    let (base_quantity, quote_spent) = consume_buy(&buy.asks, quote_budget);
-    if base_quantity <= Decimal::ZERO || quote_spent <= Decimal::ZERO {
-        anyhow::bail!("buy side has no executable depth");
+    let buy_policy = fees.resolve_taker_research(
+        &candidate.buy_venue, &candidate.buy_symbol, now, None
+    ).ok_or_else(|| anyhow::anyhow!(
+        "no current verified/estimated taker fee policy for {} {}",
+        candidate.buy_venue, candidate.buy_symbol
+    ))?;
+    let sell_policy = fees.resolve_taker_research(
+        &candidate.sell_venue, &candidate.sell_symbol, now, None
+    ).ok_or_else(|| anyhow::anyhow!(
+        "no current verified/estimated taker fee policy for {} {}",
+        candidate.sell_venue, candidate.sell_symbol
+    ))?;
+    let to_book = |snapshot: &DepthSnapshot| Book {
+        market: MarketKey {
+            venue: snapshot.venue.clone(),
+            native_symbol: snapshot.symbol.clone(),
+            base: candidate.pair.base.clone(),
+            quote: candidate.pair.quote.clone(),
+        },
+        bids: snapshot.bids.iter().map(|l| Level { price:l.price, amount:l.amount }).collect(),
+        asks: snapshot.asks.iter().map(|l| Level { price:l.price, amount:l.amount }).collect(),
+        received_at_ms: snapshot.received_at_ms,
+        sequence: None,
+        health: BookHealth::Online,
+    };
+    let buy_book = to_book(&buy);
+    let sell_book = to_book(&sell);
+    let rules = MarketRules::default();
+    let buy_result = simulate(
+        &buy_book, Side::BuyBase, quote_budget, &buy_policy, &rules, max_age_ms, now
+    ).map_err(|e| anyhow::anyhow!("buy-side execution simulation: {e}"))?;
+    if buy_result.unfilled_input > Decimal::ZERO {
+        anyhow::bail!("buy-side depth cannot consume the configured quote budget");
     }
-    let (quote_received, sold) = consume_sell(&sell.bids, base_quantity);
-    if sold < base_quantity {
-        anyhow::bail!("sell side depth is insufficient for the acquired quantity");
+    let sell_result = simulate(
+        &sell_book, Side::SellBase, buy_result.output_amount, &sell_policy, &rules, max_age_ms, now
+    ).map_err(|e| anyhow::anyhow!("sell-side execution simulation: {e}"))?;
+    if sell_result.unfilled_input > Decimal::ZERO {
+        anyhow::bail!("sell-side depth cannot liquidate the acquired base quantity");
     }
-    let gross_profit = quote_received - quote_spent;
-    let gross_profit_pct = gross_profit / quote_spent * Decimal::from(100);
+    let gross_profit = sell_result.output_amount - buy_result.input_amount;
+    let gross_profit_pct = gross_profit / buy_result.input_amount * Decimal::from(100);
     Ok(DepthVerification {
         candidate,
         quote_budget,
-        base_quantity,
-        quote_spent,
-        quote_received,
+        base_quantity: buy_result.output_amount,
+        quote_spent: buy_result.input_amount,
+        quote_received: sell_result.output_amount,
         gross_profit,
         gross_profit_pct,
         buy_book_age_ms: now.saturating_sub(buy.received_at_ms),
         sell_book_age_ms: now.saturating_sub(sell.received_at_ms),
+        buy_fee_confidence: buy_result.fee_confidence,
+        sell_fee_confidence: sell_result.fee_confidence,
+        fees_verified: buy_result.fee_verified && sell_result.fee_verified,
     })
 }
 
