@@ -4,6 +4,7 @@ pub mod assets;
 pub mod ccxt_feed;
 pub mod ccxt_rest_feed;
 pub mod ccxt_pro_single_feed;
+pub mod ccxt_ticker_feed;
 pub mod direct;
 pub mod discovery;
 pub mod execution;
