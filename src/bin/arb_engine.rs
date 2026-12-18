@@ -2331,7 +2331,7 @@ async fn main() -> Result<()> {
     // deliberately opt-in: depth belongs to candidate verification, not the
     // market-wide discovery layer.
     let (ticker_tx, mut ticker_rx) = mpsc::channel::<TickerQuote>(50_000);
-    let ticker_tasks = launch_ccxt_ticker_feeds(&markets, &feed_assets, ticker_tx);
+    let ticker_tasks = launch_ccxt_ticker_feeds(&markets, &assets, ticker_tx);
     let min_spread = env::var("ARB_MIN_GROSS_SPREAD_PCT")
         .ok().and_then(|v| Decimal::from_str(&v).ok())
         .filter(|v| *v >= Decimal::ZERO).unwrap_or(Decimal::new(15, 2));

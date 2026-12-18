@@ -1,4 +1,4 @@
-use super::{assets::AssetRegistry, execution::MarketRules, MarketKey};
+use super::{assets::AssetRegistry, discovery::PairKey, execution::MarketRules, MarketKey};
 use anyhow::{Context, Result};
 use rust_decimal::Decimal;
 use serde_json::Value;
@@ -24,6 +24,14 @@ pub struct MarketRecord {
 pub struct MarketSubscription {
     pub ccxt_symbol: String,
     pub market: MarketKey,
+}
+
+#[derive(Clone, Debug)]
+pub struct TickerSubscription {
+    pub ccxt_symbol: String,
+    pub market: MarketKey,
+    /// Canonical identities, not exchange tickers, are used for cross-venue joins.
+    pub pair: PairKey,
 }
 #[derive(Clone, Debug, Default)]
 pub struct MarketRegistry {
@@ -360,26 +368,26 @@ impl MarketRegistry {
             })
             .collect()
     }
-    /// Ticker discovery includes fiat-quoted spot markets (e.g. BTC/USD,
-    /// ETH/AUD) while excluding fiat-base markets. The legacy subscription
-    /// method remains crypto/crypto-only for the existing book scanners.
+    /// Ticker discovery includes fiat-quoted spot markets, but only when
+    /// the base asset has a verified crypto identity and the quote asset has
+    /// a verified crypto/stablecoin identity or a recognised fiat identity.
+    /// Canonical IDs prevent unrelated assets with the same ticker from joining.
     pub fn ticker_subscriptions_for_venue(
         &self,
         venue_id: &str,
         assets: &AssetRegistry,
-    ) -> Vec<MarketSubscription> {
+    ) -> Vec<TickerSubscription> {
         self.markets
             .values()
-            .filter(|m| {
-                m.venue == venue_id
-                    && m.spot
-                    && m.tradable
-                    && !assets.is_fiat(&m.venue, &m.base)
-            })
-            .map(|m| {
+            .filter_map(|m| {
+                if m.venue != venue_id || !m.spot || !m.tradable {
+                    return None;
+                }
+                let base_identity = assets.canonical_crypto(&m.venue, &m.base)?.to_owned();
+                let quote_identity = assets.canonical_market_asset(&m.venue, &m.quote)?;
                 let base = ccxt_asset(&m.base);
                 let quote = ccxt_asset(&m.quote);
-                MarketSubscription {
+                Some(TickerSubscription {
                     ccxt_symbol: format!("{base}/{quote}"),
                     market: MarketKey {
                         venue: m.venue.clone(),
@@ -387,7 +395,11 @@ impl MarketRegistry {
                         base: m.base.clone(),
                         quote: m.quote.clone(),
                     },
-                }
+                    pair: PairKey {
+                        base: base_identity,
+                        quote: quote_identity,
+                    },
+                })
             })
             .collect()
     }

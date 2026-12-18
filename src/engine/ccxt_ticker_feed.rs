@@ -5,9 +5,9 @@
 //! index identifies a promising pair/venue combination.
 use crate::engine::{
     assets::AssetRegistry,
-    discovery::{PairKey, TickerQuote},
+    discovery::TickerQuote,
     feed::acquire_market_bootstrap,
-    market_registry::{MarketRegistry, MarketSubscription},
+    market_registry::{MarketRegistry, TickerSubscription},
 };
 use ccxt_pro::{ExchangeRuntime, Params};
 use chrono::Utc;
@@ -36,7 +36,7 @@ fn chunk_size(venue: &str) -> usize {
 macro_rules! ticker_stream {
     ($runner:ident, $exchange:ty, $venue:literal) => {
         async fn $runner(
-            subs: Vec<MarketSubscription>,
+            subs: Vec<TickerSubscription>,
             tx: mpsc::Sender<TickerQuote>,
         ) -> anyhow::Result<()> {
             let venue = $venue;
@@ -58,14 +58,13 @@ macro_rules! ticker_stream {
                     let (Some(bid), Some(ask)) = (ticker.bid.and_then(decimal), ticker.ask.and_then(decimal)) else { continue; };
                     if bid > ask { continue; }
                     let exchange_at_ms = ticker.timestamp.filter(|ts| *ts > 0);
-                    // CCXT's unified symbol normalises venue-specific asset
-                    // aliases (for example Kraken XBT -> BTC). Use it for pair
-                    // identity rather than raw catalogue asset codes.
-                    let Some((base, quote_asset)) = sub.ccxt_symbol.split_once('/') else { continue; };
+                    // Pair identity comes from the curated registry, not
+                    // the ticker text. Keep the native market key for depth/rule lookup.
                     let quote = TickerQuote {
                         venue: venue.into(),
                         symbol: ticker.symbol,
-                        pair: PairKey::new(base, quote_asset),
+                        market: sub.market.clone(),
+                        pair: sub.pair.clone(),
                         bid,
                         ask,
                         received_at_ms: received,

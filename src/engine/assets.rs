@@ -251,6 +251,41 @@ impl AssetRegistry {
                 | "PKR"
         )
     }
+    /// Return a stable cross-venue identity for a market asset.
+    /// Crypto assets require a reviewed identity mapping. Fiat quote currencies
+    /// use a verified fiat mapping where available, otherwise a canonical fiat
+    /// code (for example Kraken ZUSD -> fiat:USD).
+    pub fn canonical_market_asset(&self, venue: &str, code: &str) -> Option<String> {
+        if let Some(mapping) = self.get(venue, code) {
+            if mapping.identity_verified
+                && matches!(
+                    mapping.asset_class,
+                    AssetClass::Crypto
+                        | AssetClass::Stablecoin
+                        | AssetClass::Tokenized
+                        | AssetClass::Fiat
+                )
+            {
+                return Some(mapping.canonical_asset_id.clone());
+            }
+        }
+        if !self.is_fiat(venue, code) {
+            return None;
+        }
+        let upper = code.to_ascii_uppercase();
+        let fiat_code = match upper.as_str() {
+            "ZUSD" => "USD",
+            "ZEUR" => "EUR",
+            "ZAUD" => "AUD",
+            "ZGBP" => "GBP",
+            "ZJPY" => "JPY",
+            "ZCAD" => "CAD",
+            "ZCHF" => "CHF",
+            other => other,
+        };
+        Some(format!("fiat:{fiat_code}"))
+    }
+
     pub fn market_is_crypto_crypto(&self, venue: &str, base: &str, quote: &str) -> bool {
         self.canonical_crypto(venue, base).is_some()
             && self.canonical_crypto(venue, quote).is_some()
@@ -312,6 +347,25 @@ mod tests {
         assert!(assets.is_fiat("kraken", "ZAUD"));
         assert!(!assets.is_fiat("kraken", "XXBT"));
     }
+    #[test]
+    fn canonical_market_asset_requires_verified_crypto_but_accepts_known_fiat() {
+        let mut assets = AssetRegistry::default();
+        let mut verified = mapping("ABC", AssetClass::Crypto, true);
+        verified.canonical_asset_id = "chain:asset-123".into();
+        assets.insert(verified);
+        assets.insert(mapping("XYZ", AssetClass::Crypto, false));
+
+        assert_eq!(
+            assets.canonical_market_asset("kraken", "ABC"),
+            Some("chain:asset-123".into())
+        );
+        assert_eq!(assets.canonical_market_asset("kraken", "XYZ"), None);
+        assert_eq!(
+            assets.canonical_market_asset("kraken", "ZUSD"),
+            Some("fiat:USD".into())
+        );
+    }
+
     #[test]
     fn verified_tokenized_assets_are_eligible_but_unverified_tickers_are_not() {
         let mut assets = AssetRegistry::default();

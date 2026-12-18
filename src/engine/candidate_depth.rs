@@ -160,28 +160,23 @@ pub async fn verify(
         "no current verified/estimated taker fee policy for {} {}",
         candidate.sell_venue, candidate.sell_symbol
     ))?;
-    let to_book = |snapshot: &DepthSnapshot| Book {
-        market: MarketKey {
-            venue: snapshot.venue.clone(),
-            native_symbol: snapshot.symbol.clone(),
-            base: candidate.pair.base.clone(),
-            quote: candidate.pair.quote.clone(),
-        },
+    let to_book = |snapshot: &DepthSnapshot, market: &MarketKey| Book {
+        market: market.clone(),
         bids: snapshot.bids.iter().map(|l| Level { price:l.price, amount:l.amount }).collect(),
         asks: snapshot.asks.iter().map(|l| Level { price:l.price, amount:l.amount }).collect(),
         received_at_ms: snapshot.received_at_ms,
         sequence: None,
         health: BookHealth::Online,
     };
-    let buy_book = to_book(&buy);
-    let sell_book = to_book(&sell);
+    let buy_book = to_book(&buy, &candidate.buy_market);
+    let sell_book = to_book(&sell, &candidate.sell_market);
     let buy_rules = markets.find_by_assets(
-        &candidate.buy_venue, &candidate.pair.base, &candidate.pair.quote
+        &candidate.buy_market.venue, &candidate.buy_market.base, &candidate.buy_market.quote
     ).map(|m| m.rules.clone()).ok_or_else(|| anyhow::anyhow!(
         "no catalogue market rules for {} {}", candidate.buy_venue, candidate.buy_symbol
     ))?;
     let sell_rules = markets.find_by_assets(
-        &candidate.sell_venue, &candidate.pair.base, &candidate.pair.quote
+        &candidate.sell_market.venue, &candidate.sell_market.base, &candidate.sell_market.quote
     ).map(|m| m.rules.clone()).ok_or_else(|| anyhow::anyhow!(
         "no catalogue market rules for {} {}", candidate.sell_venue, candidate.sell_symbol
     ))?;

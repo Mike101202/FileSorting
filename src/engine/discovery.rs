@@ -8,6 +8,8 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use super::MarketKey;
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 pub struct PairKey {
     pub base: String,
@@ -24,6 +26,7 @@ impl PairKey {
 pub struct TickerQuote {
     pub venue: String,
     pub symbol: String,
+    pub market: MarketKey,
     pub pair: PairKey,
     pub bid: Decimal,
     pub ask: Decimal,
@@ -64,6 +67,8 @@ pub struct PriceDifference {
     pub buy_symbol: String,
     pub sell_venue: String,
     pub sell_symbol: String,
+    pub buy_market: MarketKey,
+    pub sell_market: MarketKey,
     pub buy_ask: Decimal,
     pub sell_bid: Decimal,
     /// Gross spread as a percentage of the buy ask. Fees and depth are not
@@ -134,8 +139,18 @@ mod tests {
     use super::*;
     fn d(s: &str) -> Decimal { s.parse().unwrap() }
     fn q(venue: &str, bid: &str, ask: &str, ts: i64) -> TickerQuote {
-        TickerQuote { venue: venue.into(), symbol: "BTC/USDT".into(), pair: PairKey::new("btc","usdt"),
-            bid:d(bid), ask:d(ask), received_at_ms:ts, exchange_at_ms:Some(ts) }
+        TickerQuote {
+            venue: venue.into(),
+            symbol: "BTC/USDT".into(),
+            market: MarketKey {
+                venue: venue.into(),
+                native_symbol: "BTCUSDT".into(),
+                base: "BTC".into(),
+                quote: "USDT".into(),
+            },
+            pair: PairKey::new("btc","usdt"),
+            bid:d(bid), ask:d(ask), received_at_ms:ts, exchange_at_ms:Some(ts)
+        }
     }
     #[test]
     fn discovers_cross_venue_difference_without_order_books() {
@@ -148,6 +163,18 @@ mod tests {
         assert_eq!(found[0].sell_venue,"venue-b");
         assert_eq!(found[0].gross_spread_pct,d("2"));
     }
+    #[test]
+    fn identical_tickers_with_different_canonical_ids_do_not_join() {
+        let mut index = PriceIndex::default();
+        let mut first = q("venue-a", "99", "100", 1_000);
+        first.pair = PairKey { base: "chain-a:asset-1".into(), quote: "fiat:USD".into() };
+        let mut second = q("venue-b", "102", "103", 1_000);
+        second.pair = PairKey { base: "chain-b:asset-2".into(), quote: "fiat:USD".into() };
+        index.update(first, 1_000, 2_000).unwrap();
+        index.update(second, 1_000, 2_000).unwrap();
+        assert!(index.candidates(1_000, 2_000, d("0")).is_empty());
+    }
+
     #[test]
     fn stale_and_out_of_order_prices_are_rejected() {
         let mut index=PriceIndex::default();
