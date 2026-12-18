@@ -1493,6 +1493,7 @@ fn append_direct_opportunities(
                     &policies,
                     rules,
                     assets,
+                    transfer_routes,
                     treasury,
                     risk_config.max_book_age_ms,
                     now_ms,
@@ -1568,6 +1569,7 @@ fn append_direct_opportunities(
                         && paper_recovery_ok
                         && !control.stop_new_trades
                         && paper_selection.contains(&opportunity_index)
+                        && opportunity.route_cost.rebalance_cost_complete
                     {
                         if let (Some(buy_book), Some(sell_book)) = (
                             relevant.iter().find(|b| {
