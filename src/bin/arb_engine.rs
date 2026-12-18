@@ -1397,11 +1397,19 @@ fn update_and_print_best(
             .cloned()
     });
     match best {
-        Some(best) => print!(
-            "\r\x1b[2KBEST TRADE NET (rebalance unpriced): {} {} | BUY {} ({}) -> SELL {} ({}) | size {} | profit {} {} | +{}%",
-            best.base, best.quote, best.buy_venue, best.buy.symbol, best.sell_venue,
-            best.sell.symbol, best.base_quantity, best.profit, best.quote, best.net_return_pct
-        ),
+        Some(best) => {
+            let rebalance_status = if best.route_cost.rebalance_cost_complete {
+                "rebalance priced"
+            } else {
+                "rebalance unpriced"
+            };
+            print!(
+                "\r\x1b[2KBEST TRADE NET ({}) : {} {} | BUY {} ({}) -> SELL {} ({}) | size {} | profit {} {} | +{}%",
+                rebalance_status, best.base, best.quote, best.buy_venue, best.buy.symbol,
+                best.sell_venue, best.sell.symbol, best.base_quantity, best.profit,
+                best.quote, best.net_return_pct
+            );
+        }
         None => print!("\r\x1b[2KNo currently viable direct arbitrage opportunity (waiting for fresh, verified books and fee/inventory coverage)."),
     }
     let _ = std::io::stdout().flush();
