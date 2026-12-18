@@ -43,6 +43,35 @@ pub struct DirectOpportunity {
     pub buy: Conversion,
     pub sell: Conversion,
 }
+/// Analyse one canonical pair using all supplied venue books, returning the
+/// complete ranked candidate set (not just the single best result). Keeping
+/// the ranked set is important because later route construction may need a
+/// lower-ranked pair candidate to complete a profitable multi-leg path.
+pub fn scan_pair_direct(
+    books: &[Book],
+    fees: &BTreeMap<(String, String), FeePolicy>,
+    rules: &BTreeMap<(String, String), MarketRules>,
+    assets: &AssetRegistry,
+    treasury: &Treasury,
+    base_id: &str,
+    quote_id: &str,
+    max_age_ms: i64,
+    now_ms: i64,
+    min_return_pct: Decimal,
+) -> Vec<DirectOpportunity> {
+    let pair_books = books_for_pair(books, assets, base_id, quote_id);
+    scan_direct(
+        &pair_books,
+        fees,
+        rules,
+        assets,
+        treasury,
+        max_age_ms,
+        now_ms,
+        min_return_pct,
+    )
+}
+
 pub fn scan_direct(
     books: &[Book],
     fees: &BTreeMap<(String, String), FeePolicy>,
@@ -322,6 +351,24 @@ mod tests {
             selected.iter().map(|book| book.market.venue.as_str()).collect::<BTreeSet<_>>(),
             BTreeSet::from(["buy", "sell"])
         );
+    }
+
+    #[test]
+    fn pair_scan_returns_ranked_candidates_from_the_selected_pair_only() {
+        let (mut books, fees, rules, assets, treasury) = fixture();
+        let mut unrelated = book("other", "99", "100");
+        unrelated.market.native_symbol = "ETH/USDT".into();
+        unrelated.market.base = "ETH".into();
+        books.push(unrelated);
+        let mut assets = assets;
+        assets.insert(mapping("other", "ETH", AssetClass::Crypto));
+        assets.insert(mapping("other", "USDT", AssetClass::Stablecoin));
+        let found = scan_pair_direct(
+            &books, &fees, &rules, &assets, &treasury, "BTC", "USDT", 2_000, 10_000, d("0")
+        );
+        assert!(found.len() > 1);
+        assert!(found.iter().all(|candidate| candidate.base == "BTC" && candidate.quote == "USDT"));
+        assert!(found.windows(2).all(|pair| pair[0].net_return_pct >= pair[1].net_return_pct));
     }
 
     #[test]
