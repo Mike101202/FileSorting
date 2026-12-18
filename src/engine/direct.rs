@@ -10,6 +10,26 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+/// Select the live books for one canonical asset pair across every venue.
+/// Identity is resolved per venue; matching ticker text alone is never sufficient.
+pub fn books_for_pair(
+    books: &[Book],
+    assets: &AssetRegistry,
+    base_id: &str,
+    quote_id: &str,
+) -> Vec<Book> {
+    books
+        .iter()
+        .filter(|book| {
+            assets.canonical_crypto(&book.market.venue, &book.market.base)
+                == Some(base_id)
+                && assets.canonical_crypto(&book.market.venue, &book.market.quote)
+                    == Some(quote_id)
+        })
+        .cloned()
+        .collect()
+}
+
 pub struct DirectOpportunity {
     pub base: String,
     pub quote: String,
