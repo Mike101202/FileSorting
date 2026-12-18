@@ -354,6 +354,17 @@ mod tests {
     }
 
     #[test]
+    fn pair_selector_rejects_unverified_ticker_matches() {
+        let (books, _fees, _rules, mut assets, _treasury) = fixture();
+        let mut unverified = mapping("sell", "BTC", AssetClass::Crypto);
+        unverified.identity_verified = false;
+        assets.insert(unverified);
+        let selected = books_for_pair(&books, &assets, "BTC", "USDT");
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].market.venue, "buy");
+    }
+
+    #[test]
     fn pair_scan_returns_ranked_candidates_from_the_selected_pair_only() {
         let (mut books, fees, rules, assets, treasury) = fixture();
         let mut unrelated = book("other", "99", "100");
