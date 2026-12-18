@@ -326,6 +326,9 @@ mod tests {
         assert_eq!(cost, d("0.2"));
         assert!(summary.rebalance_cost_complete);
         assert_eq!(summary.estimated_rebalance_cost.unwrap().asset, "USDT");
+        assert_eq!(summary.transfer_hops, 2);
+        assert_eq!(summary.estimated_transfer_seconds, 120);
+        assert_eq!(summary.transfer_fees_by_asset.len(), 2);
     }
 
     #[test]
