@@ -2338,9 +2338,20 @@ async fn main() -> Result<()> {
     let max_ticker_age_ms = env::var("ARB_TICKER_MAX_AGE_MS")
         .ok().and_then(|v| v.parse::<i64>().ok())
         .filter(|v| (250..=60_000).contains(v)).unwrap_or(3_000);
-    let depth_quote_budget = env::var("ARB_DEPTH_QUOTE_BUDGET")
-        .ok().and_then(|v| Decimal::from_str(&v).ok())
-        .filter(|v| *v > Decimal::ZERO).unwrap_or(Decimal::from(1_000));
+    // Quote budgets are currency-specific. Applying (for example) 1,000
+    // USDT to a BTC-quoted market would be a dangerously different trade size.
+    // Configure as JSON, e.g. {"USDT":"1000","USDC":"1000","USD":"1000"}.
+    // Missing or invalid quote currencies are rejected rather than guessed.
+    let depth_quote_budgets: BTreeMap<String, Decimal> = env::var("ARB_DEPTH_QUOTE_BUDGETS")
+        .ok()
+        .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(&raw).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(quote, value)| {
+            let amount = Decimal::from_str(&value).ok()?;
+            (amount > Decimal::ZERO).then(|| (quote.trim().to_ascii_uppercase(), amount))
+        })
+        .collect();
     let max_depth_age_ms = env::var("ARB_DEPTH_MAX_AGE_MS")
         .ok().and_then(|v| v.parse::<i64>().ok())
         .filter(|v| (250..=10_000).contains(v)).unwrap_or(2_000);
@@ -2352,7 +2363,15 @@ async fn main() -> Result<()> {
         // from creating an unbounded REST request storm. Each candidate's
         // buy and sell books are fetched concurrently.
         while let Some(candidate) = depth_rx.recv().await {
-            match verify_candidate_depth(candidate.clone(), depth_quote_budget, max_depth_age_ms, &depth_fees, &depth_markets).await {
+            let Some(quote_budget) = depth_quote_budgets.get(&candidate.pair.quote).copied() else {
+                eprintln!(
+                    "DEPTH_REJECTED pair={}/{} buy={} sell={} reason=no positive ARB_DEPTH_QUOTE_BUDGETS entry for quote currency",
+                    candidate.pair.base, candidate.pair.quote,
+                    candidate.buy_venue, candidate.sell_venue
+                );
+                continue;
+            };
+            match verify_candidate_depth(candidate.clone(), quote_budget, max_depth_age_ms, &depth_fees, &depth_markets).await {
                 Ok(result) => eprintln!(
                     "DEPTH_VERIFIED pair={}/{} buy={} sell={} quote_spent={} base_qty={} quote_received={} net_profit={} net_profit_pct={} buy_fee_confidence={} sell_fee_confidence={} fees_verified={} buy_book_age_ms={} sell_book_age_ms={}",
                     result.candidate.pair.base, result.candidate.pair.quote,
