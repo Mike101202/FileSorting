@@ -2352,9 +2352,9 @@ async fn main() -> Result<()> {
         // from creating an unbounded REST request storm. Each candidate's
         // buy and sell books are fetched concurrently.
         while let Some(candidate) = depth_rx.recv().await {
-            match verify_candidate_depth(candidate, depth_quote_budget, max_depth_age_ms, &depth_fees, &depth_markets).await {
+            match verify_candidate_depth(candidate.clone(), depth_quote_budget, max_depth_age_ms, &depth_fees, &depth_markets).await {
                 Ok(result) => eprintln!(
-                    "DEPTH_VERIFIED pair={}/{} buy={} sell={} quote_spent={} base_qty={} quote_received={} net_profit={} net_profit_pct={} buy_fee_confidence={} sell_fee_confidence={} fees_verified={} buy_book_age_ms={} sell_book_age_ms=",
+                    "DEPTH_VERIFIED pair={}/{} buy={} sell={} quote_spent={} base_qty={} quote_received={} net_profit={} net_profit_pct={} buy_fee_confidence={} sell_fee_confidence={} fees_verified={} buy_book_age_ms={} sell_book_age_ms={}",
                     result.candidate.pair.base, result.candidate.pair.quote,
                     result.candidate.buy_venue, result.candidate.sell_venue,
                     result.quote_spent, result.base_quantity, result.quote_received,
