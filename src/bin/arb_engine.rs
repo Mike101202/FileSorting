@@ -29,7 +29,7 @@ use arb14_exchange_sweep::engine::{
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
     feed::{BookStore, MarketEvent},
-    fees::{FeePolicy, FeeRecord, FeeRegistry},
+    fees::{FeePolicy, FeeRegistry},
     journal::{EventJournal, JournalEvent},
     market_registry::MarketRegistry,
     monitor::JsonlTail,
