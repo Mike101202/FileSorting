@@ -117,6 +117,41 @@ impl RippleStudy {
             "USDT" | "USDC" | "DAI" | "FDUSD" | "TUSD" | "USDE" | "USDS" | "USD1" | "PYUSD"
         );
         if base == "BTC" && stable {
+            // BTC/stablecoin markets are often the leading signal. Compare a
+            // venue's first reaction with earlier reactions on every other
+            // venue before adding this shock to the rolling window.
+            let mut first_by_venue: BTreeMap<String, TimedShock> = BTreeMap::new();
+            for root in self.recent.iter().filter(|r| {
+                r.base == base
+                    && r.quote == quote
+                    && r.shock.venue != shock.venue
+                    && r.shock.direction == shock.direction
+                    && now >= r.shock.received_ts_ms
+            }) {
+                let venue = root.shock.venue.clone();
+                let replace = first_by_venue.get(&venue).is_none_or(|existing| {
+                    root.shock.received_ts_ms < existing.shock.received_ts_ms
+                });
+                if replace {
+                    first_by_venue.insert(venue, root.clone());
+                }
+            }
+            for root in first_by_venue.values() {
+                out.push(RippleResponse {
+                    response_type: "cross_venue_lag".into(),
+                    root_venue: root.shock.venue.clone(),
+                    root_market: root.shock.market.clone(),
+                    target_venue: shock.venue.clone(),
+                    target_market: shock.market.clone(),
+                    lag_ms: now - root.shock.received_ts_ms,
+                    root_change_pct: root.shock.change_pct,
+                    target_change_pct: shock.change_pct,
+                    expected_relation: "same_direction".into(),
+                    actual_relation: shock.direction.clone(),
+                    root_fee_rate: root.fee_rate,
+                    target_fee_rate: fee_rate,
+                });
+            }
             self.recent.push(TimedShock {
                 shock: shock.clone(),
                 base: base.into(),
@@ -241,6 +276,34 @@ mod cross_venue_lag_tests {
             received_ts_ms: received,
         }
     }
+    #[test]
+    fn measures_cross_venue_lag_for_btc_stablecoin_leading_markets() {
+        let mut study = RippleStudy::default();
+        study.ingest(
+            shock("venue_a", 1_000),
+            "BTC",
+            "USDT",
+            Some("0.001".parse().unwrap()),
+            60_000,
+        );
+        let responses = study.ingest(
+            shock("venue_b", 1_075),
+            "BTC",
+            "USDT",
+            Some("0.002".parse().unwrap()),
+            60_000,
+        );
+        let lag = responses
+            .iter()
+            .find(|response| response.response_type == "cross_venue_lag")
+            .expect("BTC/stablecoin venue reaction should be measured");
+        assert_eq!(lag.root_venue, "venue_a");
+        assert_eq!(lag.target_venue, "venue_b");
+        assert_eq!(lag.lag_ms, 75);
+        assert_eq!(lag.root_fee_rate, Some("0.001".parse().unwrap()));
+        assert_eq!(lag.target_fee_rate, Some("0.002".parse().unwrap()));
+    }
+
     #[test]
     fn emits_pairwise_lags_from_each_source_venue_using_its_first_reaction() {
         let mut study = RippleStudy::default();
