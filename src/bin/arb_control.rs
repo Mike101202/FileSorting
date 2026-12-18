@@ -2,10 +2,10 @@ use anyhow::{Context, Result};
 use serde_json::json;
 use std::{
     env,
+    fs::{self, OpenOptions},
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    fs::{self, OpenOptions},
     process::{Child, Command, ExitStatus},
     sync::{Arc, Mutex},
     thread,
@@ -43,7 +43,11 @@ impl Controller {
         let engine_path = executable
             .parent()
             .context("dashboard executable has no parent directory")?
-            .join(if cfg!(windows) { "arb_engine.exe" } else { "arb_engine" });
+            .join(if cfg!(windows) {
+                "arb_engine.exe"
+            } else {
+                "arb_engine"
+            });
         if !engine_path.is_file() {
             anyhow::bail!(
                 "engine executable not found at {}; build it first with cargo build --release --bin arb_engine",
@@ -54,7 +58,10 @@ impl Controller {
         if let Some(parent) = log_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let log = OpenOptions::new().create(true).append(true).open(&log_path)?;
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)?;
         let error_log = log.try_clone()?;
         let child = Command::new(engine_path)
             .current_dir(&self.root)
@@ -84,7 +91,10 @@ impl Controller {
         let running = self.engine.is_some();
         let pid = self.engine.as_ref().map(Child::id);
         let uptime_seconds = self.started_at.and_then(|started| {
-            SystemTime::now().duration_since(started).ok().map(|d| d.as_secs())
+            SystemTime::now()
+                .duration_since(started)
+                .ok()
+                .map(|d| d.as_secs())
         });
         let direct = tail_jsonl(&self.root.join("data/opportunities/direct.jsonl"), 30);
         let cycles = tail_jsonl(&self.root.join("data/opportunities/cycles.jsonl"), 30);
@@ -122,13 +132,17 @@ fn terminate_child(child: &mut Child) -> Result<ExitStatus> {
 }
 
 fn tail_text(path: &Path, max_bytes: usize) -> String {
-    let Ok(content) = std::fs::read_to_string(path) else { return String::new() };
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
     let start = content.len().saturating_sub(max_bytes);
     String::from_utf8_lossy(&content.as_bytes()[start..]).into_owned()
 }
 
 fn tail_jsonl(path: &Path, limit: usize) -> Vec<serde_json::Value> {
-    let Ok(content) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
     content
         .lines()
         .rev()
@@ -151,7 +165,12 @@ fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]
 }
 
 fn json(stream: &mut TcpStream, status: &str, value: serde_json::Value) -> Result<()> {
-    respond(stream, status, "application/json; charset=utf-8", &serde_json::to_vec(&value)?)
+    respond(
+        stream,
+        status,
+        "application/json; charset=utf-8",
+        &serde_json::to_vec(&value)?,
+    )
 }
 
 fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<()> {
@@ -159,8 +178,12 @@ fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<(
     let mut request = Vec::with_capacity(1024);
     let mut byte = [0u8; 1];
     while !request.ends_with(b"\r\n\r\n") {
-        if request.len() >= 16 * 1024 { anyhow::bail!("HTTP headers too large"); }
-        if stream.read(&mut byte)? == 0 { anyhow::bail!("connection closed"); }
+        if request.len() >= 16 * 1024 {
+            anyhow::bail!("HTTP headers too large");
+        }
+        if stream.read(&mut byte)? == 0 {
+            anyhow::bail!("connection closed");
+        }
         request.push(byte[0]);
     }
     let line = String::from_utf8_lossy(&request);
@@ -170,7 +193,8 @@ fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<(
             .map(|(_, value)| value.trim().to_ascii_lowercase())
     });
     if !host.as_deref().is_some_and(|value| {
-        value.starts_with("127.0.0.1:") || value.starts_with("localhost:")
+        value.starts_with("127.0.0.1:")
+            || value.starts_with("localhost:")
             || value.starts_with("[::1]:")
     }) {
         anyhow::bail!("request Host header is not a loopback host");
@@ -193,27 +217,61 @@ fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<(
     let path = parts.next().unwrap_or("");
     match (method, path) {
         ("GET", "/") | ("GET", "/control") => {
-            respond(&mut stream, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes())?;
+            respond(
+                &mut stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                PAGE.as_bytes(),
+            )?;
         }
         ("GET", "/api/status") => {
-            let result = controller.lock().map_err(|_| anyhow::anyhow!("controller lock poisoned"))?.status();
+            let result = controller
+                .lock()
+                .map_err(|_| anyhow::anyhow!("controller lock poisoned"))?
+                .status();
             match result {
                 Ok(value) => json(&mut stream, "200 OK", value)?,
-                Err(error) => json(&mut stream, "500 Internal Server Error", json!({"error": error.to_string()}))?,
+                Err(error) => json(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    json!({"error": error.to_string()}),
+                )?,
             }
         }
         ("POST", "/api/start") => {
-            let result = controller.lock().map_err(|_| anyhow::anyhow!("controller lock poisoned"))?.start();
+            let result = controller
+                .lock()
+                .map_err(|_| anyhow::anyhow!("controller lock poisoned"))?
+                .start();
             match result {
-                Ok(()) => json(&mut stream, "200 OK", json!({"ok": true, "message": "Engine started"}))?,
-                Err(error) => json(&mut stream, "409 Conflict", json!({"ok": false, "error": error.to_string()}))?,
+                Ok(()) => json(
+                    &mut stream,
+                    "200 OK",
+                    json!({"ok": true, "message": "Engine started"}),
+                )?,
+                Err(error) => json(
+                    &mut stream,
+                    "409 Conflict",
+                    json!({"ok": false, "error": error.to_string()}),
+                )?,
             }
         }
         ("POST", "/api/stop") => {
-            let result = controller.lock().map_err(|_| anyhow::anyhow!("controller lock poisoned"))?.stop();
+            let result = controller
+                .lock()
+                .map_err(|_| anyhow::anyhow!("controller lock poisoned"))?
+                .stop();
             match result {
-                Ok(()) => json(&mut stream, "200 OK", json!({"ok": true, "message": "Engine stopped"}))?,
-                Err(error) => json(&mut stream, "500 Internal Server Error", json!({"ok": false, "error": error.to_string()}))?,
+                Ok(()) => json(
+                    &mut stream,
+                    "200 OK",
+                    json!({"ok": true, "message": "Engine stopped"}),
+                )?,
+                Err(error) => json(
+                    &mut stream,
+                    "500 Internal Server Error",
+                    json!({"ok": false, "error": error.to_string()}),
+                )?,
             }
         }
         _ => json(&mut stream, "404 Not Found", json!({"error": "not found"}))?,
@@ -222,12 +280,16 @@ fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<(
 }
 
 fn main() -> Result<()> {
-    let root = PathBuf::from(env::var_os("ARB_DATA_DIR").unwrap_or(env::current_dir()?.into_os_string()));
+    let root =
+        PathBuf::from(env::var_os("ARB_DATA_DIR").unwrap_or(env::current_dir()?.into_os_string()));
     let address = env::var("ARB_CONTROL_BIND").unwrap_or_else(|_| "127.0.0.1:8766".into());
     if !address.starts_with("127.0.0.1:") && !address.starts_with("[::1]:") {
-        anyhow::bail!("control server must bind to localhost; refusing non-local address {address}");
+        anyhow::bail!(
+            "control server must bind to localhost; refusing non-local address {address}"
+        );
     }
-    let listener = TcpListener::bind(&address).with_context(|| format!("bind HTTP control page at {address}"))?;
+    let listener = TcpListener::bind(&address)
+        .with_context(|| format!("bind HTTP control page at {address}"))?;
     let controller = Arc::new(Mutex::new(Controller {
         root,
         engine: None,
