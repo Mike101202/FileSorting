@@ -1541,7 +1541,7 @@ fn append_direct_opportunities(
                     while cache.len() > 64 {
                         let oldest = cache.iter()
                             .min_by_key(|(_, (updated, _))| *updated)
-                            .map(|(key, _)| key.clone());
+                            .map(|(key, _)| (*key).clone());
                         if let Some(key) = oldest {
                             cache.remove(&key);
                         } else {
