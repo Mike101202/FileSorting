@@ -283,7 +283,7 @@ impl AssetRegistry {
             "ZCHF" => "CHF",
             other => other,
         };
-        Some(format!("fiat:{fiat_code}"))
+        Some(format!("fiat:{}", fiat_code.to_ascii_lowercase()))
     }
 
     pub fn market_is_crypto_crypto(&self, venue: &str, base: &str, quote: &str) -> bool {
@@ -362,7 +362,7 @@ mod tests {
         assert_eq!(assets.canonical_market_asset("kraken", "XYZ"), None);
         assert_eq!(
             assets.canonical_market_asset("kraken", "ZUSD"),
-            Some("fiat:USD".into())
+            Some("fiat:usd".into())
         );
     }
 
