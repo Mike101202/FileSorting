@@ -104,6 +104,8 @@ pub fn scan_pair_direct_candidates(
             &candidate.base,
             &candidate.quote,
             candidate.base_quantity,
+            (treasury.available(&candidate.buy_venue, &candidate.buy.output_asset)
+                + candidate.buy.output_amount) * base_scale,
             candidate.quote_cost,
             candidate.quote_proceeds,
             candidate.buy.vwap,
@@ -377,6 +379,16 @@ mod tests {
             Balance {
                 total: d("1000"),
                 available: d("1000"),
+                reserved: Decimal::ZERO,
+                in_flight: Decimal::ZERO,
+                updated_at_ms: 10_000,
+            },
+        );
+        treasury.balances.insert(
+            "buy|BTC".into(),
+            Balance {
+                total: d("1"),
+                available: d("1"),
                 reserved: Decimal::ZERO,
                 in_flight: Decimal::ZERO,
                 updated_at_ms: 10_000,
