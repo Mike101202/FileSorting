@@ -134,6 +134,9 @@ mod tests {
             quote_proceeds: d(cost) + Decimal::ONE,
             profit: Decimal::ONE,
             net_return_pct: d(return_pct),
+            base_rebalance_cost_quote: None,
+            base_rebalance_cost_complete: false,
+            route_cost: Default::default(),
             buy: conversion.clone(),
             sell: Conversion {
                 venue: "sell".into(),
