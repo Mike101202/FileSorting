@@ -29,6 +29,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#111923;border-radius
 <section class="panel wide"><h2>Recent direct opportunities</h2><pre id="direct">No records yet.</pre></section>
 <section class="panel"><h2>Recent same-exchange cycles</h2><pre id="cycles">No records yet.</pre></section>
 <section class="panel"><h2>Recent multi-venue routes</h2><pre id="multi">No records yet.</pre></section>
+<section class="panel wide"><h2>Engine log</h2><pre id="log">No engine log yet.</pre></section>
 </div>
 <script>
 const $=id=>document.getElementById(id);
@@ -47,7 +48,7 @@ async function refresh(){
   $("root").textContent=s.root;
   $("exit").textContent=s.last_exit?("Last exit: "+s.last_exit):"";
   $("start").disabled=s.running;$("stop").disabled=!s.running;
-  showRows("direct",s.opportunities.direct);showRows("cycles",s.opportunities.cycles);showRows("multi",s.opportunities.multi_venue);
+  showRows("direct",s.opportunities.direct);showRows("cycles",s.opportunities.cycles);showRows("multi",s.opportunities.multi_venue);$("log").textContent=s.engine_log||"No engine log yet.";
  }catch(e){$("state").textContent="Control server error";$("message").textContent=e.message}
 }
 $("start").onclick=async()=>{try{$("message").textContent=(await request("/api/start","POST")).message;await refresh()}catch(e){$("message").textContent=e.message}};
