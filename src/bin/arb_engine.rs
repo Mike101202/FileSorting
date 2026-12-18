@@ -25,7 +25,7 @@ use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
-    direct::{scan_direct, DirectOpportunity},
+    direct::{books_for_pair, scan_direct, DirectOpportunity},
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
     feed::{BookStore, MarketEvent},
@@ -1464,16 +1464,7 @@ fn append_direct_opportunities(
         if let (Some(base_id), Some(quote_id)) = (base_id, quote_id) {
             // Only compare books whose base and quote have verified canonical identities.
             // This prevents a coincidentally matching ticker from being treated as one asset.
-            let mut relevant: Vec<Book> = all
-                .iter()
-                .filter(|b| {
-                    assets.canonical_crypto(&b.market.venue, &b.market.base)
-                        == Some(base_id.as_str())
-                        && assets.canonical_crypto(&b.market.venue, &b.market.quote)
-                            == Some(quote_id.as_str())
-                })
-                .cloned()
-                .collect();
+            let mut relevant = books_for_pair(&all, assets, &base_id, &quote_id);
             if control.mode == ExecutionMode::Paper && paper_recovery_ok {
                 for book in &mut relevant {
                     paper_liquidity.apply_book(book);
