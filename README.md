@@ -8,7 +8,7 @@ The first objective is to observe a broad candidate universe, measure which exch
 
 Discovery catalogue membership is not trading permission. A successful build, Cargo feature, WebSocket handshake or task-start message is not proof of a working order book. Each venue/market must produce valid snapshots and updates and demonstrate acceptable health before it can be treated as a usable feed.
 
-## Current market-data paths
+## Legacy broad-book collector paths (not the primary arbitrage discovery path)
 
 - CCXT Pro multiplexed WebSocket: Binance, Bybit, Bitget, Crypto.com, KuCoin and OKX.
 - Native WebSocket: Coinbase Exchange, Kraken v2, Gate.io, Bitstamp, CoinJar Exchange, BTC Markets and MEXC.
@@ -18,7 +18,9 @@ Discovery catalogue membership is not trading permission. A successful build, Ca
 
 The feed event loop journals snapshots, deltas, heartbeats and adapter faults. Books are sequence/checksum gated where the native adapter supplies those controls. Invalid or incomplete books are rejected. The CCXT paths rely on CCXT's internal book maintenance where portable sequence values are unavailable; this still needs venue-by-venue live validation.
 
-## Run the discovery collector
+## Run ticker-first arbitrage discovery
+
+The primary arbitrage discovery path is `arb_engine`: it compares compact ticker observations first and requests order-book depth only for promising candidates. It does not maintain a full order book for every market as its discovery method.
 
 See **[docs/RUN_DISCOVERY.md](docs/RUN_DISCOVERY.md)** for the exact preparation and run sequence. In short:
 
@@ -26,10 +28,17 @@ See **[docs/RUN_DISCOVERY.md](docs/RUN_DISCOVERY.md)** for the exact preparation
 cargo run --release --locked --bin arb_configure
 # Open http://127.0.0.1:8765, select exchanges/assets, save, then Ctrl-C.
 cargo run --release --locked --bin arb_catalogue
-bash scripts/run_discovery.sh
+# Review verified asset identity and configure real fee/treasury data.
+cargo run --release --locked --bin arb_engine
 ```
 
+Candidate depth verification requires explicit quote-specific budgets, for example `ARB_DEPTH_QUOTE_BUDGETS='{"USDT":"1000","USDC":"1000","USD":"1000"}'`. Missing quote-currency budgets and unresolved fee policies cause candidates to be rejected. A gross ticker spread is not net profit. No live orders are placed.
+
 The local browser-based pre-run selector saves the chosen exchange and asset universe to `config/setup.json`. See **[docs/INITIAL_SETUP.md](docs/INITIAL_SETUP.md)** for the complete market-identity, availability and inventory preparation sequence.
+
+## Legacy broad-book collector
+
+`scripts/run_discovery.sh` launches the separate `market_collector` program, which records broad book data for feed diagnostics and historical research. It is not the primary ticker-first arbitrage discovery path. Use it only when deliberately conducting a controlled full-book feed study; it can create substantially more market-data traffic and storage.
 
 The catalogue step requires public network access and Python 3. It downloads and normalises the 13 native-API catalogue sources plus ten additional CCXT Rust catalogue sources (23 venues total when all are selected in config/setup.example.json), then builds the exchange asset registry. The ten CCXT sources preserve unified market metadata, raw exchange fields, limits and precision; only explicitly identified spot markets are included, and markets with unknown activity are retained as non-tradable rather than assumed active. Review the catalogue and asset identity audit before starting collection.
 
