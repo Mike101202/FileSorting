@@ -295,6 +295,18 @@ mod tests {
                 withdrawal_fee: d("0.1"), minimum: d("0.1"), maximum: None,
                 estimated_seconds: 60, enabled: true, verified: true,
             },
+            crate::engine::transfer::TransferRoute {
+                source_venue: "buy".into(), destination_venue: "sell".into(),
+                asset: "BTC".into(), network: "expensive".into(),
+                withdrawal_fee: d("0.01"), minimum: d("0.01"), maximum: None,
+                estimated_seconds: 60, enabled: true, verified: true,
+            },
+            crate::engine::transfer::TransferRoute {
+                source_venue: "sell".into(), destination_venue: "buy".into(),
+                asset: "USDT".into(), network: "expensive".into(),
+                withdrawal_fee: d("0.5"), minimum: d("0.5"), maximum: None,
+                estimated_seconds: 60, enabled: true, verified: true,
+            },
         ];
         let cost = estimate_direct_rebalance_cost(
             &mut summary, &transfers, "buy", "sell", "BTC", "USDT",
