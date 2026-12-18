@@ -493,6 +493,31 @@ mod tests {
     }
 
     #[test]
+    fn linked_inventory_cycle_supports_five_trade_opportunities() {
+        let (books, fees, rules, assets, treasury) = fixture();
+        let template = scan_direct(
+            &books, &fees, &rules, &assets, &treasury, 2_000, 10_000, Decimal::MIN,
+        ).into_iter().next().unwrap();
+        let venues = ["A", "B", "C", "D", "E"];
+        let mut candidates = Vec::new();
+        for index in 0..5 {
+            let mut candidate = template.clone();
+            candidate.buy_venue = venues[index].into();
+            candidate.sell_venue = venues[(index + 1) % venues.len()].into();
+            candidate.base = format!("COIN{index}");
+            candidate.quote_cost = d("100");
+            candidate.profit = d("1");
+            candidate.net_return_pct = d("1");
+            candidate.route_cost.rebalance_cost_complete = true;
+            candidates.push(candidate);
+        }
+        let routes = crate::engine::route::find_linked_inventory_routes(
+            &candidates, 5, d("0"),
+        );
+        assert!(routes.iter().any(|route| route.trading_legs == 5));
+    }
+
+    #[test]
     fn linked_inventory_cycle_rejects_unpriced_rebalancing() {
         let (books, fees, rules, assets, treasury) = fixture();
         let mut first = scan_direct(
