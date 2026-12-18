@@ -5,6 +5,7 @@ pub mod ccxt_feed;
 pub mod ccxt_rest_feed;
 pub mod ccxt_pro_single_feed;
 pub mod ccxt_ticker_feed;
+pub mod candidate_depth;
 pub mod direct;
 pub mod discovery;
 pub mod execution;
