@@ -25,7 +25,7 @@ use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
-    direct::{books_for_pair, scan_direct, scan_pair_direct, scan_pair_direct_candidates, DirectOpportunity},
+    direct::{books_for_pair, scan_direct, scan_pair_direct_candidates, DirectOpportunity},
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
     feed::{BookStore, MarketEvent},
@@ -1509,9 +1509,20 @@ fn append_direct_opportunities(
                     risk_config.max_book_age_ms,
                     now_ms,
                 );
-                // Bound retained candidates per pair while preserving alternative
-                // sizes and venues for the multi-leg linker.
-                pair_candidates.truncate(50);
+                // Keep a bounded size ladder for every directed venue pair.
+                // A global top-N would discard weaker edges that may complete a cycle.
+                let mut retained_by_venue_pair: BTreeMap<(String, String), usize> = BTreeMap::new();
+                pair_candidates.retain(|candidate| {
+                    let count = retained_by_venue_pair
+                        .entry((candidate.buy_venue.clone(), candidate.sell_venue.clone()))
+                        .or_insert(0);
+                    if *count >= 10 {
+                        false
+                    } else {
+                        *count += 1;
+                        true
+                    }
+                });
                 let opportunities: Vec<DirectOpportunity> = pair_candidates
                     .iter()
                     .filter(|candidate| {
