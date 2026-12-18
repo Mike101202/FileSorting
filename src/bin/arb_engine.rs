@@ -2289,11 +2289,11 @@ async fn main() -> Result<()> {
                 format!("last update {:.1}s ago", monotonic_ns().saturating_sub(last_ns) as f64 / 1_000_000_000.0)
             };
             eprintln!(
-                "STATUS | uptime {}s | feed tasks launched {}/{} | subscriptions {} | events {} (snapshots {}, deltas {}, faults {}) | queue {} | {} | live orders DISABLED",
+                "STATUS | uptime {}s | markets {} | subscriptions {} | feed tasks launched {} | events {} (snapshots {}, deltas {}, faults {}) | queue {} | {} | live orders DISABLED",
                 elapsed,
-                feed_task_count,
-                feed_task_count,
+                market_count,
                 subscription_count,
+                feed_task_count,
                 events,
                 status_counters.snapshots.load(Ordering::Relaxed),
                 status_counters.deltas.load(Ordering::Relaxed),
@@ -2333,7 +2333,9 @@ async fn main() -> Result<()> {
         counters.snapshots.fetch_add(snapshots_in_batch, Ordering::Relaxed);
         counters.deltas.fetch_add(deltas_in_batch, Ordering::Relaxed);
         counters.faults.fetch_add(faults_in_batch, Ordering::Relaxed);
-        counters.last_event_ns.store(monotonic_ns(), Ordering::Relaxed);
+        if snapshots_in_batch + deltas_in_batch > 0 {
+            counters.last_event_ns.store(monotonic_ns(), Ordering::Relaxed);
+        }
         counters.queue_depth.store(rx.len() as u64, Ordering::Relaxed);
 
         let journal_events = batch
