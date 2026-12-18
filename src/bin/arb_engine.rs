@@ -2391,9 +2391,9 @@ async fn main() -> Result<()> {
         .map(|v| markets.subscriptions_for_venue(v.id, &feed_assets).len())
         .sum();
     eprintln!(
-        "ARB engine started: {} market records, {} non-fiat crypto/crypto subscriptions, {} venue feed tasks ({} CCXT multi-symbol, {} native plus CCXT Pro single-symbol). Mode={:?}; live order placement is disabled.",
+        "ARB engine started: {} market records, {} legacy crypto/crypto subscriptions, {} feed tasks ({} ticker, {} CCXT multi-symbol, {} native plus CCXT Pro single-symbol). Mode={:?}; live order placement is disabled.",
         markets.len(), subscriptions, ticker_tasks.len() + ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len(),
-        ccxt_tasks.len(), native_tasks.len() + ccxt_pro_tasks.len(), control.mode
+        ticker_tasks.len(), ccxt_tasks.len(), native_tasks.len() + ccxt_pro_tasks.len(), control.mode
     );
     if assets.len() == 0 {
         eprintln!("WARNING: asset registry is empty. Identity-safe arbitrage requires verified asset mappings.");
