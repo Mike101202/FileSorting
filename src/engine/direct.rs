@@ -2,12 +2,34 @@ use crate::engine::{
     assets::AssetRegistry,
     execution::{simulate, Conversion, MarketRules, Side},
     fees::FeePolicy,
+    route_cost::{estimate_base_rebalance_cost, estimate_direct_rebalance_cost, summarize_conversions, RouteCostSummary},
+    transfer::TransferRoute,
     treasury::Treasury,
     Book,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Select the live books for one canonical asset pair across every venue.
+/// Identity is resolved per venue; matching ticker text alone is never sufficient.
+pub fn books_for_pair(
+    books: &[Book],
+    assets: &AssetRegistry,
+    base_id: &str,
+    quote_id: &str,
+) -> Vec<Book> {
+    books
+        .iter()
+        .filter(|book| {
+            assets.canonical_crypto(&book.market.venue, &book.market.base)
+                == Some(base_id)
+                && assets.canonical_crypto(&book.market.venue, &book.market.quote)
+                    == Some(quote_id)
+        })
+        .cloned()
+        .collect()
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DirectOpportunity {
@@ -20,9 +42,109 @@ pub struct DirectOpportunity {
     pub quote_proceeds: Decimal,
     pub profit: Decimal,
     pub net_return_pct: Decimal,
+    #[serde(default)]
+    pub base_rebalance_cost_quote: Option<Decimal>,
+    #[serde(default)]
+    pub base_rebalance_cost_complete: bool,
+    /// Trading fees are itemised; false rebalance completeness means the
+    /// displayed return is not yet a fully rebalanced portfolio return.
+    pub route_cost: RouteCostSummary,
     pub buy: Conversion,
     pub sell: Conversion,
 }
+/// Analyse an already-selected canonical pair across its venue books.
+/// Returns the complete ranked candidate set, not just the single best result,
+/// so later route construction can use a lower-ranked candidate when needed.
+pub fn scan_pair_direct(
+    pair_books: &[Book],
+    fees: &BTreeMap<(String, String), FeePolicy>,
+    rules: &BTreeMap<(String, String), MarketRules>,
+    assets: &AssetRegistry,
+    transfers: &[TransferRoute],
+    treasury: &Treasury,
+    max_age_ms: i64,
+    now_ms: i64,
+    min_return_pct: Decimal,
+) -> Vec<DirectOpportunity> {
+    let mut candidates = scan_pair_direct_candidates(
+        pair_books, fees, rules, assets, transfers, treasury, max_age_ms, now_ms,
+    );
+    candidates.retain(|candidate| {
+        !candidate.route_cost.rebalance_cost_complete || candidate.net_return_pct >= min_return_pct
+    });
+    candidates
+}
+
+/// Return every executable size candidate for a selected pair, including
+/// negative-return legs. The route linker needs those alternatives because a
+/// losing intermediate leg can still belong to a profitable complete cycle.
+pub fn scan_pair_direct_candidates(
+    pair_books: &[Book],
+    fees: &BTreeMap<(String, String), FeePolicy>,
+    rules: &BTreeMap<(String, String), MarketRules>,
+    assets: &AssetRegistry,
+    transfers: &[TransferRoute],
+    treasury: &Treasury,
+    max_age_ms: i64,
+    now_ms: i64,
+) -> Vec<DirectOpportunity> {
+    let mut candidates = scan_direct(
+        pair_books, fees, rules, assets, treasury, max_age_ms, now_ms, Decimal::MIN,
+    );
+    for candidate in &mut candidates {
+        let base_scale = assets
+            .get(&candidate.buy_venue, &candidate.buy.output_asset)
+            .map(|mapping| mapping.unit_scale)
+            .unwrap_or(Decimal::ONE);
+        let quote_scale = assets
+            .get(&candidate.buy_venue, &candidate.buy.input_asset)
+            .map(|mapping| mapping.unit_scale)
+            .unwrap_or(Decimal::ONE);
+        let base_source_available = (treasury.available(
+            &candidate.buy_venue,
+            &candidate.buy.output_asset,
+        ) + candidate.buy.output_amount) * base_scale;
+        if let Ok((base_cost, _base_fee)) = estimate_base_rebalance_cost(
+            transfers,
+            &candidate.buy_venue,
+            &candidate.sell_venue,
+            &candidate.base,
+            candidate.base_quantity,
+            base_source_available,
+            candidate.buy.vwap,
+            base_scale,
+            quote_scale,
+        ) {
+            candidate.base_rebalance_cost_quote = Some(base_cost);
+            candidate.base_rebalance_cost_complete = true;
+        }
+        if let Ok(rebalance_cost) = estimate_direct_rebalance_cost(
+            &mut candidate.route_cost,
+            transfers,
+            &candidate.buy_venue,
+            &candidate.sell_venue,
+            &candidate.base,
+            &candidate.quote,
+            candidate.base_quantity,
+            base_source_available,
+            candidate.quote_cost,
+            candidate.quote_proceeds,
+            candidate.buy.vwap,
+            base_scale,
+            quote_scale,
+        ) {
+            candidate.profit -= rebalance_cost;
+            candidate.net_return_pct = candidate.profit / candidate.quote_cost * Decimal::from(100);
+        }
+    }
+    candidates.sort_by(|a, b| {
+        b.net_return_pct
+            .cmp(&a.net_return_pct)
+            .then_with(|| b.profit.cmp(&a.profit))
+    });
+    candidates
+}
+
 pub fn scan_direct(
     books: &[Book],
     fees: &BTreeMap<(String, String), FeePolicy>,
@@ -173,13 +295,17 @@ pub fn scan_direct(
                 let profit = proceeds - cost;
                 let pct = profit / cost * Decimal::from(100);
                 if pct >= min_return_pct {
+                    let route_cost = summarize_conversions(&[buy.clone(), sell.clone()]);
                     out.push(DirectOpportunity {
                         base: base_id.into(), quote: quote_id.into(),
                         buy_venue: buy_book.market.venue.clone(),
                         sell_venue: sell_book.market.venue.clone(),
                         base_quantity: sell.filled_base * sell_base_scale,
                         quote_cost: cost, quote_proceeds: proceeds, profit,
-                        net_return_pct: pct, buy, sell,
+                        net_return_pct: pct,
+                        base_rebalance_cost_quote: None,
+                        base_rebalance_cost_complete: false,
+                        route_cost, buy, sell,
                     });
                 }
             }
@@ -197,6 +323,7 @@ pub fn scan_direct(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
     use crate::engine::{
         assets::{AssetClass, AssetMapping},
         fees::FeePolicy,
@@ -282,6 +409,16 @@ mod tests {
             },
         );
         treasury.balances.insert(
+            "buy|BTC".into(),
+            Balance {
+                total: d("1"),
+                available: d("1"),
+                reserved: Decimal::ZERO,
+                in_flight: Decimal::ZERO,
+                updated_at_ms: 10_000,
+            },
+        );
+        treasury.balances.insert(
             "sell|BTC".into(),
             Balance {
                 total: d("10"),
@@ -293,6 +430,157 @@ mod tests {
         );
         (books, fees, BTreeMap::new(), assets, treasury)
     }
+    #[test]
+    fn pair_selector_collects_the_same_canonical_pair_across_venues() {
+        let (books, _fees, _rules, assets, _treasury) = fixture();
+        let selected = books_for_pair(&books, &assets, "BTC", "USDT");
+        assert_eq!(selected.len(), 2);
+        assert_eq!(
+            selected.iter().map(|book| book.market.venue.as_str()).collect::<BTreeSet<_>>(),
+            BTreeSet::from(["buy", "sell"])
+        );
+    }
+
+    #[test]
+    fn pair_selector_rejects_unverified_ticker_matches() {
+        let (books, _fees, _rules, mut assets, _treasury) = fixture();
+        let mut unverified = mapping("sell", "BTC", AssetClass::Crypto);
+        unverified.identity_verified = false;
+        assets.insert(unverified);
+        let selected = books_for_pair(&books, &assets, "BTC", "USDT");
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].market.venue, "buy");
+    }
+
+    #[test]
+    fn pair_scan_returns_ranked_candidates_from_the_selected_pair_only() {
+        let (mut books, fees, rules, assets, treasury) = fixture();
+        let mut unrelated = book("other", "99", "100");
+        unrelated.market.native_symbol = "ETH/USDT".into();
+        unrelated.market.base = "ETH".into();
+        books.push(unrelated);
+        let mut assets = assets;
+        assets.insert(mapping("other", "ETH", AssetClass::Crypto));
+        assets.insert(mapping("other", "USDT", AssetClass::Stablecoin));
+        let pair_books = books_for_pair(&books, &assets, "BTC", "USDT");
+        let found = scan_pair_direct(
+            &pair_books, &fees, &rules, &assets, &[], &treasury, 2_000, 10_000, d("0")
+        );
+        assert!(found.len() > 1);
+        assert!(found.iter().all(|candidate| candidate.base == "BTC" && candidate.quote == "USDT"));
+        assert!(found.windows(2).all(|pair| pair[0].net_return_pct >= pair[1].net_return_pct));
+    }
+
+    #[test]
+    fn pair_scan_deducts_verified_two_way_rebalance_cost() {
+        let (books, fees, rules, assets, treasury) = fixture();
+        let transfers = vec![
+            TransferRoute {
+                source_venue: "buy".into(), destination_venue: "sell".into(),
+                asset: "BTC".into(), network: "chain".into(),
+                withdrawal_fee: d("0.001"), minimum: d("0.001"), maximum: None,
+                estimated_seconds: 60, enabled: true, verified: true,
+            },
+            TransferRoute {
+                source_venue: "sell".into(), destination_venue: "buy".into(),
+                asset: "USDT".into(), network: "chain".into(),
+                withdrawal_fee: d("0.1"), minimum: d("0.1"), maximum: None,
+                estimated_seconds: 60, enabled: true, verified: true,
+            },
+        ];
+        let raw = scan_direct(&books, &fees, &rules, &assets, &treasury, 2_000, 10_000, d("0"));
+        let priced = scan_pair_direct(
+            &books, &fees, &rules, &assets, &transfers, &treasury, 2_000, 10_000, d("0")
+        );
+        assert!(!priced.is_empty());
+        assert!(priced.iter().all(|candidate| candidate.base_rebalance_cost_complete));
+        assert!(priced.iter().all(|candidate| candidate.base_rebalance_cost_quote.is_some()));
+        assert!(priced.iter().all(|candidate| candidate.route_cost.rebalance_cost_complete));
+        assert!(priced[0].net_return_pct < raw[0].net_return_pct);
+        assert_eq!(priced[0].route_cost.transfer_hops, 2);
+    }
+
+    #[test]
+    fn linked_inventory_cycle_can_include_a_negative_intermediate_leg() {
+        let (books, fees, rules, assets, treasury) = fixture();
+        let mut first = scan_direct(
+            &books, &fees, &rules, &assets, &treasury, 2_000, 10_000, Decimal::MIN,
+        ).into_iter().next().unwrap();
+        first.buy_venue = "venue-a".into();
+        first.sell_venue = "venue-b".into();
+        first.quote_cost = d("100");
+        first.quote_proceeds = d("98");
+        first.profit = d("-2");
+        first.net_return_pct = d("-2");
+        first.base_rebalance_cost_quote = Some(d("0"));
+        first.base_rebalance_cost_complete = true;
+
+        let mut second = first.clone();
+        second.buy_venue = "venue-b".into();
+        second.sell_venue = "venue-a".into();
+        second.quote_cost = d("98");
+        second.quote_proceeds = d("113");
+        second.profit = d("15");
+        second.net_return_pct = d("15.306122448979591836734693877");
+
+        let routes = crate::engine::route::find_linked_inventory_routes(
+            &[first, second], 5, d("10"),
+        );
+        assert!(routes.iter().any(|route| {
+            route.start_venue == "venue-a"
+                && route.pair_opportunities == 2
+                && route.exchange_orders == 4
+                && route.input_amount == d("100")
+                && route.output_amount == d("113")
+                && route.profit == d("13")
+        }));
+    }
+
+    #[test]
+    fn linked_inventory_cycle_supports_five_trade_opportunities() {
+        let (books, fees, rules, assets, treasury) = fixture();
+        let template = scan_direct(
+            &books, &fees, &rules, &assets, &treasury, 2_000, 10_000, Decimal::MIN,
+        ).into_iter().next().unwrap();
+        let venues = ["A", "B", "C", "D", "E"];
+        let mut candidates = Vec::new();
+        for index in 0..5 {
+            let mut candidate = template.clone();
+            candidate.buy_venue = venues[index].into();
+            candidate.sell_venue = venues[(index + 1) % venues.len()].into();
+            candidate.base = format!("COIN{index}");
+            candidate.quote_cost = d("100");
+            candidate.quote_proceeds = d("101");
+            candidate.profit = d("1");
+            candidate.net_return_pct = d("1");
+            candidate.base_rebalance_cost_quote = Some(d("0"));
+            candidate.base_rebalance_cost_complete = true;
+            candidates.push(candidate);
+        }
+        let routes = crate::engine::route::find_linked_inventory_routes(
+            &candidates, 5, d("0"),
+        );
+        assert!(routes.iter().any(|route| route.pair_opportunities == 5 && route.exchange_orders == 10));
+    }
+
+    #[test]
+    fn linked_inventory_cycle_rejects_unpriced_rebalancing() {
+        let (books, fees, rules, assets, treasury) = fixture();
+        let mut first = scan_direct(
+            &books, &fees, &rules, &assets, &treasury, 2_000, 10_000, Decimal::MIN,
+        ).into_iter().next().unwrap();
+        first.buy_venue = "venue-a".into();
+        first.sell_venue = "venue-b".into();
+        first.profit = d("5");
+        let mut second = first.clone();
+        second.buy_venue = "venue-b".into();
+        second.sell_venue = "venue-a".into();
+        let routes = crate::engine::route::find_linked_inventory_routes(
+            &[first, second], 5, d("0"),
+        );
+        assert!(routes.is_empty());
+    }
+
     #[test]
     fn direct_scan_requires_verified_identity_and_prepositioned_inventory() {
         let (books, fees, rules, assets, treasury) = fixture();
@@ -308,6 +596,11 @@ mod tests {
         );
         assert!(found.len() > 1, "the size ladder should retain multiple executable candidate sizes");
         assert!(found[0].profit > d("0"));
+        assert!(!found[0].route_cost.rebalance_cost_complete);
+        assert!(
+            !found[0].route_cost.fees_by_asset.is_empty(),
+            "direct candidate should retain the simulated trading fees by asset"
+        );
         let mut no_sell_inventory = treasury.clone();
         no_sell_inventory
             .balances

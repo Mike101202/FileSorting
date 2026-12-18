@@ -25,7 +25,7 @@ use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
-    direct::{scan_direct, DirectOpportunity},
+    direct::{books_for_pair, scan_direct, scan_pair_direct_candidates, DirectOpportunity},
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
     feed::{BookStore, MarketEvent},
@@ -39,7 +39,7 @@ use arb14_exchange_sweep::engine::{
     reconcile::{CircuitResetEvent, FillLedger, ObservedFill},
     ripple::{RippleEngine, RippleResponse, RippleStudy},
     risk::{self, RiskConfig},
-    route::{find_cycles, find_multi_venue_routes},
+    route::{find_cycles, find_linked_inventory_routes, find_multi_venue_routes},
     transfer::TransferRoute,
     treasury::{
         reconcile_account_inventory, AccountBalanceBaseline, Balance, InventoryDeltaLedger,
@@ -52,6 +52,9 @@ static EVENT_ID: AtomicU64 = AtomicU64::new(1);
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 static DIRECT_BEST: OnceLock<Mutex<BTreeMap<(String, String), (i64, Option<DirectOpportunity>)>>> =
     OnceLock::new();
+static DIRECT_PAIR_CANDIDATES: OnceLock<
+    Mutex<BTreeMap<(String, String), (i64, Vec<DirectOpportunity>)>>,
+> = OnceLock::new();
 static LAST_STATUS_PRINT_MS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -1397,11 +1400,19 @@ fn update_and_print_best(
             .cloned()
     });
     match best {
-        Some(best) => print!(
-            "\r\x1b[2KBEST NET: {} {} | BUY {} ({}) -> SELL {} ({}) | size {} | net {} {} | +{}%",
-            best.base, best.quote, best.buy_venue, best.buy.symbol, best.sell_venue,
-            best.sell.symbol, best.base_quantity, best.profit, best.quote, best.net_return_pct
-        ),
+        Some(best) => {
+            let rebalance_status = if best.route_cost.rebalance_cost_complete {
+                "rebalance priced"
+            } else {
+                "rebalance unpriced"
+            };
+            print!(
+                "\r\x1b[2KBEST TRADE NET ({}) : {} {} | BUY {} ({}) -> SELL {} ({}) | size {} | profit {} {} | +{}%",
+                rebalance_status, best.base, best.quote, best.buy_venue, best.buy.symbol,
+                best.sell_venue, best.sell.symbol, best.base_quantity, best.profit,
+                best.quote, best.net_return_pct
+            );
+        }
         None => print!("\r\x1b[2KNo currently viable direct arbitrage opportunity (waiting for fresh, verified books and fee/inventory coverage)."),
     }
     let _ = std::io::stdout().flush();
@@ -1464,16 +1475,7 @@ fn append_direct_opportunities(
         if let (Some(base_id), Some(quote_id)) = (base_id, quote_id) {
             // Only compare books whose base and quote have verified canonical identities.
             // This prevents a coincidentally matching ticker from being treated as one asset.
-            let mut relevant: Vec<Book> = all
-                .iter()
-                .filter(|b| {
-                    assets.canonical_crypto(&b.market.venue, &b.market.base)
-                        == Some(base_id.as_str())
-                        && assets.canonical_crypto(&b.market.venue, &b.market.quote)
-                            == Some(quote_id.as_str())
-                })
-                .cloned()
-                .collect();
+            let mut relevant = books_for_pair(&all, assets, &base_id, &quote_id);
             if control.mode == ExecutionMode::Paper && paper_recovery_ok {
                 for book in &mut relevant {
                     paper_liquidity.apply_book(book);
@@ -1497,17 +1499,85 @@ fn append_direct_opportunities(
             }
 
             if !policies.is_empty() {
-                let opportunities = scan_direct(
+                let mut pair_candidates = scan_pair_direct_candidates(
                     &relevant,
                     &policies,
                     rules,
                     assets,
+                    transfer_routes,
                     treasury,
                     risk_config.max_book_age_ms,
                     now_ms,
-                    risk_config.min_net_return_pct,
                 );
-                let pair_best = opportunities.first().cloned();
+                // Keep a bounded size ladder for every directed venue pair.
+                // A global top-N would discard weaker edges that may complete a cycle.
+                let mut retained_by_venue_pair: BTreeMap<(String, String), usize> = BTreeMap::new();
+                pair_candidates.retain(|candidate| {
+                    let count = retained_by_venue_pair
+                        .entry((candidate.buy_venue.clone(), candidate.sell_venue.clone()))
+                        .or_insert(0);
+                    if *count >= 5 {
+                        false
+                    } else {
+                        *count += 1;
+                        true
+                    }
+                });
+                let opportunities: Vec<DirectOpportunity> = pair_candidates
+                    .iter()
+                    .filter(|candidate| {
+                        !candidate.route_cost.rebalance_cost_complete
+                            || candidate.net_return_pct >= risk_config.min_net_return_pct
+                    })
+                    .cloned()
+                    .collect();
+                let candidate_cache = DIRECT_PAIR_CANDIDATES.get_or_init(|| Mutex::new(BTreeMap::new()));
+                if let Ok(mut cache) = candidate_cache.lock() {
+                    cache.insert((base_id.clone(), quote_id.clone()), (now_ms, pair_candidates));
+                    cache.retain(|_, (updated, _)| {
+                        now_ms.saturating_sub(*updated)
+                            <= risk_config.max_book_age_ms.saturating_mul(3)
+                    });
+                    while cache.len() > 64 {
+                        let oldest = cache.iter()
+                            .min_by_key(|(_, (updated, _))| *updated)
+                            .map(|(key, _)| (*key).clone());
+                        if let Some(key) = oldest {
+                            cache.remove(&key);
+                        } else {
+                            break;
+                        }
+                    }
+                    let all_candidates: Vec<DirectOpportunity> = cache
+                        .values()
+                        .flat_map(|(_, candidates)| candidates.iter().cloned())
+                        .collect();
+                    let linked = find_linked_inventory_routes(
+                        &all_candidates,
+                        5,
+                        risk_config.min_net_return_pct,
+                    );
+                    for route in linked.into_iter().take(20) {
+                        let signature = route.steps.iter()
+                            .map(|step| {
+                                let leg = &step.opportunity;
+                                format!("{}:{}:{}>{}:{}", leg.base, leg.buy_venue, leg.sell_venue, leg.quote, leg.quote_cost)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("|");
+                        let id = format!("inventory-cycle:{}:{}:{}", route.start_venue, route.quote_asset, signature);
+                        if let Some(event) = multi_tracker.observe(id, route.net_return_pct, now_ms) {
+                            append_jsonl(
+                                multi_venue_path,
+                                &json!({"event": event, "route_type": "prepositioned_inventory", "route": route}),
+                            )?;
+                        }
+                    }
+                }
+                let pair_best = opportunities
+                    .iter()
+                    .find(|candidate| candidate.net_return_pct >= risk_config.min_net_return_pct)
+                    .cloned();
                 update_and_print_best(
                     pair_best,
                     &base_id,
@@ -1533,13 +1603,31 @@ fn append_direct_opportunities(
                             "0.50",
                         ),
                     };
-                    select_paper_candidates(
-                        &opportunities,
+                    let eligible_indices: Vec<usize> = opportunities
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, candidate)| {
+                            candidate.route_cost.rebalance_cost_complete.then_some(index)
+                        })
+                        .collect();
+                    let eligible: Vec<DirectOpportunity> = eligible_indices
+                        .iter()
+                        .map(|index| opportunities[*index].clone())
+                        .collect();
+                    let selected = select_paper_candidates(
+                        &eligible,
                         treasury,
                         assets,
                         risk_config.min_net_return_pct,
                         &policy,
-                    )
+                    );
+                    eligible_indices
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(eligible_index, original_index)| {
+                            selected.contains(&eligible_index).then_some(original_index)
+                        })
+                        .collect()
                 } else {
                     BTreeSet::new()
                 };
@@ -1577,6 +1665,7 @@ fn append_direct_opportunities(
                         && paper_recovery_ok
                         && !control.stop_new_trades
                         && paper_selection.contains(&opportunity_index)
+                        && opportunity.route_cost.rebalance_cost_complete
                     {
                         if let (Some(buy_book), Some(sell_book)) = (
                             relevant.iter().find(|b| {

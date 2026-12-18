@@ -23,11 +23,13 @@ The feed event loop journals snapshots, deltas, heartbeats and adapter faults. B
 See **[docs/RUN_DISCOVERY.md](docs/RUN_DISCOVERY.md)** for the exact preparation and run sequence. In short:
 
 ```bash
-cp -n config/setup.example.json config/setup.json
-python3 scripts/expand_catalogue_setup.py
+cargo run --release --locked --bin arb_configure
+# Open http://127.0.0.1:8765, select exchanges/assets, save, then Ctrl-C.
 cargo run --release --locked --bin arb_catalogue
 bash scripts/run_discovery.sh
 ```
+
+The local browser-based pre-run selector saves the chosen exchange and asset universe to `config/setup.json`. See **[docs/INITIAL_SETUP.md](docs/INITIAL_SETUP.md)** for the complete market-identity, availability and inventory preparation sequence.
 
 The catalogue step requires public network access and Python 3. It downloads and normalises the 13 native-API catalogue sources plus ten additional CCXT Rust catalogue sources (23 venues total when all are selected in config/setup.example.json), then builds the exchange asset registry. The ten CCXT sources preserve unified market metadata, raw exchange fields, limits and precision; only explicitly identified spot markets are included, and markets with unknown activity are retained as non-tradable rather than assumed active. Review the catalogue and asset identity audit before starting collection.
 

@@ -159,6 +159,207 @@ fn walk(
     }
 }
 
+/// A linked sequence of direct cross-exchange trades funded by balances already
+/// present at each venue. Each edge consumes quote inventory at its buy venue,
+/// sells against pre-positioned base inventory at its sell venue, and carries
+/// the resulting quote balance into the next edge. Every edge must have a
+/// complete, verified rebalance estimate; this deliberately makes the first
+/// implementation conservative rather than pretending inventory is transferred.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LinkedInventoryRouteStep {
+    pub opportunity: crate::engine::direct::DirectOpportunity,
+    pub net_profit: Decimal,
+    pub net_return_pct: Decimal,
+    pub base_rebalance_cost_quote: Decimal,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LinkedInventoryRoute {
+    pub start_venue: String,
+    pub quote_asset: String,
+    pub input_amount: Decimal,
+    pub output_amount: Decimal,
+    pub profit: Decimal,
+    pub net_return_pct: Decimal,
+    pub pair_opportunities: usize,
+    pub exchange_orders: usize,
+    pub steps: Vec<LinkedInventoryRouteStep>,
+}
+
+fn linked_inventory_edge_profit(
+    candidate: &crate::engine::direct::DirectOpportunity,
+) -> Option<Decimal> {
+    if !candidate.base_rebalance_cost_complete {
+        return None;
+    }
+    let base_cost = candidate.base_rebalance_cost_quote?;
+    Some(candidate.quote_proceeds - candidate.quote_cost - base_cost)
+}
+
+/// Link ranked pair opportunities into venue-to-venue quote-currency cycles.
+/// Negative-return legs are allowed when the complete cycle remains profitable.
+/// Each edge pays the verified base-asset restoration fee; quote proceeds stay
+/// at the sell venue and fund the next edge, returning to the start venue when
+/// the cycle closes. No quote principal is double-counted as a transfer.
+pub fn find_linked_inventory_routes(
+    candidates: &[crate::engine::direct::DirectOpportunity],
+    max_legs: usize,
+    min_return_pct: Decimal,
+) -> Vec<LinkedInventoryRoute> {
+    let max_legs = max_legs.clamp(2, 5);
+    let mut by_buy_venue: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
+    for (index, candidate) in candidates.iter().enumerate() {
+        if candidate.base_rebalance_cost_complete
+            && candidate.base_rebalance_cost_quote.is_some()
+            && candidate.quote_cost > Decimal::ZERO
+            && candidate.buy_venue != candidate.sell_venue
+        {
+            by_buy_venue
+                .entry((candidate.buy_venue.clone(), candidate.quote.clone()))
+                .or_default()
+                .push(index);
+        }
+    }
+
+    fn walk_linked(
+        start_venue: &str,
+        current_venue: &str,
+        quote: &str,
+        amount: Decimal,
+        initial: Decimal,
+        candidates: &[crate::engine::direct::DirectOpportunity],
+        edges: &BTreeMap<(String, String), Vec<usize>>,
+        max_legs: usize,
+        min_return_pct: Decimal,
+        path: &mut Vec<usize>,
+        used: &mut BTreeSet<usize>,
+        visited: &mut BTreeSet<String>,
+        out: &mut Vec<LinkedInventoryRoute>,
+    ) {
+        if path.len() >= max_legs || out.len() >= 1_000 {
+            return;
+        }
+        let Some(next_edges) = edges.get(&(current_venue.to_owned(), quote.to_owned())) else {
+            return;
+        };
+        for &index in next_edges {
+            if used.contains(&index) {
+                continue;
+            }
+            let candidate = &candidates[index];
+            if candidate.quote_cost > amount {
+                continue;
+            }
+            let Some(edge_profit) = linked_inventory_edge_profit(candidate) else {
+                continue;
+            };
+            let next_amount = amount + edge_profit;
+            if next_amount <= Decimal::ZERO {
+                continue;
+            }
+            let closes = candidate.sell_venue == start_venue;
+            if !closes && visited.contains(&candidate.sell_venue) {
+                continue;
+            }
+            path.push(index);
+            used.insert(index);
+            if closes && path.len() >= 2 {
+                let pct = (next_amount / initial - Decimal::ONE) * Decimal::from(100);
+                if pct >= min_return_pct {
+                    let steps: Vec<LinkedInventoryRouteStep> = path
+                        .iter()
+                        .filter_map(|i| {
+                            let opportunity = candidates[*i].clone();
+                            let net_profit = linked_inventory_edge_profit(&opportunity)?;
+                            let base_rebalance_cost_quote = opportunity.base_rebalance_cost_quote?;
+                            Some(LinkedInventoryRouteStep {
+                                net_return_pct: net_profit / opportunity.quote_cost * Decimal::from(100),
+                                opportunity,
+                                net_profit,
+                                base_rebalance_cost_quote,
+                            })
+                        })
+                        .collect();
+                    if steps.len() == path.len() {
+                        out.push(LinkedInventoryRoute {
+                            start_venue: start_venue.to_owned(),
+                            quote_asset: quote.to_owned(),
+                            input_amount: initial,
+                            output_amount: next_amount,
+                            profit: next_amount - initial,
+                            net_return_pct: pct,
+                            pair_opportunities: path.len(),
+                            exchange_orders: path.len() * 2,
+                            steps,
+                        });
+                    }
+                }
+            } else if !closes {
+                visited.insert(candidate.sell_venue.clone());
+                walk_linked(
+                    start_venue, &candidate.sell_venue, quote, next_amount, initial,
+                    candidates, edges, max_legs, min_return_pct, path, used, visited, out,
+                );
+                visited.remove(&candidate.sell_venue);
+            }
+            used.remove(&index);
+            path.pop();
+            if out.len() >= 1_000 {
+                break;
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for (index, candidate) in candidates.iter().enumerate() {
+        if !candidate.base_rebalance_cost_complete
+            || candidate.base_rebalance_cost_quote.is_none()
+            || candidate.quote_cost <= Decimal::ZERO
+            || candidate.buy_venue == candidate.sell_venue
+        {
+            continue;
+        }
+        let mut path = vec![index];
+        let mut used = BTreeSet::from([index]);
+        let mut visited = BTreeSet::from([
+            candidate.buy_venue.clone(),
+            candidate.sell_venue.clone(),
+        ]);
+        let Some(edge_profit) = linked_inventory_edge_profit(candidate) else {
+            continue;
+        };
+        let next_amount = candidate.quote_cost + edge_profit;
+        if next_amount <= Decimal::ZERO {
+            continue;
+        }
+        walk_linked(
+            &candidate.buy_venue,
+            &candidate.sell_venue,
+            &candidate.quote,
+            next_amount,
+            candidate.quote_cost,
+            candidates,
+            &by_buy_venue,
+            max_legs,
+            min_return_pct,
+            &mut path,
+            &mut used,
+            &mut visited,
+            &mut out,
+        );
+    }
+    out.sort_by(|a, b| {
+        b.net_return_pct
+            .cmp(&a.net_return_pct)
+            .then_with(|| b.profit.cmp(&a.profit))
+    });
+    out.dedup_by(|a, b| {
+        a.steps.iter().map(|s| (&s.opportunity.buy_venue, &s.opportunity.sell_venue, &s.opportunity.base))
+            .eq(b.steps.iter().map(|s| (&s.opportunity.buy_venue, &s.opportunity.sell_venue, &s.opportunity.base)))
+    });
+    out
+}
+
 /// A cross-venue route step. Trade amounts are shown in canonical asset units;
 /// the embedded Conversion retains the exchange-native quantities and fills.
 #[derive(Clone, Debug, Serialize, Deserialize)]
