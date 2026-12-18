@@ -48,8 +48,10 @@ impl TickerQuote {
             return Err("ticker is stale".into());
         }
         if let Some(ts) = self.exchange_at_ms {
+            // CCXT ticker timestamps often represent the last trade time, not
+            // the bid/ask update time. Use local receipt age for stream health;
+            // only reject impossible future exchange timestamps here.
             if ts > now_ms.saturating_add(5_000) { return Err("exchange timestamp is in the future".into()); }
-            if now_ms.saturating_sub(ts) > max_age_ms { return Err("exchange ticker is stale".into()); }
         }
         Ok(())
     }
