@@ -7,9 +7,8 @@ use crate::engine::{
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
 /// Select the live books for one canonical asset pair across every venue.
 /// Identity is resolved per venue; matching ticker text alone is never sufficient.
 pub fn books_for_pair(
@@ -30,6 +29,7 @@ pub fn books_for_pair(
         .collect()
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DirectOpportunity {
     pub base: String,
     pub quote: String,
