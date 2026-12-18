@@ -5,6 +5,7 @@ use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
+    fs::{self, OpenOptions},
     process::{Child, Command},
     sync::{Arc, Mutex},
     thread,
@@ -49,12 +50,18 @@ impl Controller {
                 engine_path.display()
             );
         }
+        let log_path = self.root.join("data/logs/arb_engine.log");
+        if let Some(parent) = log_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let log = OpenOptions::new().create(true).append(true).open(&log_path)?;
+        let error_log = log.try_clone()?;
         let child = Command::new(engine_path)
             .current_dir(&self.root)
             .env("ARB_DATA_DIR", &self.root)
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stdout(std::process::Stdio::from(log))
+            .stderr(std::process::Stdio::from(error_log))
             .spawn()
             .context("start arbitrage engine")?;
         self.started_at = Some(SystemTime::now());
@@ -83,12 +90,14 @@ impl Controller {
         let direct = tail_jsonl(&self.root.join("data/opportunities/direct.jsonl"), 30);
         let cycles = tail_jsonl(&self.root.join("data/opportunities/cycles.jsonl"), 30);
         let multi_venue = tail_jsonl(&self.root.join("data/opportunities/multi_venue.jsonl"), 30);
+        let engine_log = tail_text(&self.root.join("data/logs/arb_engine.log"), 12000);
         Ok(json!({
             "running": running,
             "pid": pid,
             "uptime_seconds": if running { uptime_seconds } else { None },
             "last_exit": self.last_exit.clone(),
             "root": self.root.display().to_string(),
+            "engine_log": engine_log,
             "opportunities": {
                 "direct": direct,
                 "cycles": cycles,
@@ -96,6 +105,12 @@ impl Controller {
             }
         }))
     }
+}
+
+fn tail_text(path: &Path, max_bytes: usize) -> String {
+    let Ok(content) = std::fs::read_to_string(path) else { return String::new() };
+    let start = content.len().saturating_sub(max_bytes);
+    content[start..].to_string()
 }
 
 fn tail_jsonl(path: &Path, limit: usize) -> Vec<serde_json::Value> {
