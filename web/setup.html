@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arbitrage system setup</title>
+<style>
+:root{color-scheme:light dark;font:16px system-ui,sans-serif}body{max-width:1050px;margin:32px auto;padding:0 18px}
+h1{margin-bottom:6px}.muted{opacity:.72}.panel{border:1px solid #8886;border-radius:12px;padding:18px;margin:18px 0}
+.toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px}
+label.choice{display:flex;gap:9px;align-items:center;padding:8px;border:1px solid #8885;border-radius:8px}
+input[type=checkbox]{width:18px;height:18px}input[type=text]{padding:9px;min-width:220px;max-width:100%}
+button{padding:10px 16px;border-radius:8px;border:1px solid #888;background:#2875c7;color:white;font-weight:600;cursor:pointer}
+button.secondary{background:transparent;color:inherit}button:disabled{opacity:.5;cursor:wait}
+#status{white-space:pre-wrap;margin-top:14px}.summary{font-weight:600}
+</style>
+</head>
+<body>
+<h1>Arbitrage system setup</h1>
+<p class="muted">Choose the exchanges and crypto assets to include before preparing the market universe.</p>
+<section class="panel">
+<h2>1. Exchanges</h2>
+<p class="muted">Only selected exchanges will be included in the market catalogue and subsequent setup.</p>
+<div class="toolbar"><button class="secondary" id="allEx">Select all</button><button class="secondary" id="noneEx">Clear all</button><span id="exchangeCount" class="summary"></span></div>
+<div id="exchanges" class="grid"></div>
+</section>
+<section class="panel">
+<h2>2. Crypto assets</h2>
+<p class="muted">Select the assets you want to monitor. A market can be included when either its base or quote asset is selected. Fiat-quoted markets are excluded by the current setup filter.</p>
+<div class="toolbar"><button class="secondary" id="allAssets">Select defaults</button><button class="secondary" id="noneAssets">Clear all</button><span id="assetCount" class="summary"></span></div>
+<div id="assets" class="grid"></div>
+<div class="toolbar"><label for="customAssets">Add other asset symbols (comma separated)</label><input id="customAssets" type="text" placeholder="e.g. DOT, AVAX, LINK"></div>
+</section>
+<section class="panel">
+<h2>3. Save and continue</h2>
+<p class="muted">Saving updates config/setup.json. It does not start trading or enable order placement.</p>
+<button id="save">Save selections</button>
+<div id="status" role="status"></div>
+</section>
+<script>
+const venues=[
+["binance","Binance"],["bybit","Bybit"],["bitstamp","Bitstamp"],["coinjar","CoinJar Exchange"],
+["bitget","Bitget"],["coinbase","Coinbase Exchange"],["okx","OKX"],["kraken","Kraken"],
+["mexc","MEXC"],["gate","Gate.io"],["kucoin","KuCoin"],["cryptocom","Crypto.com"],
+["btcmarkets","BTC Markets"],["bingx","BingX"],["bitfinex","Bitfinex"],["bitrue","Bitrue"],
+["bitvavo","Bitvavo"],["lbank","LBank"],["phemex","Phemex"],["poloniex","Poloniex"],
+["toobit","Toobit"],["upbit","Upbit"],["whitebit","WhiteBIT"]];
+const defaults=["BTC","ETH","SOL","XRP","DOGE","ADA","LTC"];
+let current={exchanges:venues.map(v=>v[0]),assets:defaults};
+function draw(id,items,selected){
+ const root=document.getElementById(id);root.replaceChildren();
+ for(const [value,label] of items){
+  const el=document.createElement("label");el.className="choice";
+  const cb=document.createElement("input");cb.type="checkbox";cb.value=value;cb.checked=selected.includes(value);
+  cb.addEventListener("change",updateCounts);el.append(cb,document.createTextNode(label));root.append(el);
+ }
+ updateCounts();
+}
+function checked(id){return [...document.querySelectorAll("#"+id+" input:checked")].map(x=>x.value)}
+function updateCounts(){
+ document.getElementById("exchangeCount").textContent=checked("exchanges").length+" selected";
+ document.getElementById("assetCount").textContent=checked("assets").length+" selected";
+}
+function setChecks(id,on){document.querySelectorAll("#"+id+" input").forEach(x=>x.checked=on);updateCounts()}
+document.getElementById("allEx").onclick=()=>setChecks("exchanges",true);
+document.getElementById("noneEx").onclick=()=>setChecks("exchanges",false);
+document.getElementById("allAssets").onclick=()=>setChecks("assets",true);
+document.getElementById("noneAssets").onclick=()=>setChecks("assets",false);
+async function load(){
+ try{
+  const r=await fetch("/api/config");if(!r.ok)throw Error(await r.text());
+  const c=await r.json();current=c;
+  draw("exchanges",venues.map(([v,n])=>[v,n]),c.exchanges||[]);
+  draw("assets",(c.assets||defaults).map(a=>[a,a]),c.assets||defaults);
+ }catch(e){
+  draw("exchanges",venues,current.exchanges);draw("assets",defaults.map(a=>[a,a]),defaults);
+  document.getElementById("status").textContent="Could not load saved selections; showing defaults. "+e.message;
+ }
+}
+document.getElementById("save").onclick=async()=>{
+ const exchanges=checked("exchanges");
+ const assets=checked("assets");
+ const extra=document.getElementById("customAssets").value.split(",").map(x=>x.trim().toUpperCase()).filter(Boolean);
+ const uniqueAssets=[...new Set([...assets,...extra])];
+ const status=document.getElementById("status"),button=document.getElementById("save");
+ if(!exchanges.length||!uniqueAssets.length){status.textContent="Select at least one exchange and one asset.";return}
+ button.disabled=true;status.textContent="Saving selections…";
+ try{
+  const r=await fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({schema_version:1,exchanges,assets:uniqueAssets,market_type:"spot"})});
+  const body=await r.json();if(!r.ok)throw Error(body.error||"Save failed");
+  status.textContent="Selections saved.\nExchanges: "+exchanges.length+"\nAssets: "+uniqueAssets.join(", ")+"\n\nNext, run the market catalogue and setup steps described in docs/INITIAL_SETUP.md. No trading has been started.";
+ }catch(e){status.textContent="Could not save: "+e.message}
+ finally{button.disabled=false}
+};
+load();
+</script>
+</body></html>
