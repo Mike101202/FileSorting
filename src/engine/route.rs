@@ -166,6 +166,14 @@ fn walk(
 /// complete, verified rebalance estimate; this deliberately makes the first
 /// implementation conservative rather than pretending inventory is transferred.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LinkedInventoryRouteStep {
+    pub opportunity: crate::engine::direct::DirectOpportunity,
+    pub net_profit: Decimal,
+    pub net_return_pct: Decimal,
+    pub base_rebalance_cost_quote: Decimal,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LinkedInventoryRoute {
     pub start_venue: String,
     pub quote_asset: String,
@@ -175,7 +183,7 @@ pub struct LinkedInventoryRoute {
     pub net_return_pct: Decimal,
     pub pair_opportunities: usize,
     pub exchange_orders: usize,
-    pub steps: Vec<crate::engine::direct::DirectOpportunity>,
+    pub steps: Vec<LinkedInventoryRouteStep>,
 }
 
 fn linked_inventory_edge_profit(
@@ -258,17 +266,33 @@ pub fn find_linked_inventory_routes(
             if closes && path.len() >= 2 {
                 let pct = (next_amount / initial - Decimal::ONE) * Decimal::from(100);
                 if pct >= min_return_pct {
-                    out.push(LinkedInventoryRoute {
-                        start_venue: start_venue.to_owned(),
-                        quote_asset: quote.to_owned(),
-                        input_amount: initial,
-                        output_amount: next_amount,
-                        profit: next_amount - initial,
-                        net_return_pct: pct,
-                        pair_opportunities: path.len(),
-                        exchange_orders: path.len() * 2,
-                        steps: path.iter().map(|i| candidates[*i].clone()).collect(),
-                    });
+                    let steps: Vec<LinkedInventoryRouteStep> = path
+                        .iter()
+                        .filter_map(|i| {
+                            let opportunity = candidates[*i].clone();
+                            let net_profit = linked_inventory_edge_profit(&opportunity)?;
+                            let base_rebalance_cost_quote = opportunity.base_rebalance_cost_quote?;
+                            Some(LinkedInventoryRouteStep {
+                                net_return_pct: net_profit / opportunity.quote_cost * Decimal::from(100),
+                                opportunity,
+                                net_profit,
+                                base_rebalance_cost_quote,
+                            })
+                        })
+                        .collect();
+                    if steps.len() == path.len() {
+                        out.push(LinkedInventoryRoute {
+                            start_venue: start_venue.to_owned(),
+                            quote_asset: quote.to_owned(),
+                            input_amount: initial,
+                            output_amount: next_amount,
+                            profit: next_amount - initial,
+                            net_return_pct: pct,
+                            pair_opportunities: path.len(),
+                            exchange_orders: path.len() * 2,
+                            steps,
+                        });
+                    }
                 }
             } else if !closes {
                 visited.insert(candidate.sell_venue.clone());
@@ -330,8 +354,8 @@ pub fn find_linked_inventory_routes(
             .then_with(|| b.profit.cmp(&a.profit))
     });
     out.dedup_by(|a, b| {
-        a.steps.iter().map(|s| (&s.buy_venue, &s.sell_venue, &s.base))
-            .eq(b.steps.iter().map(|s| (&s.buy_venue, &s.sell_venue, &s.base)))
+        a.steps.iter().map(|s| (&s.opportunity.buy_venue, &s.opportunity.sell_venue, &s.opportunity.base))
+            .eq(b.steps.iter().map(|s| (&s.opportunity.buy_venue, &s.opportunity.sell_venue, &s.opportunity.base)))
     });
     out
 }
