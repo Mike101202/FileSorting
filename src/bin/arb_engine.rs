@@ -25,7 +25,7 @@ use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
-    direct::{books_for_pair, scan_direct, DirectOpportunity},
+    direct::{books_for_pair, scan_direct, scan_pair_direct, DirectOpportunity},
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
     feed::{BookStore, MarketEvent},
@@ -1488,12 +1488,14 @@ fn append_direct_opportunities(
             }
 
             if !policies.is_empty() {
-                let opportunities = scan_direct(
+                let opportunities = scan_pair_direct(
                     &relevant,
                     &policies,
                     rules,
                     assets,
                     treasury,
+                    &base_id,
+                    &quote_id,
                     risk_config.max_book_age_ms,
                     now_ms,
                     risk_config.min_net_return_pct,
