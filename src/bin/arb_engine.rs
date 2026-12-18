@@ -17,7 +17,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use arb14_exchange_sweep::engine::{
     allocation::{select_paper_candidates, AllocationPolicy},
@@ -53,6 +53,16 @@ static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 static DIRECT_BEST: OnceLock<Mutex<BTreeMap<(String, String), (i64, Option<DirectOpportunity>)>>> =
     OnceLock::new();
 static LAST_STATUS_PRINT_MS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Default)]
+struct EngineCounters {
+    events: AtomicU64,
+    snapshots: AtomicU64,
+    deltas: AtomicU64,
+    faults: AtomicU64,
+    last_event_ns: AtomicU64,
+    queue_depth: AtomicU64,
+}
 
 fn monotonic_ns() -> u64 {
     PROCESS_START
@@ -622,6 +632,7 @@ fn load_trade_control(path: &Path) -> TradeControl {
 
 fn launch_opportunity_monitor(
     journal_path: PathBuf,
+    mut journal_updates: watch::Receiver<u64>,
     assets: AssetRegistry,
     fees: FeeRegistry,
     rules: BTreeMap<(String, String), MarketRules>,
@@ -676,9 +687,10 @@ fn launch_opportunity_monitor(
                 }
             }
         };
-        let mut interval = tokio::time::interval(Duration::from_millis(100));
         loop {
-            interval.tick().await;
+            if journal_updates.changed().await.is_err() {
+                break;
+            }
             let records = match tail.read_new::<JournalEvent>() {
                 Ok(records) => records,
                 Err(error) => {
@@ -856,6 +868,7 @@ fn launch_opportunity_monitor(
 }
 
 fn launch_ripple_monitor(
+    mut journal_updates: watch::Receiver<u64>,
     journal_path: PathBuf,
     assets: AssetRegistry,
     fees: FeeRegistry,
@@ -867,9 +880,10 @@ fn launch_ripple_monitor(
         let mut books = BookStore::default();
         let mut detector = RippleEngine::default();
         let mut study = RippleStudy::default();
-        let mut interval = tokio::time::interval(Duration::from_millis(100));
         loop {
-            interval.tick().await;
+            if journal_updates.changed().await.is_err() {
+                break;
+            }
             let records = match tail.read_new::<JournalEvent>() {
                 Ok(records) => records,
                 Err(error) => {
@@ -2190,8 +2204,13 @@ async fn main() -> Result<()> {
         max_inventory_age_ms,
     )?;
 
+    // Notify both analysis tasks immediately after each durable journal batch.
+    // The journal remains the recovery/replay source; monitors no longer poll it.
+    let (journal_update_tx, journal_update_rx) = watch::channel(0u64);
+
     let _opportunity_monitor_task = launch_opportunity_monitor(
         journal_path.clone(),
+        journal_update_rx.clone(),
         assets.clone(),
         fees.clone(),
         rules.clone(),
@@ -2208,6 +2227,7 @@ async fn main() -> Result<()> {
         blocked_markets.clone(),
     )?;
     let _ripple_monitor_task = launch_ripple_monitor(
+        journal_update_rx.clone(),
         journal_path.clone(),
         assets.clone(),
         fees.clone(),
@@ -2247,6 +2267,43 @@ async fn main() -> Result<()> {
         eprintln!("INFO: working inventory is empty. Market data and ripple research run; inventory-funded opportunities remain disabled.");
     }
 
+    let counters = Arc::new(EngineCounters::default());
+    let status_counters = counters.clone();
+    let feed_task_count = ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len();
+    let market_count = markets.len();
+    let subscription_count = subscriptions;
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(5));
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let elapsed = PROCESS_START
+                .get_or_init(Instant::now)
+                .elapsed()
+                .as_secs();
+            let events = status_counters.events.load(Ordering::Relaxed);
+            let last_ns = status_counters.last_event_ns.load(Ordering::Relaxed);
+            let age = if last_ns == 0 {
+                "no market updates received".to_owned()
+            } else {
+                format!("last update {:.1}s ago", monotonic_ns().saturating_sub(last_ns) as f64 / 1_000_000_000.0)
+            };
+            eprintln!(
+                "STATUS | uptime {}s | markets {} | subscriptions {} | feed tasks launched {} | events {} (snapshots {}, deltas {}, faults {}) | queue {} | {} | live orders DISABLED",
+                elapsed,
+                market_count,
+                subscription_count,
+                feed_task_count,
+                events,
+                status_counters.snapshots.load(Ordering::Relaxed),
+                status_counters.deltas.load(Ordering::Relaxed),
+                status_counters.faults.load(Ordering::Relaxed),
+                status_counters.queue_depth.load(Ordering::Relaxed),
+                age
+            );
+        }
+    });
+
     let mut feed_books = BookStore::default();
 
     while let Some(first) = rx.recv().await {
@@ -2261,11 +2318,32 @@ async fn main() -> Result<()> {
                 Err(_) => break,
             }
         }
+        let mut snapshots_in_batch = 0u64;
+        let mut deltas_in_batch = 0u64;
+        let mut faults_in_batch = 0u64;
+        for (event, _) in &batch {
+            match event {
+                MarketEvent::Snapshot { .. } => snapshots_in_batch += 1,
+                MarketEvent::Delta { .. } => deltas_in_batch += 1,
+                MarketEvent::Fault { .. } => faults_in_batch += 1,
+                MarketEvent::Heartbeat { .. } => {}
+            }
+        }
+        counters.events.fetch_add(batch.len() as u64, Ordering::Relaxed);
+        counters.snapshots.fetch_add(snapshots_in_batch, Ordering::Relaxed);
+        counters.deltas.fetch_add(deltas_in_batch, Ordering::Relaxed);
+        counters.faults.fetch_add(faults_in_batch, Ordering::Relaxed);
+        if snapshots_in_batch + deltas_in_batch > 0 {
+            counters.last_event_ns.store(monotonic_ns(), Ordering::Relaxed);
+        }
+        counters.queue_depth.store(rx.len() as u64, Ordering::Relaxed);
+
         let journal_events = batch
             .iter()
             .map(|(event, ingest_ns)| journal_event(event, *ingest_ns))
             .collect::<Result<Vec<_>>>()?;
         journal.append_batch(&journal_events)?;
+        journal_update_tx.send_modify(|version| *version = version.wrapping_add(1));
         for (event, _) in batch {
             match event {
                 MarketEvent::Snapshot {
