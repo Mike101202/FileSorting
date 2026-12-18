@@ -43,25 +43,21 @@ pub struct DirectOpportunity {
     pub buy: Conversion,
     pub sell: Conversion,
 }
-/// Analyse one canonical pair using all supplied venue books, returning the
-/// complete ranked candidate set (not just the single best result). Keeping
-/// the ranked set is important because later route construction may need a
-/// lower-ranked pair candidate to complete a profitable multi-leg path.
+/// Analyse an already-selected canonical pair across its venue books.
+/// Returns the complete ranked candidate set, not just the single best result,
+/// so later route construction can use a lower-ranked candidate when needed.
 pub fn scan_pair_direct(
-    books: &[Book],
+    pair_books: &[Book],
     fees: &BTreeMap<(String, String), FeePolicy>,
     rules: &BTreeMap<(String, String), MarketRules>,
     assets: &AssetRegistry,
     treasury: &Treasury,
-    base_id: &str,
-    quote_id: &str,
     max_age_ms: i64,
     now_ms: i64,
     min_return_pct: Decimal,
 ) -> Vec<DirectOpportunity> {
-    let pair_books = books_for_pair(books, assets, base_id, quote_id);
     scan_direct(
-        &pair_books,
+        pair_books,
         fees,
         rules,
         assets,
@@ -374,8 +370,9 @@ mod tests {
         let mut assets = assets;
         assets.insert(mapping("other", "ETH", AssetClass::Crypto));
         assets.insert(mapping("other", "USDT", AssetClass::Stablecoin));
+        let pair_books = books_for_pair(&books, &assets, "BTC", "USDT");
         let found = scan_pair_direct(
-            &books, &fees, &rules, &assets, &treasury, "BTC", "USDT", 2_000, 10_000, d("0")
+            &pair_books, &fees, &rules, &assets, &treasury, 2_000, 10_000, d("0")
         );
         assert!(found.len() > 1);
         assert!(found.iter().all(|candidate| candidate.base == "BTC" && candidate.quote == "USDT"));
