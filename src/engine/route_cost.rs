@@ -142,6 +142,7 @@ pub fn estimate_direct_rebalance_cost(
     base_asset: &str,
     quote_asset: &str,
     base_quantity: Decimal,
+    base_source_available: Decimal,
     quote_cost: Decimal,
     quote_proceeds: Decimal,
     base_quote_rate: Decimal,
@@ -149,6 +150,7 @@ pub fn estimate_direct_rebalance_cost(
     quote_unit_scale: Decimal,
 ) -> Result<Decimal, String> {
     if base_quantity <= Decimal::ZERO
+        || base_source_available <= Decimal::ZERO
         || quote_cost <= Decimal::ZERO
         || quote_proceeds <= Decimal::ZERO
         || base_quote_rate <= Decimal::ZERO
@@ -165,9 +167,19 @@ pub fn estimate_direct_rebalance_cost(
             && route.enabled
             && route.verified
     }) {
-        let Ok(base_transfer) = base_route.simulate(base_quantity) else {
+        // The withdrawal fee is deducted from the requested amount. Request
+        // enough to deliver the full sold quantity, and require that the buy
+        // venue actually has the additional fee inventory available.
+        let base_request = base_quantity + base_route.withdrawal_fee;
+        if base_request > base_source_available {
+            continue;
+        }
+        let Ok(base_transfer) = base_route.simulate(base_request) else {
             continue;
         };
+        if base_transfer.received < base_quantity {
+            continue;
+        }
         let base_fee_in_quote = base_transfer.fee * base_quote_rate
             * quote_unit_scale / base_unit_scale;
         for quote_route in transfers.iter().filter(|route| {
@@ -321,7 +333,7 @@ mod tests {
         ];
         let cost = estimate_direct_rebalance_cost(
             &mut summary, &transfers, "buy", "sell", "BTC", "USDT",
-            d("0.5"), d("50"), d("55"), d("100"), Decimal::ONE, Decimal::ONE,
+            d("0.5"), d("0.6"), d("50"), d("55"), d("100"), Decimal::ONE, Decimal::ONE,
         ).unwrap();
         assert_eq!(cost, d("0.2"));
         assert!(summary.rebalance_cost_complete);
@@ -336,7 +348,7 @@ mod tests {
         let mut summary = summarize_conversions(&[conversion("buy", "BTC", "0.001")]);
         let error = estimate_direct_rebalance_cost(
             &mut summary, &[], "buy", "sell", "BTC", "USDT",
-            d("0.5"), d("50"), d("55"), d("100"), Decimal::ONE, Decimal::ONE,
+            d("0.5"), d("0.6"), d("50"), d("55"), d("100"), Decimal::ONE, Decimal::ONE,
         );
         assert!(error.is_err());
         assert!(!summary.rebalance_cost_complete);
