@@ -71,7 +71,8 @@ async function load(){
   const r=await fetch("/api/config");if(!r.ok)throw Error(await r.text());
   const c=await r.json();current=c;
   draw("exchanges",venues.map(([v,n])=>[v,n]),c.exchanges||[]);
-  const assetOptions=[...new Set([...defaults,...(c.assets||[])])].sort();\n  draw("assets",assetOptions.map(a=>[a,a]),c.assets||defaults);
+  const assetOptions=[...new Set([...defaults,...(c.assets||[])])].sort();
+  draw("assets",assetOptions.map(a=>[a,a]),c.assets||defaults);
  }catch(e){
   draw("exchanges",venues,current.exchanges);draw("assets",defaults.map(a=>[a,a]),defaults);
   document.getElementById("status").textContent="Could not load saved selections; showing defaults. "+e.message;
