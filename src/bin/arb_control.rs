@@ -8,7 +8,7 @@ use std::{
     process::{Child, Command},
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 
 const PAGE: &str = include_str!("../../web/control.html");
@@ -22,11 +22,13 @@ struct Controller {
 
 impl Controller {
     fn refresh(&mut self) -> Result<()> {
-        if let Some(child) = self.engine.as_mut() {
-            if let Some(status) = child.try_wait()? {
-                self.last_exit = Some(status.to_string());
-                self.engine = None;
-            }
+        let finished = match self.engine.as_mut() {
+            Some(child) => child.try_wait()?,
+            None => None,
+        };
+        if let Some(status) = finished {
+            self.last_exit = Some(status.to_string());
+            self.engine = None;
         }
         Ok(())
     }
@@ -85,7 +87,7 @@ impl Controller {
             "running": running,
             "pid": pid,
             "uptime_seconds": if running { uptime_seconds } else { None },
-            "last_exit": self.last_exit,
+            "last_exit": self.last_exit.clone(),
             "root": self.root.display().to_string(),
             "opportunities": {
                 "direct": direct,
