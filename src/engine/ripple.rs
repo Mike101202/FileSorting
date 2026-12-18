@@ -279,15 +279,19 @@ mod cross_venue_lag_tests {
     #[test]
     fn measures_cross_venue_lag_for_btc_stablecoin_leading_markets() {
         let mut study = RippleStudy::default();
+        let mut root = shock("venue_a", 1_000);
+        root.market = "BTC/USDT".into();
         study.ingest(
-            shock("venue_a", 1_000),
+            root,
             "BTC",
             "USDT",
             Some("0.001".parse().unwrap()),
             60_000,
         );
+        let mut target = shock("venue_b", 1_075);
+        target.market = "BTC/USDT".into();
         let responses = study.ingest(
-            shock("venue_b", 1_075),
+            target,
             "BTC",
             "USDT",
             Some("0.002".parse().unwrap()),
