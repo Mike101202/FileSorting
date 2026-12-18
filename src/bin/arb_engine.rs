@@ -25,6 +25,9 @@ use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
+    ccxt_ticker_feed::launch_ccxt_ticker_feeds,
+    discovery::{PairKey, PriceIndex, PriceDifference, TickerQuote},
+    candidate_depth::verify as verify_candidate_depth,
     direct::{books_for_pair, scan_direct, scan_pair_direct_candidates, DirectOpportunity},
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
@@ -2324,13 +2327,124 @@ async fn main() -> Result<()> {
         response_path,
     )?;
 
-    let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
+    // Broad discovery uses compact ticker streams. Full depth feeds are
+    // deliberately opt-in: depth belongs to candidate verification, not the
+    // market-wide discovery layer.
+    let (ticker_tx, mut ticker_rx) = mpsc::channel::<TickerQuote>(50_000);
+    let ticker_tasks = launch_ccxt_ticker_feeds(&markets, &assets, ticker_tx);
+    let min_spread = env::var("ARB_MIN_GROSS_SPREAD_PCT")
+        .ok().and_then(|v| Decimal::from_str(&v).ok())
+        .filter(|v| *v >= Decimal::ZERO).unwrap_or(Decimal::new(15, 2));
+    let max_ticker_age_ms = env::var("ARB_TICKER_MAX_AGE_MS")
+        .ok().and_then(|v| v.parse::<i64>().ok())
+        .filter(|v| (250..=60_000).contains(v)).unwrap_or(3_000);
+    // Quote budgets are currency-specific. Applying (for example) 1,000
+    // USDT to a BTC-quoted market would be a dangerously different trade size.
+    // Configure as JSON, e.g. {"USDT":"1000","USDC":"1000","USD":"1000"}.
+    // Missing or invalid quote currencies are rejected rather than guessed.
+    let depth_quote_budgets: BTreeMap<String, Decimal> = env::var("ARB_DEPTH_QUOTE_BUDGETS")
+        .ok()
+        .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(&raw).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(quote, value)| {
+            let amount = Decimal::from_str(&value).ok()?;
+            (amount > Decimal::ZERO).then(|| (quote.trim().to_ascii_uppercase(), amount))
+        })
+        .collect();
+    let max_depth_age_ms = env::var("ARB_DEPTH_MAX_AGE_MS")
+        .ok().and_then(|v| v.parse::<i64>().ok())
+        .filter(|v| (250..=10_000).contains(v)).unwrap_or(2_000);
+    let (depth_tx, mut depth_rx) = mpsc::channel::<PriceDifference>(128);
+    let depth_fees = fees.clone();
+    let depth_markets = markets.clone();
+    tokio::spawn(async move {
+        // One candidate at a time prevents a burst of noisy ticker spreads
+        // from creating an unbounded REST request storm. Each candidate's
+        // buy and sell books are fetched concurrently.
+        while let Some(candidate) = depth_rx.recv().await {
+            let quote_code = candidate.buy_symbol
+                .split_once('/')
+                .map(|(_, quote)| quote.to_ascii_uppercase())
+                .unwrap_or_default();
+            let Some(quote_budget) = depth_quote_budgets.get(&quote_code).copied() else {
+                eprintln!(
+                    "DEPTH_REJECTED pair={}/{} buy={} sell={} quote_code={} reason=no positive ARB_DEPTH_QUOTE_BUDGETS entry for quote currency",
+                    candidate.pair.base, candidate.pair.quote,
+                    candidate.buy_venue, candidate.sell_venue, quote_code
+                );
+                continue;
+            };
+            match verify_candidate_depth(candidate.clone(), quote_budget, max_depth_age_ms, &depth_fees, &depth_markets).await {
+                Ok(result) => eprintln!(
+                    "DEPTH_VERIFIED pair={}/{} buy={} sell={} quote_spent={} base_qty={} quote_received={} net_profit={} net_profit_pct={} buy_fee_confidence={} sell_fee_confidence={} fees_verified={} buy_book_age_ms={} sell_book_age_ms={}",
+                    result.candidate.pair.base, result.candidate.pair.quote,
+                    result.candidate.buy_venue, result.candidate.sell_venue,
+                    result.quote_spent, result.base_quantity, result.quote_received,
+                    result.net_profit, result.net_profit_pct,
+                    result.buy_fee_confidence, result.sell_fee_confidence, result.fees_verified,
+                    result.buy_book_age_ms, result.sell_book_age_ms
+                ),
+                Err(error) => eprintln!(
+                    "DEPTH_REJECTED pair={}/{} buy={} sell={} reason={}",
+                    candidate.pair.base, candidate.pair.quote,
+                    candidate.buy_venue, candidate.sell_venue, error
+                ),
+            }
+        }
+    });
+    tokio::spawn(async move {
+        let mut prices = PriceIndex::default();
+        let mut last_reported: BTreeMap<(PairKey, String, String), Decimal> = BTreeMap::new();
+        while let Some(quote) = ticker_rx.recv().await {
+            let now = Utc::now().timestamp_millis();
+            prices.retain_fresh(now, max_ticker_age_ms);
+            if let Err(error) = prices.update(quote, now, max_ticker_age_ms) {
+                eprintln!("TICKER_REJECTED {error}");
+                continue;
+            }
+            for candidate in prices.candidates(now, max_ticker_age_ms, min_spread) {
+                let key = (candidate.pair.clone(), candidate.buy_venue.clone(), candidate.sell_venue.clone());
+                let changed = last_reported.get(&key)
+                    .map(|old| (candidate.gross_spread_pct - *old).abs() >= Decimal::new(5, 2))
+                    .unwrap_or(true);
+                if changed {
+                    eprintln!(
+                        "PRICE_DIFFERENCE pair={}/{} buy={} ask={} sell={} bid={} gross_spread_pct={}",
+                        candidate.pair.base, candidate.pair.quote,
+                        candidate.buy_venue, candidate.buy_ask,
+                        candidate.sell_venue, candidate.sell_bid,
+                        candidate.gross_spread_pct
+                    );
+                    last_reported.insert(key, candidate.gross_spread_pct);
+                    if depth_tx.try_send(candidate.clone()).is_err() {
+                        eprintln!("DEPTH_QUEUE_FULL candidate={}/{} buy={} sell={}",
+                            candidate.pair.base, candidate.pair.quote,
+                            candidate.buy_venue, candidate.sell_venue);
+                    }
+                }
+            }
+        }
+    });
 
-    // Independent venue tasks: a failure or reconnect at one exchange does not
-    // stop the other feeds. Each adapter owns its own connection lifecycle.
-    let ccxt_tasks = launch_ccxt_feeds(&markets, &feed_assets, tx.clone());
-    let native_tasks = launch_native_feeds(&markets, &feed_assets, tx.clone());
-    let ccxt_pro_tasks = launch_ccxt_pro_single_symbol_feeds(&markets, &feed_assets, tx.clone());
+    // Legacy full-book feeds are retained for controlled testing, but are
+    // not started by default. Set ARB_ENABLE_BOOK_FEEDS=1 to opt in.
+    let book_feeds_enabled = env::var("ARB_ENABLE_BOOK_FEEDS").as_deref() == Ok("1");
+    let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
+    let (ccxt_tasks, native_tasks, ccxt_pro_tasks) = if book_feeds_enabled {
+        (
+            launch_ccxt_feeds(&markets, &feed_assets, tx.clone()),
+            launch_native_feeds(&markets, &feed_assets, tx.clone()),
+            launch_ccxt_pro_single_symbol_feeds(&markets, &feed_assets, tx.clone()),
+        )
+    } else {
+        eprintln!("BOOK_FEEDS_DISABLED market-wide order books are off; candidate-only REST depth checks are active.");
+        (Vec::new(), Vec::new(), Vec::new())
+    };
+    // Keep the legacy market-event receiver alive in ticker-only mode. Without
+    // this sender, rx.recv() would return None and terminate arb_engine even
+    // though the independent ticker discovery workers are still running.
+    let _keep_market_channel_open = if book_feeds_enabled { None } else { Some(tx.clone()) };
     drop(tx);
 
     let subscriptions: usize = arb14_exchange_sweep::engine::planned_venues()
@@ -2338,9 +2452,9 @@ async fn main() -> Result<()> {
         .map(|v| markets.subscriptions_for_venue(v.id, &feed_assets).len())
         .sum();
     eprintln!(
-        "ARB engine started: {} market records, {} non-fiat crypto/crypto subscriptions, {} venue feed tasks ({} CCXT multi-symbol, {} native plus CCXT Pro single-symbol). Mode={:?}; live order placement is disabled.",
-        markets.len(), subscriptions, ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len(),
-        ccxt_tasks.len(), native_tasks.len() + ccxt_pro_tasks.len(), control.mode
+        "ARB engine started: {} market records, {} legacy crypto/crypto subscriptions, {} feed tasks ({} ticker, {} CCXT multi-symbol, {} native plus CCXT Pro single-symbol). Mode={:?}; live order placement is disabled.",
+        markets.len(), subscriptions, ticker_tasks.len() + ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len(),
+        ticker_tasks.len(), ccxt_tasks.len(), native_tasks.len() + ccxt_pro_tasks.len(), control.mode
     );
     if assets.len() == 0 {
         eprintln!("WARNING: asset registry is empty. Identity-safe arbitrage requires verified asset mappings.");
@@ -2358,7 +2472,7 @@ async fn main() -> Result<()> {
 
     let counters = Arc::new(EngineCounters::default());
     let status_counters = counters.clone();
-    let feed_task_count = ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len();
+    let feed_task_count = ticker_tasks.len() + ccxt_tasks.len() + native_tasks.len() + ccxt_pro_tasks.len();
     let market_count = markets.len();
     let subscription_count = subscriptions;
     tokio::spawn(async move {

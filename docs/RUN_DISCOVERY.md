@@ -1,30 +1,33 @@
-# Run the public market-data discovery collector
+# Run ticker-first discovery and candidate verification
 
-This is the first runnable milestone: public market-data observation only. It does not place orders, read account balances, deposit, withdraw, or transfer funds.
+This guide describes the current working branch:
 
-## 1. Preserve your existing working directory
+`work/arbitrage-discovery-execution`
 
-Do not run git reset, git clean, or overwrite untracked files. The repository history includes local untracked recovery material that is not part of the GitHub branch. Make a separate copy/backup before switching branches or pulling changes.
+The current milestone is public-market discovery and candidate verification. It does **not** place live orders.
 
-The implementation is on the GitHub branch: architecture-rebuild.
+## 1. Preserve your local work
 
-## 2. Update the local checkout
-
-From your existing project directory:
+Before switching branches or pulling:
 
 ```bash
 git status --short
 git branch --show-current
-git fetch origin
-git switch architecture-rebuild
-git pull --ff-only origin architecture-rebuild
 ```
 
-If Git refuses to switch because of local changes, stop and inspect the changes. Do not discard them. Preserve the local untracked asset_metadata_v2, recovered_from_git_20261215, and src/bin/exchange_catalogue_collector.rs files.
+Commit or back up any local changes first. Do not use `git reset --hard`, `git clean` or overwrite untracked files as a shortcut.
 
-## 3. Install/check prerequisites
+Fetch and switch to the working branch:
 
-On Zorin/Linux:
+```bash
+git fetch origin
+git switch work/arbitrage-discovery-execution
+git pull --ff-only origin work/arbitrage-discovery-execution
+```
+
+If Git refuses because of local changes, stop and inspect them. Preserve local recovery files and metadata snapshots.
+
+## 2. Check prerequisites
 
 ```bash
 rustc --version
@@ -32,128 +35,104 @@ cargo --version
 python3 --version
 ```
 
-The project uses the committed Cargo.lock. Do not run cargo update for this test.
+Use the committed `Cargo.lock`; do not run `cargo update` for this test.
 
-## 4. Prepare the public market catalogue
+## 3. Prepare the market catalogue and asset identities
 
-The catalogue collector reads config/setup.json. Create it from the example:
-
-```bash
-cp -n config/setup.example.json config/setup.json
-```
-
-Review config/setup.json. The example lists 13 public catalogue sources. This file controls which of those catalogue endpoints are fetched; it does not authorise trading.
-
-Then run:
+Use the setup and preparation sequence in [INITIAL_SETUP.md](INITIAL_SETUP.md). At minimum:
 
 ```bash
+cargo run --release --locked --bin arb_configure
+# Open http://127.0.0.1:8765, select venues/assets, save, then Ctrl-C.
 cargo run --release --locked --bin arb_catalogue
 ```
 
-This downloads/normalises the public market catalogues and attempts to build the exchange asset registry. Check:
+Review the catalogue and asset identity reports before relying on cross-venue comparisons. If asset metadata snapshots are missing or identity coverage is inadequate, run the metadata collection/normalisation pipeline described in [INITIAL_SETUP.md](INITIAL_SETUP.md).
 
-- market_catalogues/download_report.json
-- normalized_market_data/normalization_report.json
-- normalized_market_data/asset_identity_audit.json
-- normalized_market_data/exchange_asset_registry.jsonl
-- normalized_market_data/markets.jsonl
+Do not assume two tokens are identical because their tickers or display names match. Cross-exchange comparisons require verified canonical asset identity.
 
-Do not continue if catalogue collection failed or either required JSONL file is missing/empty. Review unresolved asset identities. Unverified identity mappings are not proof that two exchange tickers represent the same asset.
+The engine also uses the configured fee, market and treasury registers. Keep `config/fees.json` and `config/treasury.json` under review. An empty fee register is not a zero-fee schedule.
 
-## 5. Build and start discovery
+## 4. Build and run the engine
 
-The standard launcher builds the release binary with the locked dependencies and starts the monitor:
+Build all targets first:
 
 ```bash
-bash scripts/run_discovery.sh
+cargo check --locked --all-targets
+cargo test --locked
 ```
 
-The standard launcher enables the ten additional CCXT REST snapshot pollers by default. These poll one market at a time per venue and are deliberately treated as low-frequency discovery inputs, not latency-grade streaming. To run without REST pollers:
+Then start the engine:
 
 ```bash
-ARB_ENABLE_REST_DISCOVERY=0 bash scripts/run_discovery.sh
+cargo run --release --locked --bin arb_engine
 ```
 
-To change the output directory:
+The ticker-first discovery path is started by the engine. It compares the latest bid/ask observations for matching base/quote pairs across supported venues and emits gross-spread candidates.
+
+A gross spread is only a lead. It is not proof of executable arbitrage. Ticker discovery does not by itself establish sufficient market depth, fee-adjusted profitability, available account inventory, or the cost of restoring inventory.
+
+## 5. Candidate-only depth verification
+
+The candidate verifier requests REST depth only for the two markets involved in a promising ticker discrepancy. It then runs the existing execution simulator against the buy and sell books, applying the configured taker fee policies and market rules.
+
+Depth verification requires a positive budget for the candidate's quote currency. Configure budgets as a JSON object in `ARB_DEPTH_QUOTE_BUDGETS`. For example:
 
 ```bash
-ARB_FEED_DATA_DIR=data/discovery_trial_01 bash scripts/run_discovery.sh
+export ARB_DEPTH_QUOTE_BUDGETS='{"USDT":"1000","USDC":"1000","USD":"1000","AUD":"1000"}'
+cargo run --release --locked --bin arb_engine
 ```
 
-To change a REST poller's delay, set a venue-specific value in milliseconds, for example:
+These are example values only; set amounts appropriate to the intended test and the actual account/market. Do not apply one numeric budget indiscriminately to BTC-, ETH-, USD- and stablecoin-quoted markets. A quote currency omitted from the map is rejected rather than assigned a guessed amount.
+
+Optional controls:
 
 ```bash
-ARB_REST_POLL_INTERVAL_MS_PHEMEX=2000 bash scripts/run_discovery.sh
+export ARB_MIN_GROSS_SPREAD_PCT=0.15
+export ARB_TICKER_MAX_AGE_MS=3000
+export ARB_DEPTH_MAX_AGE_MS=2000
 ```
 
-The allowed configured delay is 250 to 60,000 ms. CCXT's per-exchange rate limiter also applies. Start with the default 1,000 ms. Do not reduce it to chase speed.
+The default gross spread threshold is 0.15 percent. Ticker and depth age settings are bounded by the program.
 
-For a bounded test, build first and then run:
+**Current limitation:** the repository's `config/fees.json` has previously been empty. With no resolvable fee policies, candidate depth verification correctly rejects candidates. Do not fill the register with guessed fees. Enter the actual account/venue/market schedule and record its source, tier and effective date.
 
-```bash
-ARB_RUN_FOR_SECS=900 ./target/release/market_collector
-```
+## 6. Discovery feed design
 
-The collector also stops on Ctrl-C. It cancels feed tasks, waits for their cancellation and flushes output files before exiting.
+The intended discovery architecture is ticker-first:
 
-## 6. Output files
+1. Subscribe to broad ticker/price updates where supported.
+2. Normalise the pair and canonical asset identity.
+3. Compare latest bid/ask prices across venues.
+4. Queue only promising discrepancies.
+5. Request depth for the two candidate markets.
+6. Simulate the trade using fees and market rules.
 
-The collector appends:
+Market-wide full order-book feeds are deliberately disabled by default in this path. Do not enable them across every market as a substitute for ticker discovery. The legacy full-book feed path can be explicitly enabled with `ARB_ENABLE_BOOK_FEEDS=1` for controlled testing where required.
 
-- data/live_events.jsonl — normalized snapshots, deltas, heartbeats and adapter faults.
-- data/live_books.jsonl — validated latest full book state after accepted book updates.
-- data/feed_health/status.jsonl — periodic per-venue health, event counts, latency estimates, stale-book counts and queue capacity.
+A feed task starting or a WebSocket handshake succeeding is not proof of a healthy feed. Check actual received ticker events, timestamps, stale-data rejections, reconnects and venue rate-limit errors.
 
-These files are append-only across runs if the same output directory is reused. Use a new ARB_FEED_DATA_DIR for a separate trial. Check free disk space before a long run. This version does not automatically rotate old JSONL files; do not leave an unattended multi-day run until retention/rotation is implemented.
+## 7. What the current verifier does not include
 
-The health file reports venue-level aggregates, not a complete per-market SLA. The event and book journals retain market-level records.
+A successful candidate depth simulation is a two-venue, two-market trading-cost estimate. It is not the final system route profit.
 
-## 7. Generate the observation report
+It does not yet fully include:
 
-After stopping the collector:
+- Account-specific available and reserved balances.
+- Opportunity cost of inventory tied up on each venue.
+- Eventual rebalance and transfer/network costs.
+- Cross-currency funding costs.
+- Tax/CGT effects.
+- Latency, queue position and execution race risk.
+- Multi-leg route completion and failure recovery.
+- Live order submission or cancellation.
 
-```bash
-python3 scripts/discovery_report.py --books data/live_books.jsonl
-```
+No live orders are submitted by this milestone. The engine must remain in discovery/monitoring mode until authenticated execution, partial-fill handling, cancellation, private fill reconciliation and recovery are implemented and tested.
 
-It creates:
+## 8. Data and safety
 
-- data/discovery_report/summary.json
-- data/discovery_report/market_summary.csv
-- data/discovery_report/cross_venue_gross_candidates.csv
+Keep the normalized market catalogue, verified asset registry, fee register, treasury register and append-only trade history intact. Back up data before changing register formats or clearing any output.
 
-The report calculates market observation counts, observed spread statistics and gross cross-venue top-of-book differences using recent books.
+Use separate output directories for separate research runs where supported. Do not delete historical trade or reconciliation records to make a test appear clean.
 
-**Important:** gross candidates are not net arbitrage opportunities. This report does not subtract fees, slippage, inventory opportunity cost, rebalancing, transfer costs, or prove cross-venue token/network equivalence. Do not trade from this report. It is an initial discovery diagnostic to identify markets and feeds worth studying.
-
-## 8. Check whether the feeds actually work
-
-A started task or FEED_PLAN line is not proof of a working book. Inspect:
-
-```bash
-tail -n 30 data/feed_health/status.jsonl
-tail -n 30 data/live_events.jsonl
-```
-
-Look for:
-- book_snapshot or book_delta events for the venue/market;
-- repeated feed_fault events;
-- last_book_ms advancing;
-- validated_books and stale_books_over_2s;
-- reconnects and rate-limit errors;
-- whether the output market count matches the markets you expected.
-
-A REST poller reports a snapshot, not a continuous WebSocket delta stream. Keep the feed type visible when interpreting the data.
-
-## 9. What this milestone does not do
-
-- No live orders.
-- No paper orders.
-- No private API credentials.
-- No balances or treasury import.
-- No deposits, withdrawals or transfers.
-- No fee-aware profit ranking yet.
-- No automatic activation of user-selected operational markets.
-- No claim that every enabled Cargo exchange feature is a working adapter.
-
-The next development milestone is a validated discovery ranking with per-market feed quality, opportunity frequency/duration, executable depth and verified fee inputs. Only after that does the user select markets for intensive monitoring and paper execution.
+The next development stages are to validate live ticker coverage, make candidate depth requests efficient through persistent clients, populate verified fee and identity data, incorporate inventory/rebalancing costs, and complete the unified three-to-five-leg route evaluator.
