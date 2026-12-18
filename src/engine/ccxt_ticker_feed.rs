@@ -113,7 +113,7 @@ pub fn launch_ccxt_ticker_feeds(
     let mut handles = Vec::new();
     macro_rules! launch {
         ($venue:literal, $runner:ident) => {{
-            let subscriptions = markets.subscriptions_for_venue($venue, assets);
+            let subscriptions = markets.ticker_subscriptions_for_venue($venue, assets);
             let size = chunk_size($venue);
             let mut count = 0usize;
             for chunk in subscriptions.chunks(size) {
