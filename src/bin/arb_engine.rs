@@ -1398,7 +1398,7 @@ fn update_and_print_best(
     });
     match best {
         Some(best) => print!(
-            "\r\x1b[2KBEST NET: {} {} | BUY {} ({}) -> SELL {} ({}) | size {} | net {} {} | +{}%",
+            "\r\x1b[2KBEST TRADE NET (rebalance unpriced): {} {} | BUY {} ({}) -> SELL {} ({}) | size {} | profit {} {} | +{}%",
             best.base, best.quote, best.buy_venue, best.buy.symbol, best.sell_venue,
             best.sell.symbol, best.base_quantity, best.profit, best.quote, best.net_return_pct
         ),
