@@ -115,8 +115,8 @@ pub struct DepthVerification {
     pub base_quantity: Decimal,
     pub quote_spent: Decimal,
     pub quote_received: Decimal,
-    pub gross_profit: Decimal,
-    pub gross_profit_pct: Decimal,
+    pub net_profit: Decimal,
+    pub net_profit_pct: Decimal,
     pub buy_book_age_ms: i64,
     pub sell_book_age_ms: i64,
     pub buy_fee_confidence: String,
@@ -184,16 +184,16 @@ pub async fn verify(
     if sell_result.unfilled_input > Decimal::ZERO {
         anyhow::bail!("sell-side depth cannot liquidate the acquired base quantity");
     }
-    let gross_profit = sell_result.output_amount - buy_result.input_amount;
-    let gross_profit_pct = gross_profit / buy_result.input_amount * Decimal::from(100);
+    let net_profit = sell_result.output_amount - buy_result.input_amount;
+    let net_profit_pct = net_profit / buy_result.input_amount * Decimal::from(100);
     Ok(DepthVerification {
         candidate,
         quote_budget,
         base_quantity: buy_result.output_amount,
         quote_spent: buy_result.input_amount,
         quote_received: sell_result.output_amount,
-        gross_profit,
-        gross_profit_pct,
+        net_profit,
+        net_profit_pct,
         buy_book_age_ms: now.saturating_sub(buy.received_at_ms),
         sell_book_age_ms: now.saturating_sub(sell.received_at_ms),
         buy_fee_confidence: buy_result.fee_confidence,
