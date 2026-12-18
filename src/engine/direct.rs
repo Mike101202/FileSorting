@@ -400,6 +400,11 @@ mod tests {
         );
         assert!(found.len() > 1, "the size ladder should retain multiple executable candidate sizes");
         assert!(found[0].profit > d("0"));
+        assert!(!found[0].route_cost.rebalance_cost_complete);
+        assert!(
+            !found[0].route_cost.fees_by_asset.is_empty(),
+            "direct candidate should retain the simulated trading fees by asset"
+        );
         let mut no_sell_inventory = treasury.clone();
         no_sell_inventory
             .balances
