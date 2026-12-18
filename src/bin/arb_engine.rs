@@ -1559,7 +1559,10 @@ fn append_direct_opportunities(
                     );
                     for route in linked.into_iter().take(20) {
                         let signature = route.steps.iter()
-                            .map(|leg| format!("{}:{}:{}>{}:{}", leg.base, leg.buy_venue, leg.sell_venue, leg.quote, leg.quote_cost))
+                            .map(|step| {
+                                let leg = &step.opportunity;
+                                format!("{}:{}:{}>{}:{}", leg.base, leg.buy_venue, leg.sell_venue, leg.quote, leg.quote_cost)
+                            })
                             .collect::<Vec<_>>()
                             .join("|");
                         let id = format!("inventory-cycle:{}:{}:{}", route.start_venue, route.quote_asset, signature);
