@@ -25,7 +25,7 @@ use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
-    direct::{books_for_pair, scan_direct, scan_pair_direct, DirectOpportunity},
+    direct::{books_for_pair, scan_direct, scan_pair_direct, scan_pair_direct_candidates, DirectOpportunity},
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
     feed::{BookStore, MarketEvent},
@@ -39,7 +39,7 @@ use arb14_exchange_sweep::engine::{
     reconcile::{CircuitResetEvent, FillLedger, ObservedFill},
     ripple::{RippleEngine, RippleResponse, RippleStudy},
     risk::{self, RiskConfig},
-    route::{find_cycles, find_multi_venue_routes},
+    route::{find_cycles, find_linked_inventory_routes, find_multi_venue_routes},
     transfer::TransferRoute,
     treasury::{
         reconcile_account_inventory, AccountBalanceBaseline, Balance, InventoryDeltaLedger,
@@ -52,6 +52,9 @@ static EVENT_ID: AtomicU64 = AtomicU64::new(1);
 static PROCESS_START: OnceLock<Instant> = OnceLock::new();
 static DIRECT_BEST: OnceLock<Mutex<BTreeMap<(String, String), (i64, Option<DirectOpportunity>)>>> =
     OnceLock::new();
+static DIRECT_PAIR_CANDIDATES: OnceLock<
+    Mutex<BTreeMap<(String, String), (i64, Vec<DirectOpportunity>)>>,
+> = OnceLock::new();
 static LAST_STATUS_PRINT_MS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -1496,7 +1499,7 @@ fn append_direct_opportunities(
             }
 
             if !policies.is_empty() {
-                let opportunities = scan_pair_direct(
+                let mut pair_candidates = scan_pair_direct_candidates(
                     &relevant,
                     &policies,
                     rules,
@@ -1505,9 +1508,52 @@ fn append_direct_opportunities(
                     treasury,
                     risk_config.max_book_age_ms,
                     now_ms,
-                    risk_config.min_net_return_pct,
                 );
-                let pair_best = opportunities.first().cloned();
+                // Bound retained candidates per pair while preserving alternative
+                // sizes and venues for the multi-leg linker.
+                pair_candidates.truncate(50);
+                let opportunities: Vec<DirectOpportunity> = pair_candidates
+                    .iter()
+                    .filter(|candidate| {
+                        !candidate.route_cost.rebalance_cost_complete
+                            || candidate.net_return_pct >= risk_config.min_net_return_pct
+                    })
+                    .cloned()
+                    .collect();
+                let candidate_cache = DIRECT_PAIR_CANDIDATES.get_or_init(|| Mutex::new(BTreeMap::new()));
+                if let Ok(mut cache) = candidate_cache.lock() {
+                    cache.insert((base_id.clone(), quote_id.clone()), (now_ms, pair_candidates));
+                    cache.retain(|_, (updated, _)| {
+                        now_ms.saturating_sub(*updated)
+                            <= risk_config.max_book_age_ms.saturating_mul(3)
+                    });
+                    let all_candidates: Vec<DirectOpportunity> = cache
+                        .values()
+                        .flat_map(|(_, candidates)| candidates.iter().cloned())
+                        .collect();
+                    let linked = find_linked_inventory_routes(
+                        &all_candidates,
+                        5,
+                        risk_config.min_net_return_pct,
+                    );
+                    for route in linked.into_iter().take(20) {
+                        let signature = route.steps.iter()
+                            .map(|leg| format!("{}:{}:{}>{}:{}", leg.base, leg.buy_venue, leg.sell_venue, leg.quote, leg.quote_cost))
+                            .collect::<Vec<_>>()
+                            .join("|");
+                        let id = format!("inventory-cycle:{}:{}:{}", route.start_venue, route.quote_asset, signature);
+                        if let Some(event) = multi_tracker.observe(id, route.net_return_pct, now_ms) {
+                            append_jsonl(
+                                multi_venue_path,
+                                &json!({"event": event, "route_type": "prepositioned_inventory", "route": route}),
+                            )?;
+                        }
+                    }
+                }
+                let pair_best = opportunities
+                    .iter()
+                    .find(|candidate| candidate.net_return_pct >= risk_config.min_net_return_pct)
+                    .cloned();
                 update_and_print_best(
                     pair_best,
                     &base_id,
