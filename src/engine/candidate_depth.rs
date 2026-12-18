@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use crate::engine::{
     discovery::PriceDifference,
-    execution::{simulate, MarketRules, Side},
+    execution::{simulate, Side},
     fees::FeeRegistry,
     market_registry::MarketRegistry,
     Book, BookHealth, Level, MarketKey,
@@ -77,6 +77,7 @@ pub async fn fetch_depth(venue: &str, symbol: &str) -> anyhow::Result<DepthSnaps
     Ok(snapshot)
 }
 
+#[cfg(test)]
 fn consume_buy(levels: &[DepthLevel], quote_budget: Decimal) -> (Decimal, Decimal) {
     let mut remaining = quote_budget;
     let mut acquired = Decimal::ZERO;
@@ -94,6 +95,7 @@ fn consume_buy(levels: &[DepthLevel], quote_budget: Decimal) -> (Decimal, Decima
     (acquired, spent)
 }
 
+#[cfg(test)]
 fn consume_sell(levels: &[DepthLevel], base_quantity: Decimal) -> (Decimal, Decimal) {
     let mut remaining = base_quantity;
     let mut received = Decimal::ZERO;
