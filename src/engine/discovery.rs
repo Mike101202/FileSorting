@@ -116,6 +116,7 @@ impl PriceIndex {
                     out.push(PriceDifference {
                         pair: pair.clone(), buy_venue: buy.venue.clone(), buy_symbol: buy.symbol.clone(),
                         sell_venue: sell.venue.clone(), sell_symbol: sell.symbol.clone(),
+                        buy_market: buy.market.clone(), sell_market: sell.market.clone(),
                         buy_ask: buy.ask, sell_bid: sell.bid, gross_spread_pct: spread,
                         buy_received_at_ms: buy.received_at_ms, sell_received_at_ms: sell.received_at_ms,
                     });
