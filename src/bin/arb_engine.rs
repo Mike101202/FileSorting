@@ -2380,6 +2380,10 @@ async fn main() -> Result<()> {
         eprintln!("BOOK_FEEDS_DISABLED broad discovery is ticker-only; candidate depth verification is not yet wired.");
         (Vec::new(), Vec::new(), Vec::new())
     };
+    // Keep the legacy market-event receiver alive in ticker-only mode. Without
+    // this sender, rx.recv() would return None and terminate arb_engine even
+    // though the independent ticker discovery workers are still running.
+    let _keep_market_channel_open = if book_feeds_enabled { None } else { Some(tx.clone()) };
     drop(tx);
 
     let subscriptions: usize = arb14_exchange_sweep::engine::planned_venues()
