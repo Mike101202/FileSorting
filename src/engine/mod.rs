@@ -6,6 +6,7 @@ pub mod ccxt_rest_feed;
 pub mod ccxt_pro_single_feed;
 pub mod direct;
 pub mod execution;
+pub mod explorer;
 pub mod feed;
 pub mod fees;
 pub mod journal;
