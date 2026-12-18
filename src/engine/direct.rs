@@ -417,6 +417,33 @@ mod tests {
     }
 
     #[test]
+    fn pair_scan_deducts_verified_two_way_rebalance_cost() {
+        let (books, fees, rules, assets, treasury) = fixture();
+        let transfers = vec![
+            TransferRoute {
+                source_venue: "buy".into(), destination_venue: "sell".into(),
+                asset: "BTC".into(), network: "chain".into(),
+                withdrawal_fee: d("0.001"), minimum: d("0.001"), maximum: None,
+                estimated_seconds: 60, enabled: true, verified: true,
+            },
+            TransferRoute {
+                source_venue: "sell".into(), destination_venue: "buy".into(),
+                asset: "USDT".into(), network: "chain".into(),
+                withdrawal_fee: d("0.1"), minimum: d("0.1"), maximum: None,
+                estimated_seconds: 60, enabled: true, verified: true,
+            },
+        ];
+        let raw = scan_direct(&books, &fees, &rules, &assets, &treasury, 2_000, 10_000, d("0"));
+        let priced = scan_pair_direct(
+            &books, &fees, &rules, &assets, &transfers, &treasury, 2_000, 10_000, d("0")
+        );
+        assert!(!priced.is_empty());
+        assert!(priced.iter().all(|candidate| candidate.route_cost.rebalance_cost_complete));
+        assert!(priced[0].net_return_pct < raw[0].net_return_pct);
+        assert_eq!(priced[0].route_cost.transfer_hops, 2);
+    }
+
+    #[test]
     fn direct_scan_requires_verified_identity_and_prepositioned_inventory() {
         let (books, fees, rules, assets, treasury) = fixture();
         let found = scan_direct(
