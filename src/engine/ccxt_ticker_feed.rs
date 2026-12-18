@@ -79,6 +79,10 @@ macro_rules! ticker_stream {
 }
 
 ticker_stream!(ticker_binance, ccxt_pro::Binance, "binance");
+ticker_stream!(ticker_mexc, ccxt_pro::Mexc, "mexc");
+ticker_stream!(ticker_coinbase, ccxt_pro::Coinbase, "coinbase");
+ticker_stream!(ticker_kraken, ccxt_pro::Kraken, "kraken");
+ticker_stream!(ticker_gate, ccxt_pro::Gate, "gate");
 ticker_stream!(ticker_bybit, ccxt_pro::Bybit, "bybit");
 ticker_stream!(ticker_bitget, ccxt_pro::Bitget, "bitget");
 ticker_stream!(ticker_okx, ccxt_pro::Okx, "okx");
@@ -131,6 +135,10 @@ pub fn launch_ccxt_ticker_feeds(
         }};
     }
     launch!("binance", ticker_binance);
+    launch!("mexc", ticker_mexc);
+    launch!("coinbase", ticker_coinbase);
+    launch!("kraken", ticker_kraken);
+    launch!("gate", ticker_gate);
     launch!("bybit", ticker_bybit);
     launch!("bitget", ticker_bitget);
     launch!("okx", ticker_okx);
