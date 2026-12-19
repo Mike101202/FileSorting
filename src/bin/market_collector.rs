@@ -160,6 +160,7 @@ async fn main() -> Result<()> {
            MarketEvent::Delta{market,received_at_ms,sequence,exchange_ts_ms,..}=>("book_delta",Some(market.venue.clone()),Some(market.native_symbol.clone()),*received_at_ms,*sequence,*exchange_ts_ms),
            MarketEvent::Heartbeat{venue,received_at_ms}=>("heartbeat",Some(venue.clone()),None,*received_at_ms,None,None),
            MarketEvent::Fault{venue,received_at_ms,..}=>("feed_fault",Some(venue.clone()),None,*received_at_ms,None,None),
+           MarketEvent::MarketFault{market,received_at_ms,..}=>("market_fault",Some(market.venue.clone()),Some(market.native_symbol.clone()),*received_at_ms,None,None),
           };
           if let Some(v)=venue.as_deref(){
            let s=status.entry(v.to_string()).or_default();
@@ -170,11 +171,14 @@ async fn main() -> Result<()> {
             MarketEvent::Fault{category,detail,..}=>{
              s.faults+=1;
              s.last_fault=Some(format!("{category}: {detail}"));
-             // Only connection/transport failures invalidate every market on a venue.
-             // Market-data faults are isolated to their own book by BookStore::snapshot/delta.
-             if matches!(category.as_str(), "connect" | "disconnect" | "read" | "subscribe" | "ping" | "pong" | "websocket_orderbook" | "market_bootstrap" | "task_panic" | "stream_ended" | "event_channel_closed" | "event_channel" | "connection_rotation") {
-              store.mark_venue(v, BookHealth::Recovering);
-             }
+             // Fault has no market identity: it represents a feed/connection
+             // failure, so every book on that feed must be resynchronised.
+             store.mark_venue(v, BookHealth::Recovering);
+            },
+            MarketEvent::MarketFault{market,category,detail,..}=>{
+             s.faults+=1;
+             s.last_fault=Some(format!("{} {}: {category}: {detail}",market.venue,market.native_symbol));
+             store.mark_market(market, BookHealth::Recovering);
             },
             MarketEvent::Heartbeat{..}=>s.last_heartbeat_ms=Some(received),
            }
@@ -205,7 +209,7 @@ async fn main() -> Result<()> {
              Ok(())=>store.get(&market).cloned(),Err(e)=>{eprintln!("Invalidated book {} {}: {}",market.venue,market.native_symbol,e);None}
             }
            },
-           MarketEvent::Heartbeat{..}|MarketEvent::Fault{..}=>None,
+           MarketEvent::Heartbeat{..}|MarketEvent::Fault{..}|MarketEvent::MarketFault{..}=>None,
           };
           if let Some(book)=result{
            serde_json::to_writer(&mut books,&book)?;
