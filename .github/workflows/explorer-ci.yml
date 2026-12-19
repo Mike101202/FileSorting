@@ -1,5 +1,6 @@
 name: Explorer build
 on:
+  workflow_dispatch:
   push:
     branches: [explorer-scoreboard]
   pull_request:
