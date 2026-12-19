@@ -141,11 +141,19 @@ pub fn supports_multi_symbol(venue: &str) -> bool {
 
 fn configured_chunk_size(venue: &str) -> usize {
     let key = format!("ARB_FEED_CHUNK_{}", venue.to_ascii_uppercase());
-    let default = 20usize;
+    // Bybit's CCXT Pro multi-symbol order-book implementation accepts at most
+    // ten symbols in a subscription. Binance supports up to 1024 streams per
+    // connection; keeping its catalogue in one chunk avoids repeatedly loading
+    // spot + futures metadata and exhausting REST request weight.
+    let default = match venue {
+        "bybit" => 10,
+        "binance" => 1000,
+        _ => 100,
+    };
     std::env::var(key)
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
-        .filter(|v| (1..=100).contains(v))
+        .filter(|v| (1..=1000).contains(v))
         .unwrap_or(default)
 }
 
