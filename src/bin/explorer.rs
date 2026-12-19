@@ -50,7 +50,7 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
 }
 fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
  r.latest_books.retain(|(p,_),o|p!=pair||now.saturating_sub(o.received_at_ms)<=2000);
- let rows:Vec<&MarketObservation>=r.latest_books.iter().filter(|((p,v),_)|p==pair&&(r.venues.is_empty()||r.venues.contains(v))&&(r.pairs.is_empty()||r.pairs.contains(p))).map(|(_,o)|o).collect();
+ let rows:Vec<&MarketObservation>=r.latest_books.iter().filter_map(|((p,v),o)|if p==pair&&(r.venues.is_empty()||r.venues.contains(v))&&(r.pairs.is_empty()||r.pairs.contains(p)){Some(o)}else{None}).collect();
  let mut best:Option<(&MarketObservation,&MarketObservation,Decimal)>=None;
  for bid in &rows{for ask in &rows{if bid.venue==ask.venue||bid.bid<=ask.ask{continue}
  let gap=(bid.bid/ask.ask-Decimal::ONE)*Decimal::from(100);
