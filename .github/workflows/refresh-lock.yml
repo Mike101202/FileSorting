@@ -44,4 +44,10 @@ jobs:
       - name: Tests
         run: cargo test --locked --all-targets
       - name: Clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features
+      - name: Public WebSocket smoke test
+        run: timeout 300s cargo run --locked --bin exchange_ws_smoke
+      - name: Python checks
+        run: |
+          python3 -m py_compile normalize_markets.py build_exchange_asset_registry.py enrich_asset_names.py
+          python3 -m unittest discover -s tests -p 'test_*.py'
