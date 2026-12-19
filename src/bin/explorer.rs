@@ -90,9 +90,10 @@ async fn consume(app:App)->Result<()>{
 #[tokio::main] async fn main()->Result<()>{
  let root=std::env::var_os("ARB_FEED_DATA_DIR").map(PathBuf::from).unwrap_or_else(||PathBuf::from("data"));let path=root.join("live_books.jsonl");if !path.exists(){anyhow::bail!("{} not found. Start market_collector first.",path.display())}
  let scoreboard_path=root.join("explorer_scoreboard.json");
- let mut explorer=Explorer::new(ExplorerConfig::default());
+ let default_cutoff=Decimal::new(20,2);
+ let mut explorer=Explorer::new(ExplorerConfig{interval_ms:60_000,minimum_gap_pct:default_cutoff,venues:BTreeSet::new(),pairs:BTreeSet::new()});
  if scoreboard_path.exists(){let saved=std::fs::read(&scoreboard_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairScore>=serde_json::from_slice(&saved).context("parse persisted Explorer scoreboard")?;explorer.restore_scoreboard(rows);}
- let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:Decimal::new(20,2),scoreboard_path,available_venues:BTreeSet::new(),available_pairs:BTreeSet::new(),latest_books:BTreeMap::new(),latest_gap:None,path,partial:Vec::new()};
+ let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:default_cutoff,scoreboard_path,available_venues:BTreeSet::new(),available_pairs:BTreeSet::new(),latest_books:BTreeMap::new(),latest_gap:None,path,partial:Vec::new()};
  let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/config",post(config)).with_state(app);
  let addr=std::env::var("EXPLORER_BIND").unwrap_or_else(|_|"127.0.0.1:8787".into());let listener=tokio::net::TcpListener::bind(&addr).await?;println!("Explorer: http://{addr}");axum::serve(listener,router).await?;Ok(())
