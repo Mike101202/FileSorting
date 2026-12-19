@@ -90,7 +90,24 @@ async fn consume(app:App)->Result<()>{
  let default_cutoff=Decimal::new(20,2);
  let mut explorer=Explorer::new(ExplorerConfig{interval_ms:60_000,minimum_gap_pct:default_cutoff,venues:BTreeSet::new(),pairs:BTreeSet::new()});
  if scoreboard_path.exists(){let saved=std::fs::read(&scoreboard_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairScore>=serde_json::from_slice(&saved).context("parse persisted Explorer scoreboard")?;explorer.restore_scoreboard(rows);}
- let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:default_cutoff,scoreboard_path,available_venues:BTreeSet::new(),available_pairs:BTreeSet::new(),latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),latest_gap:None,path,partial:Vec::new()};
+ let mut available_venues=BTreeSet::new();
+ let mut available_pairs=BTreeSet::new();
+ let catalogue_path=PathBuf::from("data/setup/selected_markets.jsonl");
+ if catalogue_path.exists(){
+  let contents=std::fs::read_to_string(&catalogue_path).with_context(||format!("read {}",catalogue_path.display()))?;
+  for (line_no,line) in contents.lines().enumerate(){
+   if line.trim().is_empty(){continue;}
+   let row:serde_json::Value=serde_json::from_str(line).with_context(||format!("decode {} line {}",catalogue_path.display(),line_no+1))?;
+   let venue=row.get("exchange").or_else(||row.get("venue")).and_then(|v|v.as_str()).unwrap_or("").to_ascii_lowercase();
+   let base=row.get("base").or_else(||row.get("base_asset_code")).or_else(||row.get("base_asset")).and_then(|v|v.as_str()).unwrap_or("");
+   let quote=row.get("quote").or_else(||row.get("quote_asset_code")).or_else(||row.get("quote_asset")).and_then(|v|v.as_str()).unwrap_or("");
+   if !venue.is_empty()&&!base.is_empty()&&!quote.is_empty(){
+    available_venues.insert(venue);
+    available_pairs.insert(PairKey::new(base,quote));
+   }
+  }
+ }
+ let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:default_cutoff,scoreboard_path,available_venues,available_pairs,latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),latest_gap:None,path,partial:Vec::new()};
  let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/config",post(config)).with_state(app);
  let addr=std::env::var("EXPLORER_BIND").unwrap_or_else(|_|"127.0.0.1:8787".into());let listener=tokio::net::TcpListener::bind(&addr).await?;println!("Explorer: http://{addr}");axum::serve(listener,router).await?;Ok(())
