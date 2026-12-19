@@ -98,10 +98,14 @@ impl Explorer {
     }
     pub fn observe(&mut self, observation: MarketObservation) {
         if !self.running || !self.accepts(&observation) { return; }
-        if observation.bid <= Decimal::ZERO || observation.ask <= Decimal::ZERO
-            || observation.bid > observation.ask { return; }
+        if observation.received_at_ms < 0 || observation.bid <= Decimal::ZERO
+            || observation.ask <= Decimal::ZERO || observation.bid > observation.ask { return; }
         let pair = observation.pair.clone();
         let key = (pair.clone(), observation.venue.clone());
+        // Delayed/out-of-order feed messages must not roll a venue's book backwards.
+        if self.latest.get(&key)
+            .map(|old| observation.received_at_ms < old.received_at_ms)
+            .unwrap_or(false) { return; }
         self.latest.insert(key, observation);
         self.recalculate_pair(&pair);
     }
@@ -202,6 +206,18 @@ mod tests {
         assert!(e.close_interval(100));
         assert!(e.scoreboard().is_empty());
     }
+    #[test]
+    fn older_observation_cannot_replace_a_newer_book() {
+        let mut e = Explorer::new(ExplorerConfig::default());
+        e.start(0);
+        e.observe(obs("A", "11", "12", 200));
+        e.observe(obs("A", "8", "9", 100));
+        e.observe(obs("B", "10", "10.5", 201));
+        assert!(e.close_interval(1_000));
+        let rows=e.scoreboard();
+        assert_eq!(rows.iter().find(|r|r.venue=="A").unwrap().positive_points,3);
+    }
+
     #[test]
     fn stale_books_are_not_awarded_at_interval_close() {
         let mut e = Explorer::new(ExplorerConfig {
