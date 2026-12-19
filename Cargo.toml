@@ -10,6 +10,7 @@ ccxt-pro = { version = "=4.5.97", default-features = false, features = ["binance
 chrono = { version = "0.4", features = ["serde"] }
 crc32fast = "1"
 futures = "0.3"
+libc = "0.2"
 futures-util = "0.3.34"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
 rust_decimal = { version = "1", features = ["serde"] }
