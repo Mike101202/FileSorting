@@ -29,8 +29,16 @@ jobs:
             git commit -m "Regenerate Cargo.lock for recovered collector"
             git push
           fi
-      - name: Format
-        run: rustfmt --edition 2021 --check src/engine/feed.rs src/engine/native_feed.rs src/engine/ccxt_rest_feed.rs src/engine/ccxt_pro_single_feed.rs src/bin/market_collector.rs src/bin/benchmark_report.rs src/bin/exchange_ws_smoke.rs tests/engine_handover_regressions.rs
+      - name: Format and commit Rust source formatting
+        run: |
+          rustfmt --edition 2021 src/engine/feed.rs src/engine/native_feed.rs src/engine/ccxt_rest_feed.rs src/engine/ccxt_pro_single_feed.rs src/bin/market_collector.rs src/bin/benchmark_report.rs src/bin/exchange_ws_smoke.rs tests/engine_handover_regressions.rs
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add src/engine/feed.rs src/engine/native_feed.rs src/engine/ccxt_rest_feed.rs src/engine/ccxt_pro_single_feed.rs src/bin/market_collector.rs src/bin/benchmark_report.rs src/bin/exchange_ws_smoke.rs tests/engine_handover_regressions.rs
+            git commit -m "Format recovered collector Rust sources"
+            git push
+          fi
       - name: Compile
         run: cargo check --locked --all-targets
       - name: Tests
