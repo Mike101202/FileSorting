@@ -10,7 +10,8 @@ use tokio::{io::{AsyncReadExt, AsyncSeekExt}, sync::Mutex};
 struct Runtime {
     explorer: Explorer, venues: BTreeSet<String>, pairs: BTreeSet<PairKey>,
     interval_ms: i64, cutoff: Decimal, scoreboard_path: PathBuf, available_venues: BTreeSet<String>,
-    available_pairs: BTreeSet<PairKey>, latest_books: BTreeMap<(PairKey,String), MarketObservation>, latest_gap: Option<GapView>, path: PathBuf, partial: Vec<u8>,
+    available_pairs: BTreeSet<PairKey>, latest_books: BTreeMap<(PairKey,String), MarketObservation>,
+    last_book_by_venue: BTreeMap<String,i64>, latest_gap: Option<GapView>, path: PathBuf, partial: Vec<u8>,
 }
 #[derive(Clone, serde::Serialize)] struct GapView { pair:String, buy_venue:String, sell_venue:String, bid:Decimal, ask:Decimal, gap_pct:Decimal, received_at_ms:i64 }
 #[derive(Deserialize)] struct Config { interval_ms:i64, minimum_gap_pct:Decimal, venues:Vec<String>, pairs:Vec<String> }
@@ -35,11 +36,7 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
  let now=chrono::Utc::now().timestamp_millis();
  let elapsed=r.explorer.interval_started_ms().map(|started|now.saturating_sub(started).max(0)).unwrap_or(0);
  let progress=if r.explorer.is_running(){((elapsed as f64/r.interval_ms as f64)*100.0).clamp(0.0,100.0)}else{0.0};
- let mut feeds:BTreeMap<String,i64>=BTreeMap::new();
- for ((_,venue),book) in &r.latest_books {
-   feeds.entry(venue.clone()).and_modify(|t|*t=(*t).max(book.received_at_ms)).or_insert(book.received_at_ms);
- }
- let feed_health:Vec<serde_json::Value>=feeds.into_iter().map(|(venue,last)|{
+ let feed_health:Vec<serde_json::Value>=r.last_book_by_venue.iter().map(|(venue,last)|{
    let age=now.saturating_sub(last).max(0);
    serde_json::json!({"venue":venue,"last_book_age_ms":age,"healthy":age<=2000})
  }).collect();
@@ -75,7 +72,7 @@ fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
 async fn consume(app:App)->Result<()>{
  let path=app.inner.lock().await.path.clone();let mut f=tokio::fs::File::open(&path).await.with_context(||format!("open {}",path.display()))?;
  f.seek(std::io::SeekFrom::End(0)).await?;let mut tick=tokio::time::interval(Duration::from_millis(100));
- loop{tick.tick().await;let mut buf=vec![0;262144];let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>2000||b.bids.is_empty()||b.asks.is_empty(){continue}let pair=PairKey::new(&b.market.base,&b.market.quote);let venue=b.market.venue.to_ascii_lowercase();r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid:b.bids[0].price,ask:b.asks[0].price,received_at_ms:b.received_at_ms};r.latest_books.insert((pair.clone(),venue),observation.clone());refresh_gap(&mut r,&pair,now);if r.explorer.is_running(){r.explorer.observe(observation);}}}}let now=chrono::Utc::now().timestamp_millis();
+ loop{tick.tick().await;let mut buf=vec![0;262144];let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>2000||b.bids.is_empty()||b.asks.is_empty(){continue}let pair=PairKey::new(&b.market.base,&b.market.quote);let venue=b.market.venue.to_ascii_lowercase();r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());r.last_book_by_venue.insert(venue.clone(),b.received_at_ms);let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid:b.bids[0].price,ask:b.asks[0].price,received_at_ms:b.received_at_ms};r.latest_books.insert((pair.clone(),venue),observation.clone());refresh_gap(&mut r,&pair,now);if r.explorer.is_running(){r.explorer.observe(observation);}}}}let now=chrono::Utc::now().timestamp_millis();
  let mut r=app.inner.lock().await;
  let pairs:Vec<PairKey>=r.available_pairs.iter().cloned().collect();r.latest_gap=None;for pair in pairs{refresh_gap(&mut r,&pair,now);}
  if r.explorer.is_running() && r.explorer.close_interval(now) {
@@ -93,7 +90,7 @@ async fn consume(app:App)->Result<()>{
  let default_cutoff=Decimal::new(20,2);
  let mut explorer=Explorer::new(ExplorerConfig{interval_ms:60_000,minimum_gap_pct:default_cutoff,venues:BTreeSet::new(),pairs:BTreeSet::new()});
  if scoreboard_path.exists(){let saved=std::fs::read(&scoreboard_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairScore>=serde_json::from_slice(&saved).context("parse persisted Explorer scoreboard")?;explorer.restore_scoreboard(rows);}
- let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:default_cutoff,scoreboard_path,available_venues:BTreeSet::new(),available_pairs:BTreeSet::new(),latest_books:BTreeMap::new(),latest_gap:None,path,partial:Vec::new()};
+ let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:default_cutoff,scoreboard_path,available_venues:BTreeSet::new(),available_pairs:BTreeSet::new(),latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),latest_gap:None,path,partial:Vec::new()};
  let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/config",post(config)).with_state(app);
  let addr=std::env::var("EXPLORER_BIND").unwrap_or_else(|_|"127.0.0.1:8787".into());let listener=tokio::net::TcpListener::bind(&addr).await?;println!("Explorer: http://{addr}");axum::serve(listener,router).await?;Ok(())
