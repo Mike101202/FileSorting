@@ -2,7 +2,13 @@ use crate::engine::{Book, BookHealth, Level, MarketKey};
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, future::Future, pin::Pin, sync::{Arc, OnceLock}, time::Duration};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 // CCXT creates a REST market-catalogue request for each exchange instance.

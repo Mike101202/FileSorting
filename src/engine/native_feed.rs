@@ -8,7 +8,9 @@ use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use rust_decimal::Decimal;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, future::Future, panic::AssertUnwindSafe, str::FromStr, time::Duration};
+use std::{
+    collections::BTreeMap, future::Future, panic::AssertUnwindSafe, str::FromStr, time::Duration,
+};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
@@ -506,8 +508,10 @@ async fn coinjar_stream(
         .map_err(|e| fault(venue, "connect", e))?;
     let (mut write, mut read) = socket.split();
     let mut ref_id = 1u64;
-    let mut local: BTreeMap<String, (BTreeMap<Decimal, Decimal>, BTreeMap<Decimal, Decimal>, bool)> =
-        BTreeMap::new();
+    let mut local: BTreeMap<
+        String,
+        (BTreeMap<Decimal, Decimal>, BTreeMap<Decimal, Decimal>, bool),
+    > = BTreeMap::new();
     for topic in lookup.keys() {
         let msg = json!({"topic":topic,"event":"phx_join","payload":{},"ref":ref_id});
         write
@@ -1026,7 +1030,9 @@ async fn coinbase_stream(
                             category: "invalid_snapshot".into(),
                             detail: error,
                             received_at_ms: received,
-                        }).await.map_err(|e| fault(venue, "event_channel", e))?;
+                        })
+                        .await
+                        .map_err(|e| fault(venue, "event_channel", e))?;
                         continue;
                     }
                     local.insert(product.to_string(), (bids, asks));
@@ -1078,7 +1084,9 @@ async fn coinbase_stream(
                             category: "invalid_delta".into(),
                             detail: error,
                             received_at_ms: received,
-                        }).await.map_err(|e| fault(venue, "event_channel", e))?;
+                        })
+                        .await
+                        .map_err(|e| fault(venue, "event_channel", e))?;
                         continue;
                     }
                     tx.send(MarketEvent::Delta {
