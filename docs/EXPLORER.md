@@ -2,9 +2,20 @@
 
 Explorer is a read-only market screening process. It never places orders and does not change Trade-mode market selections.
 
+## Prerequisites
+
+Complete the market catalogue and asset-registry preparation in
+[INITIAL_SETUP.md](INITIAL_SETUP.md), through the market normalisation step.
+Explorer's collector expects both files to exist:
+
+- `normalized_market_data/markets.jsonl`
+- `normalized_market_data/exchange_asset_registry.jsonl`
+
+The collector does not create these catalogue inputs itself.
+
 ## Start
 
-Run the existing validated market-data collector in one terminal:
+Run the market-data collector in one terminal:
 
 ```bash
 cargo run --bin market_collector
@@ -24,7 +35,7 @@ The collector writes validated, normalised order books to `data/live_books.jsonl
 
 - Choose the exchange venues and pairs in the multi-select lists. An empty selection means all discovered venues or pairs.
 - Set the scoring interval in seconds.
-- Set the minimum cross-exchange bid/ask gap in percent.
+- Set the minimum cross-exchange bid/ask gap in percent (the initial default is 0.20%).
 - Apply settings while stopped, then press Start.
 - Stop preserves cumulative scores and discards the unfinished interval.
 - Start begins a fresh interval. A stopped/unfinished interval is never partially scored.
