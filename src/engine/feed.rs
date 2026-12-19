@@ -55,7 +55,8 @@ pub enum MarketEvent {
         received_at_ms: i64,
     },
     /// A malformed update confined to one market must not quarantine every
-    /// market sharing the same WebSocket connection.
+    /// market sharing the same WebSocket connection. This event is also used
+    /// when a market-specific REST poll fails validation.
     MarketFault {
         market: MarketKey,
         category: String,
