@@ -54,6 +54,14 @@ pub enum MarketEvent {
         detail: String,
         received_at_ms: i64,
     },
+    /// A malformed update confined to one market must not quarantine every
+    /// market sharing the same WebSocket connection.
+    MarketFault {
+        market: MarketKey,
+        category: String,
+        detail: String,
+        received_at_ms: i64,
+    },
 }
 #[derive(Clone, Debug, Default)]
 pub struct BookMeta {
@@ -192,6 +200,11 @@ impl BookStore {
                 key.venue == venue && now_ms.saturating_sub(book.received_at_ms) > max_age_ms
             })
             .count()
+    }
+    pub fn mark_market(&mut self, market: &MarketKey, health: BookHealth) {
+        if let Some(book) = self.books.get_mut(market) {
+            book.health = health;
+        }
     }
     pub fn mark_venue(&mut self, venue: &str, health: BookHealth) {
         for (k, b) in self.books.iter_mut() {
