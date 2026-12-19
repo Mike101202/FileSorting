@@ -1020,8 +1020,15 @@ async fn coinbase_stream(
                     let bids = level_map(&v["bids"]);
                     let asks = level_map(&v["asks"]);
                     let book = coinjar_book(market, &bids, &asks, received);
-                    book.validate(2_000, received)
-                        .map_err(|e| fault(venue, "invalid_snapshot", format!("{product}: {e}")))?;
+                    if let Err(error) = book.validate(2_000, received) {
+                        tx.send(MarketEvent::MarketFault {
+                            market: market.clone(),
+                            category: "invalid_snapshot".into(),
+                            detail: error,
+                            received_at_ms: received,
+                        }).await.map_err(|e| fault(venue, "event_channel", e))?;
+                        continue;
+                    }
                     local.insert(product.to_string(), (bids, asks));
                     tx.send(MarketEvent::Snapshot {
                         book,
@@ -1034,7 +1041,9 @@ async fn coinbase_stream(
                     .map_err(|e| fault(venue, "event_channel", e))?;
                 } else if kind == "l2update" {
                     let Some((bids, asks)) = local.get_mut(product) else {
-                        return Err(fault(venue, "update_before_snapshot", product));
+                        // This product is awaiting a fresh snapshot; other products
+                        // on the multiplexed Coinbase connection remain healthy.
+                        continue;
                     };
                     let mut bid_updates = Vec::new();
                     let mut ask_updates = Vec::new();
@@ -1059,8 +1068,19 @@ async fn coinbase_stream(
                     apply_map(bids, &bid_updates);
                     apply_map(asks, &ask_updates);
                     let book = coinjar_book(market, bids, asks, received);
-                    book.validate(2_000, received)
-                        .map_err(|e| fault(venue, "invalid_delta", format!("{product}: {e}")))?;
+                    if let Err(error) = book.validate(2_000, received) {
+                        // The local product book is now untrustworthy. Discard it
+                        // and wait for Coinbase to send a new snapshot for this
+                        // product instead of restarting every product on the socket.
+                        local.remove(product);
+                        tx.send(MarketEvent::MarketFault {
+                            market: market.clone(),
+                            category: "invalid_delta".into(),
+                            detail: error,
+                            received_at_ms: received,
+                        }).await.map_err(|e| fault(venue, "event_channel", e))?;
+                        continue;
+                    }
                     tx.send(MarketEvent::Delta {
                         market: market.clone(),
                         exchange_ts_ms: exchange_ts,
