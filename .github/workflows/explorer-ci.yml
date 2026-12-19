@@ -14,5 +14,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check Explorer binary
         run: cargo check --bin explorer
+      - name: Check market collector integration
+        run: cargo check --bin market_collector
+      - name: Run Explorer tests
+        run: cargo test --bin explorer
       - name: Run library tests
         run: cargo test --lib
