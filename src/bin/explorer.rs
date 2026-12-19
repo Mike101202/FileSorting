@@ -37,7 +37,7 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
  let elapsed=r.explorer.interval_started_ms().map(|started|now.saturating_sub(started).max(0)).unwrap_or(0);
  let progress=if r.explorer.is_running(){((elapsed as f64/r.interval_ms as f64)*100.0).clamp(0.0,100.0)}else{0.0};
  let feed_health:Vec<serde_json::Value>=r.last_book_by_venue.iter().map(|(venue,last)|{
-   let age=now.saturating_sub(last).max(0);
+   let age=now.saturating_sub(*last).max(0);
    serde_json::json!({"venue":venue,"last_book_age_ms":age,"healthy":age<=2000})
  }).collect();
  Json(serde_json::json!({"running":r.explorer.is_running(),"interval_ms":r.interval_ms,"minimum_gap_pct":r.cutoff,
