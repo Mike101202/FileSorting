@@ -27,7 +27,8 @@ The collector writes validated, normalised order books to `data/live_books.jsonl
 - Set the minimum cross-exchange bid/ask gap in percent.
 - Apply settings while stopped, then press Start.
 - Stop preserves cumulative scores and discards the unfinished interval.
-- Start begins a fresh interval.
+- Start begins a fresh interval. A stopped/unfinished interval is never partially scored.
+- Interval progress is shown in the page; the interval closes automatically and resets to a fresh interval.
 - At most one award per pair per interval: +3 to the venue with the highest bid and -3 to the venue with the lowest ask, provided they are different venues and the gap meets the cutoff.
 
 ## Score persistence
@@ -36,7 +37,9 @@ The cumulative scoreboard is stored in `data/explorer_scoreboard.json` and resto
 
 ## Feed and freshness
 
-Explorer consumes the collector's validated book output and ignores books older than two seconds at ingest. The current collector launches its configured feed set; the Explorer venue/pair controls filter which observations are scored, they do not start or stop collector connections.
+Explorer consumes the collector's validated book output and ignores books older than two seconds at ingest. It also removes observations older than two seconds before awarding interval scores, and ignores out-of-order updates so a delayed message cannot roll a venue's book backwards. The page shows the age of the latest validated book per venue; a venue is marked stale after two seconds without a book update. The current collector launches its configured feed set; the Explorer venue/pair controls filter which observations are scored, they do not start or stop collector connections.
+
+The collector must be running before Explorer. Explorer tails the live file from its current end, so it does not replay old records at startup. The display's feed-health indicator reflects validated book arrival, not a complete exchange connection diagnosis: a stale venue may be disconnected, rate-limited, quiet, or waiting for a fresh snapshot.
 
 ## Network access
 
