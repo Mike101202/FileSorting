@@ -50,7 +50,7 @@ async fn consume(app:App)->Result<()>{
  f.seek(std::io::SeekFrom::End(0)).await?;let mut tick=tokio::time::interval(Duration::from_millis(100));
  loop{tick.tick().await;let mut buf=vec![0;262144];let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>2000||b.bids.is_empty()||b.asks.is_empty(){continue}let pair=PairKey::new(&b.market.base,&b.market.quote);let venue=b.market.venue.to_ascii_lowercase();r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());if r.explorer.is_running(){r.explorer.observe(MarketObservation{venue,pair,bid:b.bids[0].price,ask:b.asks[0].price,received_at_ms:b.received_at_ms});}}}}let now=chrono::Utc::now().timestamp_millis();
  let mut r=app.inner.lock().await;
- if r.explorer.close_interval(now) {
+ if r.explorer.is_running() && r.explorer.close_interval(now) {
    let rows=r.explorer.scoreboard();
    if let Ok(bytes)=serde_json::to_vec_pretty(&rows) {
      let tmp=r.scoreboard_path.with_extension("json.tmp");
