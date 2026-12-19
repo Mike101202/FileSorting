@@ -1,4 +1,4 @@
-name: Refresh Rust lockfile
+name: Refresh Rust lockfile and validate collector
 on:
   push:
     branches:
@@ -6,24 +6,34 @@ on:
     paths:
       - Cargo.toml
       - Cargo.lock
+      - src/**
+      - tests/**
       - .github/workflows/refresh-lock.yml
 permissions:
   contents: write
 jobs:
-  refresh:
+  validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - name: Regenerate and commit lockfile if required
         run: |
           cargo generate-lockfile
-          if git diff --quiet -- Cargo.lock; then
-            echo "Cargo.lock is already current"
-            exit 0
+          if ! git diff --quiet -- Cargo.lock; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Cargo.lock
+            git commit -m "Regenerate Cargo.lock for recovered collector"
+            git push
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Cargo.lock
-          git commit -m "Regenerate Cargo.lock for recovered collector"
-          git push
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Compile
+        run: cargo check --locked --all-targets
+      - name: Tests
+        run: cargo test --locked --all-targets
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
