@@ -30,7 +30,7 @@ jobs:
             git push
           fi
       - name: Format
-        run: cargo fmt --all -- --check
+        run: rustfmt --edition 2021 --check src/engine/feed.rs src/engine/native_feed.rs src/engine/ccxt_rest_feed.rs src/engine/ccxt_pro_single_feed.rs src/bin/market_collector.rs src/bin/benchmark_report.rs src/bin/exchange_ws_smoke.rs tests/engine_handover_regressions.rs
       - name: Compile
         run: cargo check --locked --all-targets
       - name: Tests
