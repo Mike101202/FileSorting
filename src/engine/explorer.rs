@@ -204,7 +204,10 @@ mod tests {
     }
     #[test]
     fn older_observation_cannot_replace_a_newer_book() {
-        let mut e = Explorer::new(ExplorerConfig::default());
+        let mut e = Explorer::new(ExplorerConfig {
+            interval_ms: 1_000,
+            ..Default::default()
+        });
         e.start(0);
         e.observe(obs("A", "11", "12", 200));
         e.observe(obs("A", "8", "9", 100));
