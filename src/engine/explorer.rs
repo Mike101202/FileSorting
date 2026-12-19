@@ -138,6 +138,18 @@ impl Explorer {
             self.interval_started_ms = Some(now_ms); return false;
         };
         if now_ms.saturating_sub(started) < self.config.interval_ms { return false; }
+        // Only books refreshed within the collector's two-second validity window
+        // may contribute to an interval award. Recompute winners after pruning so
+        // an expired venue cannot remain the interval's best bid or ask.
+        self.latest.retain(|_, observation| {
+            let age = now_ms.saturating_sub(observation.received_at_ms);
+            age >= 0 && age <= 2_000
+        });
+        let pairs: BTreeSet<PairKey> = self.latest.values().map(|o| o.pair.clone()).collect();
+        self.interval_winners.clear();
+        for pair in pairs {
+            self.recalculate_pair(&pair);
+        }
         for (pair, winner) in std::mem::take(&mut self.interval_winners) {
             let positive = self.scoreboard.entry((pair.clone(), winner.positive_venue)).or_default();
             positive.positive_points += EXPLORER_SCORE;
@@ -190,6 +202,20 @@ mod tests {
         assert!(e.close_interval(100));
         assert!(e.scoreboard().is_empty());
     }
+    #[test]
+    fn stale_books_are_not_awarded_at_interval_close() {
+        let mut e = Explorer::new(ExplorerConfig {
+            interval_ms: 1_000,
+            minimum_gap_pct: Decimal::ZERO,
+            ..Default::default()
+        });
+        e.start(0);
+        e.observe(obs("A", "11", "12", 100));
+        e.observe(obs("B", "9", "10", 100));
+        assert!(e.close_interval(3_000));
+        assert!(e.scoreboard().is_empty());
+    }
+
     #[test]
     fn stop_preserves_scores_and_prevents_new_observations() {
         let mut e = Explorer::new(ExplorerConfig { interval_ms: 10, ..Default::default() });
