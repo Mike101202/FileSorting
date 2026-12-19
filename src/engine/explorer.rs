@@ -64,10 +64,33 @@ impl Explorer {
             scoreboard: BTreeMap::new() }
     }
     pub fn start(&mut self, now_ms: i64) {
-        if !self.running { self.running = true; self.interval_started_ms.get_or_insert(now_ms); }
+        if !self.running {
+            // A stopped interval is abandoned; resume with a fresh full interval.
+            self.latest.clear();
+            self.interval_winners.clear();
+            self.interval_started_ms = Some(now_ms);
+            self.running = true;
+        }
     }
-    /// Stop scanning without clearing cumulative scores.
-    pub fn stop(&mut self) { self.running = false; }
+    /// Stop scanning without clearing cumulative scores or retaining a partial interval.
+    pub fn stop(&mut self) {
+        self.running = false;
+        self.latest.clear();
+        self.interval_winners.clear();
+        self.interval_started_ms = None;
+    }
+    /// Restore a previously persisted cumulative scoreboard.
+    pub fn restore_scoreboard(&mut self, rows: Vec<PairScore>) {
+        self.scoreboard.clear();
+        for row in rows {
+            self.scoreboard.insert((row.pair, row.venue), VenueScore {
+                positive_points: row.positive_points,
+                negative_points: row.negative_points,
+                positive_awards: row.positive_awards,
+                negative_awards: row.negative_awards,
+            });
+        }
+    }
     pub fn is_running(&self) -> bool { self.running }
     fn accepts(&self, o: &MarketObservation) -> bool {
         (self.config.venues.is_empty() || self.config.venues.contains(&o.venue))
