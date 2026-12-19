@@ -30,6 +30,7 @@ dependencies = [
  "anyhow",
  "axum",
  "ccxt",
+ "ccxt-base",
  "ccxt-pro",
  "chrono",
  "crc32fast",
@@ -238,9 +239,9 @@ dependencies = [
 
 [[package]]
 name = "ccxt-base"
-version = "4.5.98"
+version = "4.5.97"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a847de8e4717ee4ef7c78987834c645cba4222ee2a03eaae3c9b7f105f176a2b"
+checksum = "4b3273beaa17cb0262b8c30ce9474e96c709c2e0e5c508f66f546b34434af2dc"
 dependencies = [
  "ccxt-common",
  "futures",
