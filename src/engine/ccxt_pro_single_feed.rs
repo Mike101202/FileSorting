@@ -118,8 +118,8 @@ macro_rules! ccxt_single_symbol_stream {
                 };
                 let complete = !book.bids.is_empty() && !book.asks.is_empty();
                 if let Err(e) = book.validate(2_000, received) {
-                    tx.send(MarketEvent::Fault {
-                        venue: venue.into(), category: "invalid_websocket_book".into(),
+                    tx.send(MarketEvent::MarketFault {
+                        market: sub.market.clone(), category: "invalid_websocket_book".into(),
                         detail: format!("{}: {e}", sub.ccxt_symbol), received_at_ms: received,
                     }).await.map_err(|e| fault(venue, "event_channel", e))?;
                     continue;
