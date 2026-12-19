@@ -42,8 +42,10 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
  let mut r=a.inner.lock().await;if r.explorer.is_running(){return StatusCode::CONFLICT}
  let venues:BTreeSet<String>=c.venues.into_iter().map(|v|v.to_ascii_lowercase()).collect();
  let mut pairs=BTreeSet::new();for s in c.pairs{let mut p=s.split('/');let (Some(b),Some(q),None)=(p.next(),p.next(),p.next()) else{return StatusCode::BAD_REQUEST};pairs.insert(PairKey::new(b,q));}
+ let previous_scores=r.explorer.scoreboard();
  r.interval_ms=c.interval_ms;r.cutoff=c.minimum_gap_pct;r.venues=venues.clone();r.pairs=pairs.clone();
- r.explorer=Explorer::new(ExplorerConfig{interval_ms:r.interval_ms,minimum_gap_pct:r.cutoff,venues,pairs});StatusCode::NO_CONTENT
+ let mut next=Explorer::new(ExplorerConfig{interval_ms:r.interval_ms,minimum_gap_pct:r.cutoff,venues,pairs});
+ next.restore_scoreboard(previous_scores);r.explorer=next;StatusCode::NO_CONTENT
 }
 async fn consume(app:App)->Result<()>{
  let path=app.inner.lock().await.path.clone();let mut f=tokio::fs::File::open(&path).await.with_context(||format!("open {}",path.display()))?;
