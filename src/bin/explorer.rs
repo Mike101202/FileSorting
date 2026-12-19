@@ -9,7 +9,7 @@ use tokio::{io::{AsyncReadExt, AsyncSeekExt}, sync::Mutex};
 #[derive(Clone)] struct App { inner: Arc<Mutex<Runtime>> }
 struct Runtime {
     explorer: Explorer, venues: BTreeSet<String>, pairs: BTreeSet<PairKey>,
-    interval_ms: i64, cutoff: Decimal, available_venues: BTreeSet<String>,
+    interval_ms: i64, cutoff: Decimal, scoreboard_path: PathBuf, available_venues: BTreeSet<String>,
     available_pairs: BTreeSet<PairKey>, path: PathBuf, partial: Vec<u8>,
 }
 #[derive(Deserialize)] struct Config { interval_ms:i64, minimum_gap_pct:Decimal, venues:Vec<String>, pairs:Vec<String> }
@@ -48,11 +48,23 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
 async fn consume(app:App)->Result<()>{
  let path=app.inner.lock().await.path.clone();let mut f=tokio::fs::File::open(&path).await.with_context(||format!("open {}",path.display()))?;
  f.seek(std::io::SeekFrom::End(0)).await?;let mut tick=tokio::time::interval(Duration::from_millis(100));
- loop{tick.tick().await;let mut buf=vec![0;262144];let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>2000||b.bids.is_empty()||b.asks.is_empty(){continue}let pair=PairKey::new(&b.market.base,&b.market.quote);let venue=b.market.venue.to_ascii_lowercase();r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());if r.explorer.is_running(){r.explorer.observe(MarketObservation{venue,pair,bid:b.bids[0].price,ask:b.asks[0].price,received_at_ms:b.received_at_ms});}}}}let now=chrono::Utc::now().timestamp_millis();app.inner.lock().await.explorer.close_interval(now);}
+ loop{tick.tick().await;let mut buf=vec![0;262144];let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>2000||b.bids.is_empty()||b.asks.is_empty(){continue}let pair=PairKey::new(&b.market.base,&b.market.quote);let venue=b.market.venue.to_ascii_lowercase();r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());if r.explorer.is_running(){r.explorer.observe(MarketObservation{venue,pair,bid:b.bids[0].price,ask:b.asks[0].price,received_at_ms:b.received_at_ms});}}}}let now=chrono::Utc::now().timestamp_millis();
+ let mut r=app.inner.lock().await;
+ if r.explorer.close_interval(now) {
+   let rows=r.explorer.scoreboard();
+   if let Ok(bytes)=serde_json::to_vec_pretty(&rows) {
+     let tmp=r.scoreboard_path.with_extension("json.tmp");
+     if std::fs::write(&tmp,bytes).is_ok(){let _=std::fs::rename(tmp,&r.scoreboard_path);}
+   }
+ }
+}
 }
 #[tokio::main] async fn main()->Result<()>{
  let root=std::env::var_os("ARB_FEED_DATA_DIR").map(PathBuf::from).unwrap_or_else(||PathBuf::from("data"));let path=root.join("live_books.jsonl");if !path.exists(){anyhow::bail!("{} not found. Start market_collector first.",path.display())}
- let rt=Runtime{explorer:Explorer::new(ExplorerConfig::default()),venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:Decimal::new(20,2),available_venues:BTreeSet::new(),available_pairs:BTreeSet::new(),path,partial:Vec::new()};
+ let scoreboard_path=root.join("explorer_scoreboard.json");
+ let mut explorer=Explorer::new(ExplorerConfig::default());
+ if scoreboard_path.exists(){let saved=std::fs::read(&scoreboard_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairScore>=serde_json::from_slice(&saved).context("parse persisted Explorer scoreboard")?;explorer.restore_scoreboard(rows);}
+ let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:Decimal::new(20,2),scoreboard_path,available_venues:BTreeSet::new(),available_pairs:BTreeSet::new(),path,partial:Vec::new()};
  let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/config",post(config)).with_state(app);
  let addr=std::env::var("EXPLORER_BIND").unwrap_or_else(|_|"127.0.0.1:8787".into());let listener=tokio::net::TcpListener::bind(&addr).await?;println!("Explorer: http://{addr}");axum::serve(listener,router).await?;Ok(())
