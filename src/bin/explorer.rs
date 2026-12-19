@@ -50,19 +50,22 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
 }
 fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
  r.latest_books.retain(|(p,_),o|p!=pair||now.saturating_sub(o.received_at_ms)<=2000);
- let rows:Vec<&MarketObservation>=r.latest_books.iter().filter(|((p,_),_)|p==pair).map(|(_,o)|o).collect();
+ let rows:Vec<&MarketObservation>=r.latest_books.iter().filter(|((p,v),_)|p==pair&&(r.venues.is_empty()||r.venues.contains(v))&&(r.pairs.is_empty()||r.pairs.contains(p))).map(|(_,o)|o).collect();
  let mut best:Option<(&MarketObservation,&MarketObservation,Decimal)>=None;
  for bid in &rows{for ask in &rows{if bid.venue==ask.venue||bid.bid<=ask.ask{continue}
  let gap=(bid.bid/ask.ask-Decimal::ONE)*Decimal::from(100);
  if best.as_ref().map(|(_,_,g)|gap>*g).unwrap_or(true){best=Some((bid,ask,gap));}}}
- r.latest_gap=best.filter(|(_,_,g)|*g>=r.cutoff).map(|(b,a,g)|GapView{pair:format!("{}/{}",pair.base,pair.quote),buy_venue:a.venue.clone(),sell_venue:b.venue.clone(),bid:b.bid,ask:a.ask,gap_pct:g,received_at_ms:b.received_at_ms.max(a.received_at_ms)});
+ if let Some((b,a,g))=best.filter(|(_,_,g)|*g>=r.cutoff) {
+  let candidate=GapView{pair:format!("{}/{}",pair.base,pair.quote),buy_venue:a.venue.clone(),sell_venue:b.venue.clone(),bid:b.bid,ask:a.ask,gap_pct:g,received_at_ms:b.received_at_ms.max(a.received_at_ms)};
+  if r.latest_gap.as_ref().map(|old|candidate.received_at_ms>=old.received_at_ms).unwrap_or(true){r.latest_gap=Some(candidate);}
+ }
 }
 async fn consume(app:App)->Result<()>{
  let path=app.inner.lock().await.path.clone();let mut f=tokio::fs::File::open(&path).await.with_context(||format!("open {}",path.display()))?;
  f.seek(std::io::SeekFrom::End(0)).await?;let mut tick=tokio::time::interval(Duration::from_millis(100));
  loop{tick.tick().await;let mut buf=vec![0;262144];let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>2000||b.bids.is_empty()||b.asks.is_empty(){continue}let pair=PairKey::new(&b.market.base,&b.market.quote);let venue=b.market.venue.to_ascii_lowercase();r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());let observation=MarketObservation{venue,pair:pair.clone(),bid:b.bids[0].price,ask:b.asks[0].price,received_at_ms:b.received_at_ms};r.latest_books.insert((pair.clone(),venue),observation.clone());refresh_gap(&mut r,&pair,now);if r.explorer.is_running(){r.explorer.observe(observation);}}}}let now=chrono::Utc::now().timestamp_millis();
  let mut r=app.inner.lock().await;
- let pairs:Vec<PairKey>=r.available_pairs.iter().cloned().collect();for pair in pairs{refresh_gap(&mut r,&pair,now);}
+ let pairs:Vec<PairKey>=r.available_pairs.iter().cloned().collect();r.latest_gap=None;for pair in pairs{refresh_gap(&mut r,&pair,now);}
  if r.explorer.is_running() && r.explorer.close_interval(now) {
    let rows=r.explorer.scoreboard();
    if let Ok(bytes)=serde_json::to_vec_pretty(&rows) {
