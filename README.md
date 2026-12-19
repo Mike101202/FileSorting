@@ -110,6 +110,58 @@ Estimated schedules can rank research candidates and are labelled on each simula
 
 `config/treasury.json` stores balances keyed as `VENUE|ASSET`, each with `total`, `available`, `reserved`, `in_flight` and `updated_at_ms`. Direct cross-exchange calculations are inventory-aware: quote currency must be available at the buy venue and base currency at the sell venue. Do not treat a paper/test balance as real inventory.
 
+## Explorer: live market-screening dashboard
+
+Explorer is a read-only browser dashboard for comparing live order books across
+selected exchanges and pairs. It does not place orders or change Trade-mode
+market selections.
+
+### Prepare the market catalogue first
+
+From the repository root, run:
+
+```bash
+cargo run --release --bin arb_catalogue
+```
+
+This collects and normalises the public spot-market catalogues and builds
+`normalized_market_data/markets.jsonl` and
+`normalized_market_data/exchange_asset_registry.jsonl`. Review the catalogue
+and asset-identity audit before relying on cross-exchange comparisons. Explorer
+cannot create these prerequisite files itself.
+
+### Start Explorer
+
+Use two terminals, both opened in the repository root.
+
+**Terminal 1 — market-data collector:**
+
+```bash
+cargo run --release --bin market_collector
+```
+
+**Terminal 2 — Explorer dashboard:**
+
+```bash
+cargo run --release --bin explorer
+```
+
+Then open [http://127.0.0.1:8787](http://127.0.0.1:8787) in your browser
+(or use the address printed by Explorer).
+
+Start the collector before Explorer. The collector writes validated order
+books to `data/live_books.jsonl`; Explorer reads new records from that file.
+Explorer starts at the end of the file and does not treat old records as live
+data. Keep both processes running while using the dashboard.
+
+For dashboard controls, scoring intervals, feed freshness, score persistence
+and the configurable gross-spread cutoff, see
+[docs/EXPLORER.md](docs/EXPLORER.md). The cutoff is currently operator-set;
+it is not an automatic account-specific fee calculation. Do not expose the
+unauthenticated dashboard to the public internet.
+
+---
+
 ## Run on Linux
 
 From the repository root:
