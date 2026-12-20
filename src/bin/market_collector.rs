@@ -166,6 +166,7 @@ async fn main() -> Result<()> {
            MarketEvent::Delta{market,received_at_ms,sequence,exchange_ts_ms,..}=>("book_delta",Some(market.venue.clone()),Some(market.native_symbol.clone()),*received_at_ms,*sequence,*exchange_ts_ms),
            MarketEvent::Heartbeat{venue,received_at_ms}=>("heartbeat",Some(venue.clone()),None,*received_at_ms,None,None),
            MarketEvent::Fault{venue,received_at_ms,..}=>("feed_fault",Some(venue.clone()),None,*received_at_ms,None,None),
+           MarketEvent::MarketFault{market,received_at_ms,..}=>("market_fault",Some(market.venue.clone()),Some(market.native_symbol.clone()),*received_at_ms,None,None),
           };
           if let Some(v)=venue.as_deref(){
            let s=status.entry(v.to_string()).or_default();
@@ -177,6 +178,11 @@ async fn main() -> Result<()> {
              s.faults+=1;
              s.last_fault=Some(format!("{category}: {detail}"));
              store.mark_venue(v, BookHealth::Recovering);
+            },
+            MarketEvent::MarketFault{market,category,detail,..}=>{
+             s.faults+=1;
+             s.last_fault=Some(format!("{} {} {category}: {detail}",market.venue,market.native_symbol));
+             store.mark_market(&market, BookHealth::Recovering);
             },
             MarketEvent::Heartbeat{..}=>s.last_heartbeat_ms=Some(received),
            }
@@ -207,6 +213,7 @@ async fn main() -> Result<()> {
              Ok(())=>store.get(&market).cloned(),Err(e)=>{eprintln!("Invalidated book {} {}: {}",market.venue,market.native_symbol,e);None}
             }
            },
+           MarketEvent::MarketFault{market,..}=>{store.mark_market(&market,BookHealth::Recovering);None},
            MarketEvent::Heartbeat{..}|MarketEvent::Fault{..}=>None,
           };
           if let Some(book)=result{
