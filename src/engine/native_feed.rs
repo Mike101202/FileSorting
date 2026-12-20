@@ -506,8 +506,10 @@ async fn coinjar_stream(
         .map_err(|e| fault(venue, "connect", e))?;
     let (mut write, mut read) = socket.split();
     let mut ref_id = 1u64;
-    let mut local: BTreeMap<String, (BTreeMap<Decimal, Decimal>, BTreeMap<Decimal, Decimal>, bool)> =
-        BTreeMap::new();
+    let mut local: BTreeMap<
+        String,
+        (BTreeMap<Decimal, Decimal>, BTreeMap<Decimal, Decimal>, bool),
+    > = BTreeMap::new();
     for topic in lookup.keys() {
         let msg = json!({"topic":topic,"event":"phx_join","payload":{},"ref":ref_id});
         write
@@ -551,7 +553,8 @@ async fn coinjar_stream(
             }else if event=="update"{
              let bid_updates=updates(&payload["bids"]);let ask_updates=updates(&payload["asks"]);
              let Some((local_bids,local_asks,published))=local.get_mut(topic)else{
-              return Err(fault(venue,"update_before_snapshot",topic));
+              // This product is awaiting a fresh snapshot after a market fault.
+              continue;
              };
              apply_map(local_bids,&bid_updates);apply_map(local_asks,&ask_updates);
              let book=coinjar_book(market,local_bids,local_asks,received);
@@ -565,7 +568,14 @@ async fn coinjar_stream(
               }
               continue;
              }
-             if let Err(error)=book.validate(2_000,received){return Err(fault(venue,"invalid_delta",error));}
+             if let Err(error)=book.validate(2_000,received){
+              // The update is isolated to this product. Drop its local depth
+              // and wait for a fresh init/snapshot; keep sibling topics alive.
+              local.remove(topic);
+              tx.send(MarketEvent::MarketFault{market:market.clone(),category:"invalid_delta".into(),detail:error,received_at_ms:received})
+               .await.map_err(|e|fault(venue,"event_channel",e))?;
+              continue;
+             }
              if !*published {
               tx.send(MarketEvent::Snapshot{book,exchange_ts_ms:None,complete:true,checksum_valid:true,raw_payload:Some(v.clone())}).await
                .map_err(|e|fault(venue,"event_channel",e))?;
