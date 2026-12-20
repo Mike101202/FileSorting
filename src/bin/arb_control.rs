@@ -13,6 +13,7 @@ use std::{
 };
 
 const PAGE: &str = include_str!("../../web/control.html");
+const SETUP_PAGE: &str = include_str!("../../web/setup.html");
 
 struct Controller {
     root: PathBuf,
@@ -197,6 +198,17 @@ fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]
 fn json(stream: &mut TcpStream, status: &str, value: serde_json::Value) -> Result<()> {
     respond(stream, status, "application/json; charset=utf-8", &serde_json::to_vec(&value)?)
 }
+fn proxy_setup(stream: &mut TcpStream, method: &str, path: &str, body: &[u8]) -> Result<()> {
+    let mut upstream = TcpStream::connect("127.0.0.1:8765")
+        .context("connect to internal setup API")?;
+    write!(upstream, "{method} {path} HTTP/1.1\\r\\nHost: 127.0.0.1:8765\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\nContent-Type: application/json\\r\\n\\r\\n", body.len())?;
+    upstream.write_all(body)?;
+    let mut response = Vec::new();
+    upstream.read_to_end(&mut response)?;
+    stream.write_all(&response)?;
+    Ok(())
+}
+
 fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     let mut request = Vec::with_capacity(1024); let mut byte = [0u8; 1];
@@ -206,6 +218,12 @@ fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<(
         request.push(byte[0]);
     }
     let line = String::from_utf8_lossy(&request);
+    let content_length = line.lines().find_map(|l| l.split_once(':')
+        .filter(|(n,_)| n.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_,v)| v.trim().parse::<usize>().ok())).unwrap_or(0);
+    if content_length > 1024 * 1024 { anyhow::bail!("request body too large"); }
+    let mut body = vec![0u8; content_length];
+    stream.read_exact(&mut body)?;
     let host = line.lines().find_map(|l| l.split_once(':')
         .filter(|(n,_)| n.eq_ignore_ascii_case("host")).map(|(_,v)|v.trim().to_ascii_lowercase()));
     if !host.as_deref().is_some_and(|v| v.starts_with("127.0.0.1:") || v.starts_with("localhost:") || v.starts_with("[::1]:")) {
@@ -218,6 +236,10 @@ fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<(
     let method=parts.next().unwrap_or(""); let path=parts.next().unwrap_or("");
     match (method,path) {
         ("GET","/")|("GET","/control") => respond(&mut stream,"200 OK","text/html; charset=utf-8",PAGE.as_bytes())?,
+        ("GET","/setup") => respond(&mut stream,"200 OK","text/html; charset=utf-8",SETUP_PAGE.as_bytes())?,
+        ("GET","/api/catalogue")|("GET","/api/config")|("POST","/api/config") => {
+            proxy_setup(&mut stream, method, path, &body)?;
+        },
         ("GET","/api/status") => {
             let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.status();
             match result { Ok(v)=>json(&mut stream,"200 OK",v)?, Err(e)=>json(&mut stream,"500 Internal Server Error",json!({"error":e.to_string()}))? }
