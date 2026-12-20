@@ -38,7 +38,7 @@ button.secondary{background:transparent;color:inherit}button:disabled{opacity:.5
 <div id="status" role="status"></div>
 </section>
 <script>
-const venues=[
+let venues=[
 ["binance","Binance"],["bybit","Bybit"],["bitstamp","Bitstamp"],["coinjar","CoinJar Exchange"],
 ["bitget","Bitget"],["coinbase","Coinbase Exchange"],["okx","OKX"],["kraken","Kraken"],
 ["mexc","MEXC"],["gate","Gate.io"],["kucoin","KuCoin"],["cryptocom","Crypto.com"],
@@ -68,10 +68,12 @@ document.getElementById("allAssets").onclick=()=>setChecks("assets",true);
 document.getElementById("noneAssets").onclick=()=>setChecks("assets",false);
 async function load(){
  try{
-  const r=await fetch("/api/config");if(!r.ok)throw Error(await r.text());
-  const c=await r.json();current=c;
-  draw("exchanges",venues.map(([v,n])=>[v,n]),c.exchanges||[]);
-  const assetOptions=[...new Set([...defaults,...(c.assets||[])])].sort();
+  const [r,cr]=await Promise.all([fetch("/api/config"),fetch("/api/catalogue")]);if(!r.ok)throw Error(await r.text());if(!cr.ok)throw Error(await cr.text());
+  const c=await r.json(), catalogue=await cr.json();current=c;
+  const labels=Object.fromEntries(venues);
+  venues=(catalogue.exchanges||[]).map(v=>[v,labels[v]||v]);
+  const assetOptions=[...new Set([...(catalogue.assets||[]),...(c.assets||[])])].sort();
+  draw("exchanges",venues,c.exchanges||[]);
   draw("assets",assetOptions.map(a=>[a,a]),c.assets||defaults);
  }catch(e){
   draw("exchanges",venues,current.exchanges);draw("assets",defaults.map(a=>[a,a]),defaults);
