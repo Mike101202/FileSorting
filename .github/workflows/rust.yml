@@ -23,8 +23,14 @@ jobs:
         run: rustfmt --edition 2021 --check src/engine/journal.rs src/engine/ccxt_rest_feed.rs src/engine/ccxt_pro_single_feed.rs src/bin/market_collector.rs src/bin/benchmark_report.rs src/bin/exchange_ws_smoke.rs src/bin/arb_control.rs src/bin/arb_supervisor.rs src/bin/explorer.rs src/bin/fee_watch.rs tests/engine_handover_regressions.rs
       - name: Compile all targets with the committed lockfile
         run: cargo check --locked --all-targets
-      - name: Compile HTTP control binary explicitly
-        run: cargo check --locked --bin arb_control
+      - name: Compile every user-facing service explicitly
+        run: |
+          cargo check --locked --bin arb_control
+          cargo check --locked --bin arb_configure
+          cargo check --locked --bin arb_setup
+          cargo check --locked --bin market_collector
+          cargo check --locked --bin explorer
+          cargo check --locked --bin arb_engine
       - name: Run all Rust tests with the committed lockfile
         run: cargo test --locked --all-targets
       - name: Best-effort public WebSocket probe (external network dependent)
