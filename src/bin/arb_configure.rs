@@ -132,7 +132,8 @@ fn handle(mut stream: TcpStream, root: &Path) -> Result<()> {
         ("GET", "/api/catalogue") => match discovered_catalogue(root) {
             Ok((venues, assets)) => json_response(&mut stream, "200 OK", &serde_json::json!({"exchanges":venues,"assets":assets}))?,
             Err(e) => json_response(&mut stream, "500 Internal Server Error", &serde_json::json!({"error":e.to_string()}))?,
-        },\n        ("GET", "/api/config") => match read_config(root) {
+        },
+        ("GET", "/api/config") => match read_config(root) {
             Ok(c) => json_response(&mut stream, "200 OK", &serde_json::to_value(c)?)?,
             Err(e) => json_response(&mut stream, "500 Internal Server Error", &serde_json::json!({"error":e.to_string()}))?,
         },
