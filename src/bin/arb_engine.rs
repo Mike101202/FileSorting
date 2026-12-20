@@ -107,7 +107,7 @@ fn launch_collector_book_reader(
                     pending.push_str(&chunk);
                     // The collector writes JSON and its trailing newline in
                     // separate calls. Never discard a record read mid-write.
-                    if !pending.ends_with('\\n') {
+                    if !pending.ends_with('\n') {
                         if pending.len() > 8 * 1024 * 1024 {
                             eprintln!("Collector book bridge discarded an oversized unterminated record");
                             pending.clear();
