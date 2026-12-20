@@ -24,6 +24,8 @@ struct SetupConfig {
     assets: Vec<String>,
     #[serde(default = "spot")]
     market_type: String,
+    #[serde(default)]
+    rest_discovery: bool,
 }
 fn spot() -> String { "spot".into() }
 
