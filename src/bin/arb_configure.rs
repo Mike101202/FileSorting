@@ -26,6 +26,8 @@ struct SetupConfig {
     market_type: String,
     #[serde(default)]
     rest_discovery: bool,
+    #[serde(default)]
+    transfer_scan: bool,
 }
 fn spot() -> String { "spot".into() }
 
