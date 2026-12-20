@@ -133,13 +133,15 @@ impl Controller {
         ).context("decode saved setup configuration")?;
         let rest_discovery = if setup_config.get("rest_discovery")
             .and_then(serde_json::Value::as_bool).unwrap_or(false) { "1" } else { "0" };
+        let transfer_scan = if setup_config.get("transfer_scan")
+            .and_then(serde_json::Value::as_bool).unwrap_or(false) { "1" } else { "0" };
 
         self.collector = Some(spawn_logged(&self.root, "market_collector",
             &[selected_arg, assets_arg], "market_collector.log",
             &[("ARB_FEED_DATA_DIR", &feed_dir), ("ARB_ENABLE_REST_DISCOVERY", rest_discovery)])?);
 
         match spawn_logged(&self.root, "arb_engine", &[], "arb_engine.log",
-            &[("ARB_DATA_DIR", &root), ("ARB_ENABLE_BOOK_FEEDS", "0")]) {
+            &[("ARB_DATA_DIR", &root), ("ARB_ENABLE_BOOK_FEEDS", "0"), ("ARB_ENABLE_TRANSFER_SCAN", transfer_scan)]) {
             Ok(child) => self.engine = Some(child),
             Err(error) => {
                 let _ = stop_child(&mut self.collector, "collector", &mut self.last_exit);
