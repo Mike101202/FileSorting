@@ -71,13 +71,12 @@ fn quote_priority(quote: &str) -> usize {
         _ => 20,
     }
 }
-fn max_markets(venue: &str) -> usize {
+fn max_markets(venue: &str) -> Option<usize> {
     let key = format!("ARB_WS_MAX_MARKETS_{}", venue.to_ascii_uppercase());
     std::env::var(key)
         .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|n| (1..=200).contains(n))
-        .unwrap_or(5)
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|limit| *limit > 0)
 }
 fn selected_markets(mut subs: Vec<MarketSubscription>, venue: &str) -> Vec<MarketSubscription> {
     subs.sort_by_key(|s| {
@@ -87,8 +86,11 @@ fn selected_markets(mut subs: Vec<MarketSubscription>, venue: &str) -> Vec<Marke
             s.ccxt_symbol.clone(),
         )
     });
-    let cap = max_markets(venue);
-    subs.truncate(cap);
+    // Discovery is complete: no implicit market cap. An operator may set an
+    // explicit per-venue cap after reviewing that exchange's subscription limits.
+    if let Some(cap) = max_markets(venue) {
+        subs.truncate(cap);
+    }
     subs
 }
 
@@ -226,7 +228,7 @@ pub fn launch_ccxt_pro_single_symbol_feeds(
                 handles.push(tokio::spawn(supervise($venue.into(), sub, tx.clone(), $runner)));
             }
             eprintln!(
-                "FEED_PLAN venue={} mode=ccxt_pro_single_symbol_ws selected_markets={} catalogue_markets={} per_venue_limit={} connections=bounded_by_selected_markets",
+                "FEED_PLAN venue={} mode=ccxt_pro_single_symbol_ws selected_markets={} catalogue_markets={} explicit_operator_limit={:?} connections=bounded_by_selected_markets",
                 $venue, selected.len(), total, max_markets($venue)
             );
         }};
