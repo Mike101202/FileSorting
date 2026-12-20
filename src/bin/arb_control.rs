@@ -201,7 +201,7 @@ fn json(stream: &mut TcpStream, status: &str, value: serde_json::Value) -> Resul
 fn proxy_setup(stream: &mut TcpStream, method: &str, path: &str, body: &[u8]) -> Result<()> {
     let mut upstream = TcpStream::connect("127.0.0.1:8765")
         .context("connect to internal setup API")?;
-    write!(upstream, "{method} {path} HTTP/1.1\\r\\nHost: 127.0.0.1:8765\\r\\nContent-Length: {}\\r\\nConnection: close\\r\\nContent-Type: application/json\\r\\n\\r\\n", body.len())?;
+    write!(upstream, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:8765\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n", body.len())?;
     upstream.write_all(body)?;
     let mut response = Vec::new();
     upstream.read_to_end(&mut response)?;
