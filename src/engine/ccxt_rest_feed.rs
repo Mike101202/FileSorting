@@ -53,11 +53,8 @@ macro_rules! rest_poller {
         ) -> std::result::Result<(), AdapterFault> {
             let venue = $venue;
             let mut exchange = <$exchange>::new(None);
-            {
-                let _bootstrap_permit = acquire_market_bootstrap().await;
-                exchange.load_markets(false, ()).await
-                    .map_err(|e| fault(venue, "market_bootstrap", e))?;
-            }
+            exchange.load_markets(false, ()).await
+                .map_err(|e| fault(venue, "market_bootstrap", e))?;
             let loaded = exchange.markets();
 
             // Treat an absent active flag as unknown (not tradable), and
@@ -113,8 +110,8 @@ macro_rules! rest_poller {
                         };
                         let complete = !book.bids.is_empty() && !book.asks.is_empty();
                         if let Err(e) = book.validate(2_000, received) {
-                            tx.send(MarketEvent::Fault {
-                                venue: venue.into(),
+                            tx.send(MarketEvent::MarketFault {
+                                market: sub.market.clone(),
                                 category: "invalid_rest_snapshot".into(),
                                 detail: format!("{}: {e}", sub.ccxt_symbol),
                                 received_at_ms: received,
@@ -138,8 +135,8 @@ macro_rules! rest_poller {
                     }
                     Err(e) => {
                         let received = Utc::now().timestamp_millis();
-                        tx.send(MarketEvent::Fault {
-                            venue: venue.into(),
+                        tx.send(MarketEvent::MarketFault {
+                            market: sub.market.clone(),
                             category: "rest_order_book".into(),
                             detail: format!("{}: {e}", sub.ccxt_symbol),
                             received_at_ms: received,
