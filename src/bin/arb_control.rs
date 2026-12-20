@@ -102,10 +102,15 @@ impl Controller {
         let assets_arg = self.root.join("normalized_market_data/exchange_asset_registry.jsonl").to_string_lossy().to_string();
         let feed_dir = data_dir.to_string_lossy().to_string();
         let root = self.root.to_string_lossy().to_string();
+        let setup_config: serde_json::Value = serde_json::from_slice(
+            &fs::read(self.root.join("config/setup.json")).context("read saved setup configuration")?
+        ).context("decode saved setup configuration")?;
+        let rest_discovery = if setup_config.get("rest_discovery")
+            .and_then(serde_json::Value::as_bool).unwrap_or(false) { "1" } else { "0" };
 
         self.collector = Some(spawn_logged(&self.root, "market_collector",
             &[selected_arg, assets_arg], "market_collector.log",
-            &[("ARB_FEED_DATA_DIR", &feed_dir)])?);
+            &[("ARB_FEED_DATA_DIR", &feed_dir), ("ARB_ENABLE_REST_DISCOVERY", rest_discovery)])?);
 
         match spawn_logged(&self.root, "arb_engine", &[], "arb_engine.log",
             &[("ARB_DATA_DIR", &root), ("ARB_ENABLE_BOOK_FEEDS", "0")]) {
