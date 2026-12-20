@@ -98,11 +98,23 @@ fn launch_collector_book_reader(
         .with_context(|| format!("seek collector book stream {}", path.display()))?;
     Ok(std::thread::spawn(move || {
         let mut reader = BufReader::new(file);
+        let mut pending = String::new();
         loop {
-            let mut line = String::new();
-            match reader.read_line(&mut line) {
+            let mut chunk = String::new();
+            match reader.read_line(&mut chunk) {
                 Ok(0) => std::thread::sleep(Duration::from_millis(20)),
                 Ok(_) => {
+                    pending.push_str(&chunk);
+                    // The collector writes JSON and its trailing newline in
+                    // separate calls. Never discard a record read mid-write.
+                    if !pending.ends_with('\\n') {
+                        if pending.len() > 8 * 1024 * 1024 {
+                            eprintln!("Collector book bridge discarded an oversized unterminated record");
+                            pending.clear();
+                        }
+                        continue;
+                    }
+                    let line = std::mem::take(&mut pending);
                     let Ok(book) = serde_json::from_str::<Book>(&line) else { continue; };
                     let now = Utc::now().timestamp_millis();
                     if book.validate(2_000, now).is_err() {
