@@ -9,6 +9,7 @@ pub mod candidate_depth;
 pub mod direct;
 pub mod discovery;
 pub mod execution;
+pub mod explorer;
 pub mod feed;
 pub mod fees;
 pub mod journal;
