@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn buy_and_sell_walk_multiple_levels_for_same_quantity() {
         let (qty, spent) = consume_buy(&levels(&[("100","2"),("101","10")]), d("300"));
-        assert_eq!(qty, d("2.9702970297029702970297029703"));
+        assert_eq!(qty, d("2.9900990099009900990099009901"));
         assert_eq!(spent, d("300"));
         let (received, sold) = consume_sell(&levels(&[("103","1"),("102","10")]), qty);
         assert_eq!(sold, qty);
