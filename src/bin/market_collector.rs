@@ -69,7 +69,7 @@ struct FeedStatus {
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("market_collector [MARKETS_JSONL] [ASSETS_JSONL]\n\nEnvironment:\n  ARB_FEED_DATA_DIR                 output directory (default: data)\n  ARB_EVENT_CHANNEL_CAPACITY        event queue size (default: 50000)\n  ARB_RUN_FOR_SECS                  stop automatically after this many seconds\n  ARB_ENABLE_REST_DISCOVERY=1       enable ten additional CCXT REST snapshot pollers\n  ARB_REST_POLL_INTERVAL_MS_<VENUE> per-request delay, 250..60000 ms (default: 1000)\n  ARB_WS_MAX_MARKETS_<VENUE>        per-venue single-symbol WS cap (default: 5)");
+        println!("market_collector [MARKETS_JSONL] [ASSETS_JSONL]\n\nEnvironment:\n  ARB_FEED_DATA_DIR                 output directory (default: data)\n  ARB_EVENT_CHANNEL_CAPACITY        event queue size (default: 50000)\n  ARB_RUN_FOR_SECS                  stop automatically after this many seconds\n  ARB_ENABLE_REST_DISCOVERY=1       enable ten additional CCXT REST snapshot pollers\n  ARB_REST_POLL_INTERVAL_MS_<VENUE> per-request delay, 250..60000 ms (default: 1000)\n  ARB_WS_MAX_MARKETS_<VENUE>        optional explicit per-venue single-symbol WS cap (unset = all selected eligible markets)");
         return Ok(());
     }
     install_signal_handlers();
