@@ -175,6 +175,14 @@ fn journal_event(event: &MarketEvent, ingest_monotonic_ns: u64) -> Result<Journa
             *received_at_ms,
             None,
         ),
+        MarketEvent::MarketFault { market, received_at_ms, .. } => (
+            "market_fault",
+            Some(market.venue.clone()),
+            Some(market.native_symbol.clone()),
+            None,
+            *received_at_ms,
+            None,
+        ),
     };
     let n = EVENT_ID.fetch_add(1, Ordering::Relaxed);
     Ok(JournalEvent {
@@ -781,6 +789,10 @@ fn launch_opportunity_monitor(
                         books.mark_venue(&venue, BookHealth::Degraded);
                         eprintln!("Monitor venue fault {venue} [{category}]: {detail}");
                     }
+                    MarketEvent::MarketFault { market, category, detail, .. } => {
+                        books.mark_market(&market, BookHealth::Recovering);
+                        eprintln!("Monitor market fault {} {} [{category}]: {detail}", market.venue, market.native_symbol);
+                    }
                     MarketEvent::Heartbeat { .. } => {}
                 }
             }
@@ -976,6 +988,9 @@ fn launch_ripple_monitor(
                     }
                     MarketEvent::Fault { venue, .. } => {
                         books.mark_venue(&venue, BookHealth::Degraded)
+                    }
+                    MarketEvent::MarketFault { market, .. } => {
+                        books.mark_market(&market, BookHealth::Recovering)
                     }
                     MarketEvent::Heartbeat { .. } => {}
                 }
@@ -2528,7 +2543,7 @@ async fn main() -> Result<()> {
             match event {
                 MarketEvent::Snapshot { .. } => snapshots_in_batch += 1,
                 MarketEvent::Delta { .. } => deltas_in_batch += 1,
-                MarketEvent::Fault { .. } => faults_in_batch += 1,
+                MarketEvent::Fault { .. } | MarketEvent::MarketFault { .. } => faults_in_batch += 1,
                 MarketEvent::Heartbeat { .. } => {}
             }
         }
@@ -2603,6 +2618,10 @@ async fn main() -> Result<()> {
                 } => {
                     feed_books.mark_venue(&venue, BookHealth::Degraded);
                     eprintln!("Feed venue fault {venue} [{category}]: {detail}");
+                }
+                MarketEvent::MarketFault { market, category, detail, .. } => {
+                    feed_books.mark_market(&market, BookHealth::Recovering);
+                    eprintln!("Feed market fault {} {} [{category}]: {detail}", market.venue, market.native_symbol);
                 }
                 MarketEvent::Heartbeat { .. } => {}
             }
