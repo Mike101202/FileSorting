@@ -157,10 +157,10 @@ impl Controller {
         let cycles = tail_jsonl(&self.root.join("data/opportunities/cycles.jsonl"), 30);
         let multi_venue = tail_jsonl(&self.root.join("data/opportunities/multi_venue.jsonl"), 30);
         Ok(json!({
-            "running": engine && collector && explorer,
+            "running": engine || collector || explorer, "fully_running": engine && collector && explorer,
             "engine_running": engine, "collector_running": collector, "explorer_running": explorer,
             "pid": pid, "uptime_seconds": if engine { uptime_seconds } else { None },
-            "last_exit": self.last_exit, "root": self.root.display().to_string(),
+            "last_exit": self.last_exit.clone(), "root": self.root.display().to_string(),
             "engine_log": tail_text(&self.root.join("data/logs/arb_engine.log"), 12000),
             "collector_log": tail_text(&self.root.join("data/logs/market_collector.log"), 8000),
             "opportunities": { "direct": direct, "cycles": cycles, "multi_venue": multi_venue }
