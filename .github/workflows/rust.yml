@@ -40,6 +40,6 @@ jobs:
       - name: Run Clippy across all targets and enabled features
         run: cargo clippy --locked --all-targets --all-features
       - name: Validate Python catalogue and metadata scripts
-        run: python3 -m py_compile normalize_markets.py build_exchange_asset_registry.py enrich_asset_names.py scripts/discovery_report.py
+        run: python3 -m py_compile normalize_markets.py build_exchange_asset_registry.py enrich_asset_names.py scripts/discovery_report.py scripts/historical_market_analysis.py
       - name: Test conservative asset-name enrichment
         run: python3 -m unittest discover -s tests -p 'test_*.py'
