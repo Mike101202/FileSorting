@@ -101,8 +101,8 @@ fn save_config(root: &Path, config: &SetupConfig) -> Result<()> {
     if config.exchanges.is_empty() || config.assets.is_empty() {
         bail!("select at least one exchange and one asset");
     }
+    let (discovered_venues, _) = discovered_catalogue(root)?;
     for venue in &config.exchanges {
-        let (discovered_venues, _) = discovered_catalogue(root)?;
         if !discovered_venues.contains(&normalize_venue(venue)) && !VENUES.contains(&venue.as_str()) { bail!("exchange is not in the discovered catalogue: {venue}"); }
     }
     for asset in &config.assets {
