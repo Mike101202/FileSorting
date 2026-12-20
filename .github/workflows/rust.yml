@@ -2,7 +2,7 @@ name: Rust engine
 
 on:
   push:
-    branches: [main, engine-core, architecture-rebuild]
+    branches: [main, engine-core, architecture-rebuild, consolidated-unified-system]
   pull_request:
   workflow_dispatch:
 
