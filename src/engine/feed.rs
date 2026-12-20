@@ -2,7 +2,13 @@ use crate::engine::{Book, BookHealth, Level, MarketKey};
 use anyhow::Result;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, future::Future, pin::Pin, sync::{Arc, OnceLock}, time::Duration};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
 // CCXT creates a REST market-catalogue request for each exchange instance.
@@ -50,6 +56,15 @@ pub enum MarketEvent {
     },
     Fault {
         venue: String,
+        category: String,
+        detail: String,
+        received_at_ms: i64,
+    },
+    /// A malformed update confined to one market must not quarantine every
+    /// market sharing the same WebSocket connection. This event is also used
+    /// when a market-specific REST poll fails validation.
+    MarketFault {
+        market: MarketKey,
         category: String,
         detail: String,
         received_at_ms: i64,
@@ -192,6 +207,11 @@ impl BookStore {
                 key.venue == venue && now_ms.saturating_sub(book.received_at_ms) > max_age_ms
             })
             .count()
+    }
+    pub fn mark_market(&mut self, market: &MarketKey, health: BookHealth) {
+        if let Some(book) = self.books.get_mut(market) {
+            book.health = health;
+        }
     }
     pub fn mark_venue(&mut self, venue: &str, health: BookHealth) {
         for (k, b) in self.books.iter_mut() {
