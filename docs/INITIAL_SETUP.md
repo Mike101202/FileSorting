@@ -1,5 +1,27 @@
 # Initial setup: choose exchanges, assets and working inventory
 
+## Unified one-program startup
+
+For normal operation, use the unified supervisor. Build all binaries once, then start the complete application with one command:
+
+```sh
+cargo build --release --bins
+cargo run --release --bin arb_control
+```
+
+Open **http://127.0.0.1:8766**. The exchange/asset selector is embedded in that page and is served through the same address. Choose the exchanges and assets, select either single-symbol WebSocket feeds or the optional REST snapshot mode for the ten additional venues, then save.
+
+Press **Start system**. The supervisor then:
+1. Downloads public market catalogues for the selected exchanges.
+2. Normalises market data and builds the verified exchange asset/network registry.
+3. Applies the saved exchange and asset selections to produce the selected market catalogue.
+4. Starts the market collector, the earlier arbitrage scanner, and the Explorer service.
+5. Exposes their logs and scanner outputs on the unified page. Explorer's own Start/Stop controls govern its interval scoreboard.
+
+A failed or incomplete catalogue/normalisation stage prevents the market feeds and scanner from starting. Inspect the catalogue log and download report on the same page. This is monitor/discovery mode; live order placement, withdrawals and transfers remain disabled.
+
+The separate commands below remain available for diagnostics and manual recovery, but they are not required for normal one-program startup.
+
 ## 1. Open the pre-run selection page
 
 From the repository root, start the local setup page:
