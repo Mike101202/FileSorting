@@ -81,6 +81,11 @@ fn normalize_venue(value: &str) -> String {
 }
 fn discovered_catalogue(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
     let path = root.join("normalized_market_data/markets.jsonl");
+    if !path.exists() {
+        // The first run must allow selection before the supervisor downloads
+        // and normalises the exchange catalogues.
+        return Ok((VENUES.iter().map(|venue| (*venue).to_string()).collect(), Vec::new()));
+    }
     let file = fs::File::open(&path).with_context(|| format!("open discovered market catalogue {}", path.display()))?;
     let mut venues = std::collections::BTreeSet::new();
     let mut assets = std::collections::BTreeSet::new();
