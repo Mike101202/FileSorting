@@ -8,7 +8,7 @@ use std::{
     hash::{Hash, Hasher},
     env,
     fs::{self, File, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     str::FromStr,
     sync::{
@@ -83,6 +83,49 @@ fn decimal_env(name: &str, default: &str) -> Decimal {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or_else(|| default.parse().unwrap())
+}
+
+/// Consume validated full-book snapshots written by the unified market collector.
+/// The collector remains the sole order-book feed owner; this bridge fans its
+/// durable JSONL output into the scanner's existing event/journal pipeline.
+fn launch_collector_book_reader(
+    path: PathBuf,
+    tx: mpsc::Sender<MarketEvent>,
+) -> Result<std::thread::JoinHandle<()>> {
+    let mut file = File::open(&path)
+        .with_context(|| format!("open collector book stream {}", path.display()))?;
+    file.seek(SeekFrom::End(0))
+        .with_context(|| format!("seek collector book stream {}", path.display()))?;
+    Ok(std::thread::spawn(move || {
+        let mut reader = BufReader::new(file);
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => std::thread::sleep(Duration::from_millis(20)),
+                Ok(_) => {
+                    let Ok(book) = serde_json::from_str::<Book>(&line) else { continue; };
+                    let now = Utc::now().timestamp_millis();
+                    if book.validate(2_000, now).is_err() {
+                        continue;
+                    }
+                    let event = MarketEvent::Snapshot {
+                        book,
+                        exchange_ts_ms: None,
+                        complete: true,
+                        checksum_valid: true,
+                        raw_payload: None,
+                    };
+                    if tx.blocking_send(event).is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    eprintln!("Collector book bridge read failed: {error}");
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }))
 }
 
 fn append_jsonl<T: Serialize>(path: &Path, value: &T) -> Result<()> {
@@ -2446,6 +2489,17 @@ async fn main() -> Result<()> {
     // not started by default. Set ARB_ENABLE_BOOK_FEEDS=1 to opt in.
     let book_feeds_enabled = env::var("ARB_ENABLE_BOOK_FEEDS").as_deref() == Ok("1");
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
+    let _collector_book_reader = if !book_feeds_enabled {
+        let collector_books = root.join("data/live_books.jsonl");
+        if collector_books.is_file() {
+            Some(launch_collector_book_reader(collector_books, tx.clone())?)
+        } else {
+            eprintln!("COLLECTOR_BOOK_BRIDGE_DISABLED no data/live_books.jsonl found; scanner will remain ticker-only");
+            None
+        }
+    } else {
+        None
+    };
     let (ccxt_tasks, native_tasks, ccxt_pro_tasks) = if book_feeds_enabled {
         (
             launch_ccxt_feeds(&markets, &feed_assets, tx.clone()),
