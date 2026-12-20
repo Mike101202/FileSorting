@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeSet, BTreeMap},
     env, fs::{self, OpenOptions}, io::{BufRead, BufReader, Write},
     path::{Path, PathBuf}, process::{Child, Command, Stdio},
-    sync::{Arc, Mutex}, time::SystemTime,
+    sync::{Arc, Mutex}, time::{Duration, SystemTime},
 };
 
 const PAGE: &str = include_str!("../../web/unified.html");
@@ -82,7 +82,7 @@ impl Supervisor {
         let mut started = Vec::new();
         for (name, args) in specs {
             match spawn_service(state, name, &args) {
-                Ok(child) => started.push(Service { name: name.into(), child }),
+                Ok(child) => { started.push(Service { name: name.into(), child }); if name == "market_collector" { std::thread::sleep(Duration::from_millis(750)); } },
                 Err(error) => {
                     for mut service in started { let _ = service.child.kill(); let _ = service.child.wait(); }
                     bail!("could not start {name}; previously started services were stopped: {error:#}");
