@@ -1,0 +1,116 @@
+use anyhow::{Context, Result};
+use arb14_exchange_sweep::engine::{explorer::{Explorer, ExplorerConfig, MarketObservation, PairKey}, Book};
+use axum::{extract::State, http::StatusCode, response::Html, routing::{get, post}, Json, Router};
+use rust_decimal::Decimal;
+use serde::Deserialize;
+use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{io::{AsyncReadExt, AsyncSeekExt}, sync::Mutex};
+
+#[derive(Clone)] struct App { inner: Arc<Mutex<Runtime>> }
+struct Runtime {
+    explorer: Explorer, venues: BTreeSet<String>, pairs: BTreeSet<PairKey>,
+    interval_ms: i64, cutoff: Decimal, scoreboard_path: PathBuf, available_venues: BTreeSet<String>,
+    available_pairs: BTreeSet<PairKey>, latest_books: BTreeMap<(PairKey,String), MarketObservation>,
+    last_book_by_venue: BTreeMap<String,i64>, latest_gap: Option<GapView>, path: PathBuf, partial: Vec<u8>,
+}
+#[derive(Clone, serde::Serialize)] struct GapView { pair:String, buy_venue:String, sell_venue:String, bid:Decimal, ask:Decimal, gap_pct:Decimal, received_at_ms:i64 }
+#[derive(Deserialize)] struct Config { interval_ms:i64, minimum_gap_pct:Decimal, venues:Vec<String>, pairs:Vec<String> }
+
+const PAGE:&str=r#"<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Explorer</title><style>
+body{font:15px system-ui;background:#101820;color:#edf2f7;margin:0}main{max-width:1100px;margin:auto;padding:20px}.panel{background:#1b2935;padding:16px;border-radius:9px;margin:14px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}input,select{box-sizing:border-box;width:100%;padding:8px;background:#101820;color:white;border:1px solid #536575;border-radius:5px}select[multiple]{height:190px}button{padding:10px 20px;border:0;border-radius:5px;margin:8px 8px 8px 0;font-weight:bold}.go{background:#36b37e}.halt{background:#d65b5b;color:white}.apply{background:#477fbd;color:white}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid #344554}.muted{color:#aab7c4}.up{color:#54d69b}.down{color:#ff9b9b}</style></head><body><main><h1>Arbitrage Explorer</h1><p class="muted">Cross-exchange best bid / best ask screening. No orders are placed.</p>
+<section class="panel"><b>Status: <span id="status">STOPPED</span></b><br><button class="go" onclick="act('/api/start')">Start</button><button class="halt" onclick="act('/api/stop')">Stop</button>
+<div class="grid"><div>Interval seconds<input id="interval" type="number" min="1" value="60"></div><div>Minimum gap (%)<input id="cutoff" type="number" min="0" step="0.001" value="0.20"></div><div>Exchanges<select id="venues" multiple></select></div><div>Pairs<select id="pairs" multiple></select></div></div><button class="apply" onclick="save()">Apply selections</button><span id="msg" class="muted"></span></section>
+<section class="panel"><h2>Interval progress</h2><div id="progress-label" class="muted">Stopped</div><div style="height:10px;background:#101820;border-radius:5px;overflow:hidden"><div id="progress" style="height:10px;width:0%;background:#36b37e"></div></div></section><section class="panel"><h2>Feed health</h2><div id="feeds" class="muted">Waiting for market data.</div></section><section class="panel"><h2>Latest qualifying opportunity</h2><div id="latest" class="muted">Waiting for market data.</div></section><section class="panel"><h2>Cumulative scoreboard</h2><div style="overflow:auto"><table><thead><tr><th>Pair</th><th>Exchange</th><th>Positive</th><th>Negative</th><th>Net</th><th>Bid awards</th><th>Ask awards</th></tr></thead><tbody id="scores"></tbody></table></div></section><p class="muted">Select markets discovered from validated live books. Stop preserves cumulative scores. Apply selections while stopped.</p></main>
+<script>
+let init=false, intervalDirty=false, cutoffDirty=false;
+document.getElementById('interval').addEventListener('input',()=>intervalDirty=true);
+document.getElementById('cutoff').addEventListener('input',()=>cutoffDirty=true);
+function fill(id,items,chosen){let e=document.getElementById(id);if(e===document.activeElement)return;let existing=Array.from(e.options).map(x=>x.value);let incoming=Array.from(items);if(existing.length===incoming.length&&existing.every((v,i)=>v===incoming[i]))return;let old=Array.from(e.selectedOptions).map(x=>x.value);e.replaceChildren();incoming.forEach(v=>{let o=document.createElement('option');o.value=v;o.textContent=v;o.selected=chosen.includes(v)||(!init&&old.includes(v));e.appendChild(o)})}
+async function refresh(){try{let s=await(await fetch('/api/state')).json();let st=document.getElementById('status');st.textContent=s.running?'RUNNING':'STOPPED';st.style.color=s.running?'#54d69b':'#ff9b9b';if(!intervalDirty&&document.activeElement!==document.getElementById('interval'))document.getElementById('interval').value=s.interval_ms/1000;if(!cutoffDirty&&document.activeElement!==document.getElementById('cutoff'))document.getElementById('cutoff').value=s.minimum_gap_pct;fill('venues',s.available_venues,s.selected_venues);fill('pairs',s.available_pairs,s.selected_pairs);init=true;document.getElementById('progress-label').textContent=s.running?('Interval '+Math.floor(s.interval_elapsed_ms/1000)+'s / '+Math.floor(s.interval_ms/1000)+'s'):'Stopped';document.getElementById('progress').style.width=s.interval_progress_pct+'%';document.getElementById('feeds').textContent=s.feed_health.length?s.feed_health.map(x=>x.venue+': '+(x.healthy?'LIVE':'STALE')+' ('+(x.last_book_age_ms/1000).toFixed(1)+'s)').join(' · '):'No validated books received yet';document.getElementById('latest').textContent=s.latest_gap?(s.latest_gap.pair+': buy '+s.latest_gap.buy_venue+' @ '+s.latest_gap.ask+', sell '+s.latest_gap.sell_venue+' @ '+s.latest_gap.bid+', gap '+s.latest_gap.gap_pct+'%'):'No current qualifying gap';document.getElementById('scores').replaceChildren();if(s.scoreboard.length){for(const x of s.scoreboard){const tr=document.createElement('tr');for(const v of [x.pair.base+'/'+x.pair.quote,x.venue,'+'+x.positive_points,String(x.negative_points),String(x.positive_points+x.negative_points),String(x.positive_awards),String(x.negative_awards)]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td)}document.getElementById('scores').appendChild(tr)}}else{const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=7;td.textContent='No scores yet';tr.appendChild(td);document.getElementById('scores').appendChild(tr)}}catch(e){document.getElementById('msg').textContent='API unavailable: '+e}}
+async function act(url){let r=await fetch(url,{method:'POST'});document.getElementById('msg').textContent=r.ok?'Updated':'Request failed';refresh()}
+async function save(){let body={interval_ms:Math.round(Number(document.getElementById('interval').value)*1000),minimum_gap_pct:String(document.getElementById('cutoff').value),venues:Array.from(document.getElementById('venues').selectedOptions).map(x=>x.value),pairs:Array.from(document.getElementById('pairs').selectedOptions).map(x=>x.value)};let r=await fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(r.ok){intervalDirty=false;cutoffDirty=false;document.getElementById('msg').textContent='Selections applied'}else{document.getElementById('msg').textContent='Stop Explorer first; check interval and selections'}refresh()}
+refresh();setInterval(refresh,1000);
+</script></body></html>"#;
+
+async fn index()->Html<&'static str>{Html(PAGE)}
+async fn state(State(a):State<App>)->Json<serde_json::Value>{
+ let r=a.inner.lock().await;
+ let now=chrono::Utc::now().timestamp_millis();
+ let elapsed=r.explorer.interval_started_ms().map(|started|now.saturating_sub(started).max(0)).unwrap_or(0);
+ let progress=if r.explorer.is_running(){((elapsed as f64/r.interval_ms as f64)*100.0).clamp(0.0,100.0)}else{0.0};
+ let feed_health:Vec<serde_json::Value>=r.last_book_by_venue.iter().map(|(venue,last)|{
+   let age=now.saturating_sub(*last).max(0);
+   serde_json::json!({"venue":venue,"last_book_age_ms":age,"healthy":age<=2000})
+ }).collect();
+ Json(serde_json::json!({"running":r.explorer.is_running(),"interval_ms":r.interval_ms,"minimum_gap_pct":r.cutoff,
+ "interval_elapsed_ms":elapsed,"interval_progress_pct":progress,"feed_health":feed_health,
+ "selected_venues":r.venues,"selected_pairs":r.pairs.iter().map(|p|format!("{}/{}",p.base,p.quote)).collect::<Vec<_>>(),
+ "available_venues":r.available_venues,"available_pairs":r.available_pairs.iter().map(|p|format!("{}/{}",p.base,p.quote)).collect::<Vec<_>>(),"latest_gap":r.latest_gap,"scoreboard":r.explorer.scoreboard()}))
+}
+async fn start(State(a):State<App>)->StatusCode{a.inner.lock().await.explorer.start(chrono::Utc::now().timestamp_millis());StatusCode::NO_CONTENT}
+async fn stop(State(a):State<App>)->StatusCode{a.inner.lock().await.explorer.stop();StatusCode::NO_CONTENT}
+async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
+ if c.interval_ms<1000||c.minimum_gap_pct<Decimal::ZERO{return StatusCode::BAD_REQUEST}
+ let mut r=a.inner.lock().await;if r.explorer.is_running(){return StatusCode::CONFLICT}
+ let venues:BTreeSet<String>=c.venues.into_iter().map(|v|v.to_ascii_lowercase()).collect();
+ let mut pairs=BTreeSet::new();for s in c.pairs{let mut p=s.split('/');let (Some(b),Some(q),None)=(p.next(),p.next(),p.next()) else{return StatusCode::BAD_REQUEST};pairs.insert(PairKey::new(b,q));}
+ let previous_scores=r.explorer.scoreboard();
+ r.interval_ms=c.interval_ms;r.cutoff=c.minimum_gap_pct;r.venues=venues.clone();r.pairs=pairs.clone();
+ let mut next=Explorer::new(ExplorerConfig{interval_ms:r.interval_ms,minimum_gap_pct:r.cutoff,venues,pairs});
+ next.restore_scoreboard(previous_scores);r.explorer=next;StatusCode::NO_CONTENT
+}
+fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
+ r.latest_books.retain(|(p,_),o|p!=pair||now.saturating_sub(o.received_at_ms)<=2000);
+ let rows:Vec<&MarketObservation>=r.latest_books.iter().filter_map(|((p,v),o)|if p==pair&&(r.venues.is_empty()||r.venues.contains(v))&&(r.pairs.is_empty()||r.pairs.contains(p)){Some(o)}else{None}).collect();
+ let mut best:Option<(&MarketObservation,&MarketObservation,Decimal)>=None;
+ for bid in &rows{for ask in &rows{if bid.venue==ask.venue||bid.bid<=ask.ask{continue}
+ let gap=(bid.bid/ask.ask-Decimal::ONE)*Decimal::from(100);
+ if best.as_ref().map(|(_,_,g)|gap>*g).unwrap_or(true){best=Some((bid,ask,gap));}}}
+ if let Some((b,a,g))=best.filter(|(_,_,g)|*g>=r.cutoff) {
+  let candidate=GapView{pair:format!("{}/{}",pair.base,pair.quote),buy_venue:a.venue.clone(),sell_venue:b.venue.clone(),bid:b.bid,ask:a.ask,gap_pct:g,received_at_ms:b.received_at_ms.max(a.received_at_ms)};
+  if r.latest_gap.as_ref().map(|old|candidate.received_at_ms>=old.received_at_ms).unwrap_or(true){r.latest_gap=Some(candidate);}
+ }
+}
+async fn consume(app:App)->Result<()>{
+ let path=app.inner.lock().await.path.clone();let mut f=tokio::fs::File::open(&path).await.with_context(||format!("open {}",path.display()))?;
+ f.seek(std::io::SeekFrom::End(0)).await?;let mut tick=tokio::time::interval(Duration::from_millis(100));let mut buf=vec![0;262144];
+ loop{tick.tick().await;let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>2000||b.bids.is_empty()||b.asks.is_empty(){continue}let pair=PairKey::new(&b.market.base,&b.market.quote);let venue=b.market.venue.to_ascii_lowercase();r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());r.last_book_by_venue.insert(venue.clone(),b.received_at_ms);let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid:b.bids[0].price,ask:b.asks[0].price,received_at_ms:b.received_at_ms};r.latest_books.insert((pair.clone(),venue),observation.clone());refresh_gap(&mut r,&pair,now);if r.explorer.is_running(){r.explorer.observe(observation);}}}}let now=chrono::Utc::now().timestamp_millis();
+ let mut r=app.inner.lock().await;
+ let pairs:Vec<PairKey>=r.available_pairs.iter().cloned().collect();r.latest_gap=None;for pair in pairs{refresh_gap(&mut r,&pair,now);}
+ if r.explorer.is_running() && r.explorer.close_interval(now) {
+   let rows=r.explorer.scoreboard();
+   if let Ok(bytes)=serde_json::to_vec_pretty(&rows) {
+     let tmp=r.scoreboard_path.with_extension("json.tmp");
+     if std::fs::write(&tmp,bytes).is_ok(){let _=std::fs::rename(tmp,&r.scoreboard_path);}
+   }
+ }
+}
+}
+#[tokio::main] async fn main()->Result<()>{
+ let root=std::env::var_os("ARB_FEED_DATA_DIR").map(PathBuf::from).unwrap_or_else(||PathBuf::from("data"));let path=root.join("live_books.jsonl");if !path.exists(){anyhow::bail!("{} not found. Start market_collector first.",path.display())}
+ let scoreboard_path=root.join("explorer_scoreboard.json");
+ let default_cutoff=Decimal::new(20,2);
+ let mut explorer=Explorer::new(ExplorerConfig{interval_ms:60_000,minimum_gap_pct:default_cutoff,venues:BTreeSet::new(),pairs:BTreeSet::new()});
+ if scoreboard_path.exists(){let saved=std::fs::read(&scoreboard_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairScore>=serde_json::from_slice(&saved).context("parse persisted Explorer scoreboard")?;explorer.restore_scoreboard(rows);}
+ let mut available_venues=BTreeSet::new();
+ let mut available_pairs=BTreeSet::new();
+ let catalogue_path=PathBuf::from("data/setup/selected_markets.jsonl");
+ if catalogue_path.exists(){
+  let contents=std::fs::read_to_string(&catalogue_path).with_context(||format!("read {}",catalogue_path.display()))?;
+  for (line_no,line) in contents.lines().enumerate(){
+   if line.trim().is_empty(){continue;}
+   let row:serde_json::Value=serde_json::from_str(line).with_context(||format!("decode {} line {}",catalogue_path.display(),line_no+1))?;
+   let venue=row.get("exchange").or_else(||row.get("venue")).and_then(|v|v.as_str()).unwrap_or("").to_ascii_lowercase();
+   let base=row.get("base").or_else(||row.get("base_asset_code")).or_else(||row.get("base_asset")).and_then(|v|v.as_str()).unwrap_or("");
+   let quote=row.get("quote").or_else(||row.get("quote_asset_code")).or_else(||row.get("quote_asset")).and_then(|v|v.as_str()).unwrap_or("");
+   if !venue.is_empty()&&!base.is_empty()&&!quote.is_empty(){
+    available_venues.insert(venue);
+    available_pairs.insert(PairKey::new(base,quote));
+   }
+  }
+ }
+ let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:default_cutoff,scoreboard_path,available_venues,available_pairs,latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),latest_gap:None,path,partial:Vec::new()};
+ let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
+ let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/config",post(config)).with_state(app);
+ let addr=std::env::var("EXPLORER_BIND").unwrap_or_else(|_|"127.0.0.1:8787".into());let listener=tokio::net::TcpListener::bind(&addr).await?;println!("Explorer: http://{addr}");axum::serve(listener,router).await?;Ok(())
+}
