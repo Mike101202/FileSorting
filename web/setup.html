@@ -35,6 +35,7 @@ button.secondary{background:transparent;color:inherit}button:disabled{opacity:.5
 <h2>3. Feed mode</h2>
 <p class="muted">Choose the public market-data method for the ten venues that do not have native multi-market feeds. REST polling is slower and is an alternative to their single-symbol WebSocket feeds.</p>
 <label class="choice"><input id="restDiscovery" type="checkbox"> Use low-frequency REST snapshots instead of single-symbol WebSockets for those ten venues</label>
+<label class="choice"><input id="transferScan" type="checkbox"> Enable multi-venue transfer-route and rebalancing-cost research (verified networks only)</label>
 </section>
 <section class="panel">
 <h2>4. Save and continue</h2>
@@ -81,6 +82,7 @@ async function load(){
   draw("exchanges",venues,c.exchanges||[]);
   draw("assets",assetOptions.map(a=>[a,a]),c.assets||defaults);
   document.getElementById("restDiscovery").checked=!!c.rest_discovery;
+  document.getElementById("transferScan").checked=!!c.transfer_scan;
  }catch(e){
   draw("exchanges",venues,current.exchanges);draw("assets",defaults.map(a=>[a,a]),defaults);
   document.getElementById("status").textContent="Could not load saved selections; showing defaults. "+e.message;
@@ -95,7 +97,7 @@ document.getElementById("save").onclick=async()=>{
  if(!exchanges.length||!uniqueAssets.length){status.textContent="Select at least one exchange and one asset.";return}
  button.disabled=true;status.textContent="Saving selections…";
  try{
-  const r=await fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({schema_version:1,exchanges,assets:uniqueAssets,market_type:"spot",rest_discovery:document.getElementById("restDiscovery").checked})});
+  const r=await fetch("/api/config",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({schema_version:1,exchanges,assets:uniqueAssets,market_type:"spot",rest_discovery:document.getElementById("restDiscovery").checked,transfer_scan:document.getElementById("transferScan").checked})});
   const body=await r.json();if(!r.ok)throw Error(body.error||"Save failed");
   status.textContent="Selections saved.\nExchanges: "+exchanges.length+"\nAssets: "+uniqueAssets.join(", ")+"\n\nNext, run the market catalogue and setup steps described in docs/INITIAL_SETUP.md. No trading has been started.";
  }catch(e){status.textContent="Could not save: "+e.message}
