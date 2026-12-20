@@ -79,11 +79,37 @@ impl Controller {
             anyhow::bail!("system is already running");
         }
 
-        // Generate the selected-market file from the complete discovered catalogue
-        // and the exchange/asset choices saved by the setup page.
+        // Build the public market catalogue from the saved exchange selection.
+        // This makes a fresh checkout usable from the single control program:
+        // no manual catalogue/normalisation command is required first.
+        let logs = self.root.join("data/logs");
+        fs::create_dir_all(&logs)?;
+        let catalogue_log = OpenOptions::new().create(true).append(true)
+            .open(logs.join("arb_catalogue.log"))?;
+        let catalogue_error_log = catalogue_log.try_clone()?;
+        let catalogue = executable("arb_catalogue")?;
+        let catalogue_status = Command::new(catalogue)
+            .current_dir(&self.root)
+            .env("ARB_DATA_DIR", &self.root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(catalogue_log))
+            .stderr(Stdio::from(catalogue_error_log))
+            .status()
+            .context("run public exchange catalogue collection and normalisation")?;
+        if !catalogue_status.success() {
+            anyhow::bail!("market catalogue collection/normalisation failed (status {catalogue_status}); inspect data/logs/arb_catalogue.log and market_catalogues/download_report.json");
+        }
+        let market_catalogue = self.root.join("normalized_market_data/markets.jsonl");
+        let asset_registry = self.root.join("normalized_market_data/exchange_asset_registry.jsonl");
+        if !market_catalogue.is_file() || !asset_registry.is_file() {
+            anyhow::bail!("catalogue stage did not produce both normalized markets and exchange asset registry");
+        }
+
+        // Apply the selected coin/exchange filters to the freshly normalised catalogue.
         let setup = executable("arb_setup")?;
         let output = Command::new(setup).current_dir(&self.root)
-            .arg(self.root.to_string_lossy().as_ref()).output()
+            .env("ARB_DATA_DIR", &self.root)
+            .output()
             .context("run market selection builder")?;
         if !output.status.success() {
             anyhow::bail!("market selection failed: {}", String::from_utf8_lossy(&output.stderr));
