@@ -1,0 +1,22 @@
+name: Explorer build
+on:
+  workflow_dispatch:
+  push:
+    branches: [explorer-scoreboard]
+  pull_request:
+    branches: [explorer-scoreboard]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check Explorer binary
+        run: cargo check --bin explorer
+      - name: Check market collector integration
+        run: cargo check --bin market_collector
+      - name: Run Explorer tests
+        run: cargo test --bin explorer
+      - name: Run library tests
+        run: cargo test --lib
