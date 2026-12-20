@@ -102,7 +102,8 @@ fn save_config(root: &Path, config: &SetupConfig) -> Result<()> {
         bail!("select at least one exchange and one asset");
     }
     for venue in &config.exchanges {
-        if !VENUES.contains(&venue.as_str()) { bail!("unsupported exchange: {venue}"); }
+        let (discovered_venues, _) = discovered_catalogue(root)?;
+        if !discovered_venues.contains(&normalize_venue(venue)) && !VENUES.contains(&venue.as_str()) { bail!("exchange is not in the discovered catalogue: {venue}"); }
     }
     for asset in &config.assets {
         if asset.is_empty() || asset.len() > 24 ||
@@ -128,7 +129,10 @@ fn handle(mut stream: TcpStream, root: &Path) -> Result<()> {
     };
     match (method.as_str(), path.as_str()) {
         ("GET", "/") | ("GET", "/setup") => response(&mut stream, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes())?,
-        ("GET", "/api/catalogue") => match discovered_catalogue(root) {\n            Ok((venues, assets)) => json_response(&mut stream, "200 OK", &serde_json::json!({"exchanges":venues,"assets":assets}))?,\n            Err(e) => json_response(&mut stream, "500 Internal Server Error", &serde_json::json!({"error":e.to_string()}))?,\n        },\n        ("GET", "/api/config") => match read_config(root) {
+        ("GET", "/api/catalogue") => match discovered_catalogue(root) {
+            Ok((venues, assets)) => json_response(&mut stream, "200 OK", &serde_json::json!({"exchanges":venues,"assets":assets}))?,
+            Err(e) => json_response(&mut stream, "500 Internal Server Error", &serde_json::json!({"error":e.to_string()}))?,
+        },\n        ("GET", "/api/config") => match read_config(root) {
             Ok(c) => json_response(&mut stream, "200 OK", &serde_json::to_value(c)?)?,
             Err(e) => json_response(&mut stream, "500 Internal Server Error", &serde_json::json!({"error":e.to_string()}))?,
         },
