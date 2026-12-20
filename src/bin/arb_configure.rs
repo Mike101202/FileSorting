@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     env,
     fs,
-    io::{Read, Write},
+    io::{BufRead, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     thread,
@@ -73,6 +73,28 @@ fn read_config(root: &Path) -> Result<SetupConfig> {
     let example = root.join("config/setup.example.json");
     Ok(serde_json::from_slice(&fs::read(&example).context("read config/setup.example.json")?)?)
 }
+fn normalize_venue(value: &str) -> String {
+    let lower = value.trim().to_ascii_lowercase();
+    match lower.as_str() { "gate.io" => "gate".into(), "coinbase exchange" => "coinbase".into(), "crypto.com" => "cryptocom".into(), "btc markets" => "btcmarkets".into(), "coinjar exchange" => "coinjar".into(), _ => lower.chars().filter(|c| c.is_ascii_alphanumeric()).collect() }
+}
+fn discovered_catalogue(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    let path = root.join("normalized_market_data/markets.jsonl");
+    let file = fs::File::open(&path).with_context(|| format!("open discovered market catalogue {}", path.display()))?;
+    let mut venues = std::collections::BTreeSet::new();
+    let mut assets = std::collections::BTreeSet::new();
+    for (line_no, line) in std::io::BufReader::new(file).lines().enumerate() {
+        let line = line?; if line.trim().is_empty() { continue; }
+        let row: serde_json::Value = serde_json::from_str(&line).with_context(|| format!("decode market catalogue line {}", line_no + 1))?;
+        if row.get("tradable").and_then(serde_json::Value::as_bool) == Some(false) { continue; }
+        let kind = row.get("market_type").or_else(|| row.get("type")).and_then(serde_json::Value::as_str).unwrap_or("spot");
+        if !kind.eq_ignore_ascii_case("spot") { continue; }
+        if let Some(v) = row.get("exchange").or_else(|| row.get("venue")).and_then(serde_json::Value::as_str) { if !v.trim().is_empty() { venues.insert(normalize_venue(v)); } }
+        for key in ["base", "base_asset_code", "base_asset", "quote", "quote_asset_code", "quote_asset"] {
+            if let Some(a) = row.get(key).and_then(serde_json::Value::as_str) { let a=a.trim().to_ascii_uppercase(); if !a.is_empty() && a.len() <= 24 && a.chars().all(|c| c.is_ascii_alphanumeric()) { assets.insert(a); } }
+        }
+    }
+    Ok((venues.into_iter().collect(), assets.into_iter().collect()))
+}
 fn save_config(root: &Path, config: &SetupConfig) -> Result<()> {
     if config.schema_version != 1 { bail!("unsupported setup schema version"); }
     if config.market_type != "spot" { bail!("only spot markets are supported"); }
@@ -106,7 +128,7 @@ fn handle(mut stream: TcpStream, root: &Path) -> Result<()> {
     };
     match (method.as_str(), path.as_str()) {
         ("GET", "/") | ("GET", "/setup") => response(&mut stream, "200 OK", "text/html; charset=utf-8", PAGE.as_bytes())?,
-        ("GET", "/api/config") => match read_config(root) {
+        ("GET", "/api/catalogue") => match discovered_catalogue(root) {\n            Ok((venues, assets)) => json_response(&mut stream, "200 OK", &serde_json::json!({"exchanges":venues,"assets":assets}))?,\n            Err(e) => json_response(&mut stream, "500 Internal Server Error", &serde_json::json!({"error":e.to_string()}))?,\n        },\n        ("GET", "/api/config") => match read_config(root) {
             Ok(c) => json_response(&mut stream, "200 OK", &serde_json::to_value(c)?)?,
             Err(e) => json_response(&mut stream, "500 Internal Server Error", &serde_json::json!({"error":e.to_string()}))?,
         },
