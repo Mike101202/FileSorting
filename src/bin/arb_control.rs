@@ -193,6 +193,7 @@ impl Controller {
             "engine_running": engine, "collector_running": collector, "explorer_running": explorer,
             "pid": pid, "uptime_seconds": if engine { uptime_seconds } else { None },
             "last_exit": self.last_exit.clone(), "root": self.root.display().to_string(),
+            "catalogue_log": tail_text(&self.root.join("data/logs/arb_catalogue.log"), 8000),
             "engine_log": tail_text(&self.root.join("data/logs/arb_engine.log"), 12000),
             "collector_log": tail_text(&self.root.join("data/logs/market_collector.log"), 8000),
             "opportunities": { "direct": direct, "cycles": cycles, "multi_venue": multi_venue }
