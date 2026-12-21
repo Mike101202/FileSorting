@@ -217,7 +217,6 @@ ccxt_currency_loader!(currencies_mexc, ccxt::Mexc, "mexc");
 ccxt_currency_loader!(currencies_gate, ccxt::Gate, "gate");
 ccxt_currency_loader!(currencies_kucoin, ccxt::Kucoin, "kucoin");
 ccxt_currency_loader!(currencies_cryptocom, ccxt::Cryptocom, "cryptocom");
-ccxt_currency_loader!(currencies_btcmarkets, ccxt::Btcmarkets, "btcmarkets");
 
 async fn fetch_ccxt_currencies(id: &str) -> Result<Vec<Value>> {
     match id {
@@ -232,14 +231,13 @@ async fn fetch_ccxt_currencies(id: &str) -> Result<Vec<Value>> {
         "gate" => currencies_gate().await,
         "kucoin" => currencies_kucoin().await,
         "cryptocom" => currencies_cryptocom().await,
-        "btcmarkets" => currencies_btcmarkets().await,
         _ => bail!("unsupported CCXT currency metadata venue: {id}"),
     }
 }
 
 const CCXT_CURRENCY_SOURCES: &[&str] = &[
     "binance", "bybit", "bitstamp", "bitget", "coinbase", "okx",
-    "kraken", "mexc", "gate", "kucoin", "cryptocom", "btcmarkets",
+    "kraken", "mexc", "gate", "kucoin", "cryptocom",
 ];
 
 async fn fetch_ccxt_catalogue(id: &str) -> Result<Value> {
@@ -553,7 +551,7 @@ async fn main() -> Result<()> {
         }
     }
 
-    // Fetch CCXT currency definitions for the twelve native-catalogue venues.
+    // Fetch CCXT currency definitions for the eleven supported native-catalogue venues.
     // This is supplementary metadata: a failure does not invalidate a successful
     // market catalogue, and the last successful currency snapshot is retained.
     let currency_dir = dir.clone();
