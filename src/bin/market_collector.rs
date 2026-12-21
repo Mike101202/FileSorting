@@ -149,6 +149,22 @@ async fn main() -> Result<()> {
     loop {
         tokio::select! {
          _ = shutdown_poll.tick() => {
+          // Explorer requests interval cleanup through a marker file. The collector
+          // owns these files, so it performs the truncation between event writes.
+          let reset_marker = output_root.join("explorer_interval_reset");
+          if reset_marker.exists() {
+           match journal.clear()
+            .and_then(|_| books.set_len(0).map_err(anyhow::Error::from))
+            .and_then(|_| health.set_len(0).map_err(anyhow::Error::from)) {
+             Ok(()) => {
+              let _ = books.flush();
+              let _ = health.flush();
+              let _ = std::fs::remove_file(&reset_marker);
+              println!("Explorer interval elapsed: cleared live_events.jsonl, live_books.jsonl and feed_health/status.jsonl; cumulative Explorer scoreboard is retained.");
+             }
+             Err(error) => eprintln!("Explorer interval cleanup failed: {error}"),
+            }
+          }
           #[cfg(unix)]
           if SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
            shutdown_reason = "SIGINT/SIGTERM";
