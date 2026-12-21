@@ -80,20 +80,25 @@ async fn consume(app:App)->Result<()>{
  if r.explorer.is_running() && r.explorer.close_interval(now) {
    // Persist cumulative scores before asking the collector to purge this interval.
    let rows=r.explorer.scoreboard();
-   if let Ok(bytes)=serde_json::to_vec_pretty(&rows) {
+   let scoreboard_saved=serde_json::to_vec_pretty(&rows).ok().map(|bytes| {
      let tmp=r.scoreboard_path.with_extension("json.tmp");
-     if std::fs::write(&tmp,bytes).is_ok(){let _=std::fs::rename(tmp,&r.scoreboard_path);}
+     std::fs::write(&tmp,bytes).and_then(|_|std::fs::rename(tmp,&r.scoreboard_path)).is_ok()
+   }).unwrap_or(false);
+   if scoreboard_saved {
+     // The collector owns the append-only feed files and performs the reset safely
+     // between event writes. Its truncation is detected above so this tailer seeks
+     // back to byte zero and starts the next interval with a clean buffer.
+     let reset_marker=r.path.with_file_name("explorer_interval_reset");
+     if let Err(error)=std::fs::write(&reset_marker,b"reset\n") {
+       eprintln!("Could not request Explorer interval cleanup: {error}");
+     } else {
+       r.latest_books.clear();
+       r.last_book_by_venue.clear();
+       r.latest_gap=None;
+     }
+   } else {
+     eprintln!("Explorer scoreboard could not be saved; raw interval data was retained.");
    }
-   // The collector owns the append-only feed files and performs the reset safely
-   // between event writes. Its truncation is detected above so this tailer seeks
-   // back to byte zero and starts the next interval with a clean buffer.
-   let reset_marker=r.path.with_file_name("explorer_interval_reset");
-   if let Err(error)=std::fs::write(&reset_marker,b"reset\n") {
-     eprintln!("Could not request Explorer interval cleanup: {error}");
-   }
-   r.latest_books.clear();
-   r.last_book_by_venue.clear();
-   r.latest_gap=None;
  }
 }
 }
