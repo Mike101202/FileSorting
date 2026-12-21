@@ -143,10 +143,23 @@ macro_rules! ccxt_catalogue_loader {
             if markets.is_empty() {
                 bail!("{} CCXT returned no spot markets", $venue);
             }
+            // CCXT loads currencies alongside markets when the venue exposes
+            // public currency metadata. Preserve the exchange-supplied name,
+            // native id, and raw network/contract fields for identity review.
+            let currencies: Vec<Value> = exchange.currencies().iter()
+                .map(|currency| json!({
+                    "id": currency.id,
+                    "code": currency.code,
+                    "name": currency.name,
+                    "active": currency.active,
+                    "raw_record": Value::from(&currency.raw)
+                }))
+                .collect();
             Ok(json!({
                 "source": "ccxt-rust",
                 "exchange": $venue,
-                "markets": markets
+                "markets": markets,
+                "currencies": currencies
             }))
         }
     };
@@ -173,6 +186,60 @@ const CCXT_SOURCES: &[(&str, &str)] = &[
     ("toobit", "Toobit"),
     ("upbit", "Upbit"),
     ("whitebit", "WhiteBIT"),
+];
+
+// Supplement the ten CCXT market-catalogue venues with currency metadata
+// for the exchanges whose market catalogues use native public REST endpoints.
+macro_rules! ccxt_currency_loader {
+    ($function:ident, $exchange:ty, $venue:literal) => {
+        async fn $function() -> Result<Vec<Value>> {
+            let mut exchange = <$exchange>::new(None);
+            exchange.load_markets(false, ()).await
+                .with_context(|| format!("{} CCXT currency bootstrap failed", $venue))?;
+            Ok(exchange.currencies().iter().map(|currency| json!({
+                "id": currency.id,
+                "code": currency.code,
+                "name": currency.name,
+                "active": currency.active,
+                "raw_record": Value::from(&currency.raw)
+            })).collect())
+        }
+    };
+}
+ccxt_currency_loader!(currencies_binance, ccxt::Binance, "binance");
+ccxt_currency_loader!(currencies_bybit, ccxt::Bybit, "bybit");
+ccxt_currency_loader!(currencies_bitstamp, ccxt::Bitstamp, "bitstamp");
+ccxt_currency_loader!(currencies_bitget, ccxt::Bitget, "bitget");
+ccxt_currency_loader!(currencies_coinbase, ccxt::Coinbase, "coinbase");
+ccxt_currency_loader!(currencies_okx, ccxt::Okx, "okx");
+ccxt_currency_loader!(currencies_kraken, ccxt::Kraken, "kraken");
+ccxt_currency_loader!(currencies_mexc, ccxt::Mexc, "mexc");
+ccxt_currency_loader!(currencies_gate, ccxt::Gate, "gate");
+ccxt_currency_loader!(currencies_kucoin, ccxt::Kucoin, "kucoin");
+ccxt_currency_loader!(currencies_cryptocom, ccxt::Cryptocom, "cryptocom");
+ccxt_currency_loader!(currencies_btcmarkets, ccxt::Btcmarkets, "btcmarkets");
+
+async fn fetch_ccxt_currencies(id: &str) -> Result<Vec<Value>> {
+    match id {
+        "binance" => currencies_binance().await,
+        "bybit" => currencies_bybit().await,
+        "bitstamp" => currencies_bitstamp().await,
+        "bitget" => currencies_bitget().await,
+        "coinbase" => currencies_coinbase().await,
+        "okx" => currencies_okx().await,
+        "kraken" => currencies_kraken().await,
+        "mexc" => currencies_mexc().await,
+        "gate" => currencies_gate().await,
+        "kucoin" => currencies_kucoin().await,
+        "cryptocom" => currencies_cryptocom().await,
+        "btcmarkets" => currencies_btcmarkets().await,
+        _ => bail!("unsupported CCXT currency metadata venue: {id}"),
+    }
+}
+
+const CCXT_CURRENCY_SOURCES: &[&str] = &[
+    "binance", "bybit", "bitstamp", "bitget", "coinbase", "okx",
+    "kraken", "mexc", "gate", "kucoin", "cryptocom", "btcmarkets",
 ];
 
 async fn fetch_ccxt_catalogue(id: &str) -> Result<Value> {
@@ -483,6 +550,26 @@ async fn main() -> Result<()> {
                 failures.push(json!({"exchange":id,"error":e.to_string()}));
                 eprintln!("CATALOGUE_FAIL exchange={} error={e:#}", id);
             }
+        }
+    }
+
+    // Fetch CCXT currency definitions for the twelve native-catalogue venues.
+    // This is supplementary metadata: a failure does not invalidate a successful
+    // market catalogue, and the last successful currency snapshot is retained.
+    let currency_dir = dir.clone();
+    for id in CCXT_CURRENCY_SOURCES.iter().filter(|id| selected_source(id, &selected)) {
+        match fetch_ccxt_currencies(id).await {
+            Ok(currencies) if !currencies.is_empty() => {
+                let body = json!({"exchange": id, "source": "ccxt-rust-currencies", "currencies": currencies});
+                let file = format!("{id}_currencies.json");
+                let path = currency_dir.join(&file);
+                let tmp = path.with_extension("json.tmp");
+                fs::write(&tmp, serde_json::to_vec(&body)?)?;
+                fs::rename(tmp, path)?;
+                println!("ASSET_METADATA_OK exchange={} currencies={}", id, body["currencies"].as_array().map(Vec::len).unwrap_or(0));
+            }
+            Ok(_) => eprintln!("ASSET_METADATA_WARN exchange={} reason=no_currency_metadata_returned", id),
+            Err(error) => eprintln!("ASSET_METADATA_WARN exchange={} reason={:#}", id, error),
         }
     }
 
