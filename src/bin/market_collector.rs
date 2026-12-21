@@ -65,6 +65,24 @@ struct FeedStatus {
     last_fault: Option<String>,
 }
 
+
+fn flush_pending(
+    journal: &mut EventJournal,
+    books: &mut std::fs::File,
+    pending_events: &mut Vec<JournalEvent>,
+    pending_books: &mut Vec<u8>,
+) -> Result<()> {
+    if !pending_events.is_empty() {
+        journal.append_batch(pending_events)?;
+        pending_events.clear();
+    }
+    if !pending_books.is_empty() {
+        books.write_all(pending_books)?;
+        pending_books.clear();
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -120,6 +138,8 @@ async fn main() -> Result<()> {
         .append(true)
         .open(health_dir.join("status.jsonl"))?;
     let mut status: BTreeMap<String, FeedStatus> = BTreeMap::new();
+    let mut pending_events: Vec<JournalEvent> = Vec::with_capacity(256);
+    let mut pending_books: Vec<u8> = Vec::with_capacity(1024 * 1024);
     let mut event_counter: u64 = 0;
     let ingest_started = std::time::Instant::now();
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(10));
@@ -136,6 +156,8 @@ async fn main() -> Result<()> {
     );
     println!("Press Ctrl-C to stop cleanly. Output is monitor-only; no private account keys or order APIs are used.");
     let mut shutdown_poll = tokio::time::interval(Duration::from_millis(200));
+    let mut flush_tick = tokio::time::interval(Duration::from_millis(10));
+    flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     shutdown_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let run_timer = async move {
         if let Some(seconds) = run_for_secs {
@@ -218,9 +240,9 @@ async fn main() -> Result<()> {
           }
           let payload=serde_json::to_value(&event)?;
           event_counter=event_counter.saturating_add(1);
-          journal.append(&JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received,event_counter),
+          pending_events.push(JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received,event_counter),
            event_type:event_type.into(),venue:venue.clone(),market:market.clone(),exchange_ts_ms:exchange_ts,received_ts_ms:received,
-           ingest_monotonic_ns:ingest_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,sequence,payload})?;
+           ingest_monotonic_ns:ingest_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,sequence,payload});
           let result=match event{
            MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid,..}=>{
             let key=book.market.clone();
@@ -237,9 +259,13 @@ async fn main() -> Result<()> {
            MarketEvent::Heartbeat{..}|MarketEvent::Fault{..}=>None,
           };
           if let Some(book)=result{
-           serde_json::to_writer(&mut books,&book)?;
-           books.write_all(b"\n")?;
-           books.flush()?;
+           serde_json::to_writer(&mut pending_books,&book)?;
+           pending_books.push(b'\n');
+          }
+          // Bound the batch and keep Explorer's live feed latency low. Event
+          // order and every accepted event/book are preserved; nothing is dropped.
+          if pending_events.len() >= 256 || pending_books.len() >= 1024 * 1024 {
+           flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
           }
          }
          _=ticker.tick()=>{
