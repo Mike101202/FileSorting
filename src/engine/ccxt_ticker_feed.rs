@@ -11,8 +11,9 @@ use crate::engine::{
 };
 use ccxt_pro::{ExchangeRuntime, Params};
 use chrono::Utc;
+use futures_util::FutureExt;
 use rust_decimal::Decimal;
-use std::{collections::BTreeMap, str::FromStr, time::Duration};
+use std::{collections::{BTreeMap, BTreeSet}, panic::AssertUnwindSafe, str::FromStr, time::Duration};
 use tokio::{sync::mpsc, task::JoinHandle};
 
 fn decimal(value: f64) -> Option<Decimal> {
@@ -40,16 +41,34 @@ macro_rules! ticker_stream {
             tx: mpsc::Sender<TickerQuote>,
         ) -> anyhow::Result<()> {
             let venue = $venue;
-            let lookup: BTreeMap<String, TickerSubscription> =
+            let mut lookup: BTreeMap<String, TickerSubscription> =
                 subs.into_iter().map(|s| (s.ccxt_symbol.clone(), s)).collect();
-            let symbols: Vec<String> = lookup.keys().cloned().collect();
-            if symbols.is_empty() { return Ok(()); }
+            if lookup.is_empty() { return Ok(()); }
 
             let mut exchange = <$exchange>::new(None);
             {
                 let _permit = acquire_market_bootstrap().await;
                 exchange.load_markets(false, ()).await?;
             }
+
+            // Only subscribe to exact symbols present in this connector's
+            // freshly loaded CCXT catalogue; persisted aliases are not enough.
+            let loaded_symbols: BTreeSet<String> = exchange.markets().iter()
+                .map(|market| market.symbol.clone())
+                .collect();
+            let requested = lookup.len();
+            lookup.retain(|symbol, _| loaded_symbols.contains(symbol));
+            let skipped = requested.saturating_sub(lookup.len());
+            if skipped > 0 {
+                eprintln!("TICKER_SYMBOLS_SKIPPED venue={} unsupported={} requested={}",
+                    venue, skipped, requested);
+            }
+            let symbols: Vec<String> = lookup.keys().cloned().collect();
+            if symbols.is_empty() {
+                return Err(anyhow::anyhow!("no requested ticker symbols exist in the loaded CCXT market catalogue"));
+            }
+            eprintln!("TICKER_FEED_READY venue={} markets={} validated_against=ccxt_catalogue",
+                venue, symbols.len());
             loop {
                 let tickers = exchange.watch_tickers(Some(symbols.clone()), Params::none()).await?;
                 let received = Utc::now().timestamp_millis();
@@ -100,9 +119,19 @@ async fn supervise<F, Fut>(
     let mut delay = Duration::from_millis(500);
     loop {
         let started = std::time::Instant::now();
-        if let Err(error) = runner(subs.clone(), tx.clone()).await {
-            eprintln!("TICKER_FEED_FAULT venue={} error={}", venue, error);
-        }
+        let run = AssertUnwindSafe(runner(subs.clone(), tx.clone())).catch_unwind();
+        tokio::pin!(run);
+        let error = match (&mut run).await {
+            Ok(Ok(())) => anyhow::anyhow!("ticker stream ended unexpectedly"),
+            Ok(Err(error)) => error,
+            Err(payload) => {
+                let detail = payload.downcast_ref::<&str>().map(|s| (*s).to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "CCXT ticker task panicked".to_string());
+                anyhow::anyhow!("CCXT ticker task panic: {detail}")
+            }
+        };
+        eprintln!("TICKER_FEED_FAULT venue={} error={}", venue, error);
         if started.elapsed() >= Duration::from_secs(60) { delay = Duration::from_millis(500); }
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(Duration::from_secs(30));
