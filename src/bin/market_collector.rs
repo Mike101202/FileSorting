@@ -175,6 +175,7 @@ async fn main() -> Result<()> {
           // owns these files, so it performs the truncation between event writes.
           let reset_marker = output_root.join("explorer_interval_reset");
           if reset_marker.exists() {
+           flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
            match journal.clear()
             .and_then(|_| books.set_len(0).map_err(anyhow::Error::from))
             .and_then(|_| health.set_len(0).map_err(anyhow::Error::from)) {
@@ -269,6 +270,7 @@ async fn main() -> Result<()> {
           }
          }
          _=ticker.tick()=>{
+          flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
           let now=chrono::Utc::now().timestamp_millis();
           for (venue,s) in &mut status{
            let book_count=store.count_venue(venue);
@@ -309,6 +311,7 @@ async fn main() -> Result<()> {
     for task in tasks.drain(..) {
         let _ = task.await;
     }
+    flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
     books.flush()?;
     health.flush()?;
     println!(
