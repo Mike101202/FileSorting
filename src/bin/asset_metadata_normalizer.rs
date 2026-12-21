@@ -9,6 +9,10 @@ fn default_evidence_records() -> usize {
     1
 }
 
+fn default_source_file() -> String {
+    "legacy_snapshot".to_string()
+}
+
 #[derive(Serialize, serde::Deserialize)]
 struct Asset {
     exchange: String,
@@ -17,6 +21,7 @@ struct Asset {
     status: Option<String>,
     #[serde(default = "default_evidence_records")]
     evidence_records: usize,
+    #[serde(default = "default_source_file")]
     source_file: String,
 }
 
@@ -29,6 +34,7 @@ struct Network {
     contract_address: Option<String>,
     deposit_enabled: Option<String>,
     withdraw_enabled: Option<String>,
+    #[serde(default = "default_source_file")]
     source_file: String,
     raw_record: Value,
 }
@@ -976,11 +982,20 @@ mod tests {
     }
 
     #[test]
-    fn legacy_asset_snapshot_without_evidence_records_remains_readable() {
-        let legacy = r#"{"exchange":"Bitstamp","asset_code":"BTC","name":"Bitcoin","status":"enabled","source_file":"older.json"}"#;
+    fn legacy_asset_snapshot_without_evidence_records_or_source_file_remains_readable() {
+        let legacy = r#"{"exchange":"Bitstamp","asset_code":"BTC","name":"Bitcoin","status":"enabled"}"#;
         let asset: Asset = serde_json::from_str(legacy).unwrap();
         assert_eq!(asset.evidence_records, 1);
+        assert_eq!(asset.source_file, "legacy_snapshot");
         assert_eq!(asset.asset_code, "BTC");
+    }
+
+    #[test]
+    fn legacy_network_snapshot_without_source_file_remains_readable() {
+        let legacy = r#"{"exchange":"Bitstamp","asset_code":"BTC","network_code":"BTC","network_name":"Bitcoin","contract_address":null,"deposit_enabled":"true","withdraw_enabled":"true","raw_record":{"network":"BTC"}}"#;
+        let network: Network = serde_json::from_str(legacy).unwrap();
+        assert_eq!(network.source_file, "legacy_snapshot");
+        assert_eq!(network.asset_code, "BTC");
     }
 
     #[test]
