@@ -140,8 +140,13 @@ impl Controller {
             &[selected_arg, assets_arg], "market_collector.log",
             &[("ARB_FEED_DATA_DIR", &feed_dir), ("ARB_ENABLE_REST_DISCOVERY", rest_discovery)])?);
 
+        // Low detection threshold for live-market testing; can be overridden when launching arb_control.
+        let min_net_return_pct = env::var("ARB_MIN_NET_RETURN_PCT")
+            .unwrap_or_else(|_| "0.01".to_string());
         match spawn_logged(&self.root, "arb_engine", &[], "arb_engine.log",
-            &[("ARB_DATA_DIR", &root), ("ARB_ENABLE_BOOK_FEEDS", "0"), ("ARB_ENABLE_TRANSFER_SCAN", transfer_scan)]) {
+            &[("ARB_DATA_DIR", &root), ("ARB_ENABLE_BOOK_FEEDS", "0"),
+              ("ARB_ENABLE_TRANSFER_SCAN", transfer_scan),
+              ("ARB_MIN_NET_RETURN_PCT", &min_net_return_pct)]) {
             Ok(child) => self.engine = Some(child),
             Err(error) => {
                 let _ = stop_child(&mut self.collector, "collector", &mut self.last_exit);
