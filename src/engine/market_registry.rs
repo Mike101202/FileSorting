@@ -84,7 +84,7 @@ fn ccxt_asset(code: &str) -> String {
         "XBT" | "XXBT" => "BTC".into(),
         "XETH" => "ETH".into(),
         "XXRP" => "XRP".into(),
-        "XDG" => "DOGE".into(),
+        "XDG" | "XXDG" => "DOGE".into(),
         "XLTC" => "LTC".into(),
         "XXLM" => "XLM".into(),
         "XXMR" => "XMR".into(),
