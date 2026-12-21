@@ -74,15 +74,26 @@ fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
 async fn consume(app:App)->Result<()>{
  let path=app.inner.lock().await.path.clone();let mut f=tokio::fs::File::open(&path).await.with_context(||format!("open {}",path.display()))?;
  f.seek(std::io::SeekFrom::End(0)).await?;let mut tick=tokio::time::interval(Duration::from_millis(100));let mut buf=vec![0;262144];
- loop{tick.tick().await;let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>2000||b.bids.is_empty()||b.asks.is_empty(){continue}let pair=PairKey::new(&b.market.base,&b.market.quote);let venue=b.market.venue.to_ascii_lowercase();r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());r.last_book_by_venue.insert(venue.clone(),b.received_at_ms);let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid:b.bids[0].price,ask:b.asks[0].price,received_at_ms:b.received_at_ms};r.latest_books.insert((pair.clone(),venue),observation.clone());refresh_gap(&mut r,&pair,now);if r.explorer.is_running(){r.explorer.observe(observation);}}}}let now=chrono::Utc::now().timestamp_millis();
+ loop{tick.tick().await;let file_len=f.metadata().await?.len();let file_pos=f.seek(std::io::SeekFrom::Current(0)).await?;if file_len<file_pos{f.seek(std::io::SeekFrom::Start(0)).await?;let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;}let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>2000||b.bids.is_empty()||b.asks.is_empty(){continue}let pair=PairKey::new(&b.market.base,&b.market.quote);let venue=b.market.venue.to_ascii_lowercase();r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());r.last_book_by_venue.insert(venue.clone(),b.received_at_ms);let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid:b.bids[0].price,ask:b.asks[0].price,received_at_ms:b.received_at_ms};r.latest_books.insert((pair.clone(),venue),observation.clone());refresh_gap(&mut r,&pair,now);if r.explorer.is_running(){r.explorer.observe(observation);}}}}let now=chrono::Utc::now().timestamp_millis();
  let mut r=app.inner.lock().await;
  let pairs:Vec<PairKey>=r.available_pairs.iter().cloned().collect();r.latest_gap=None;for pair in pairs{refresh_gap(&mut r,&pair,now);}
  if r.explorer.is_running() && r.explorer.close_interval(now) {
+   // Persist cumulative scores before asking the collector to purge this interval.
    let rows=r.explorer.scoreboard();
    if let Ok(bytes)=serde_json::to_vec_pretty(&rows) {
      let tmp=r.scoreboard_path.with_extension("json.tmp");
      if std::fs::write(&tmp,bytes).is_ok(){let _=std::fs::rename(tmp,&r.scoreboard_path);}
    }
+   // The collector owns the append-only feed files and performs the reset safely
+   // between event writes. Its truncation is detected above so this tailer seeks
+   // back to byte zero and starts the next interval with a clean buffer.
+   let reset_marker=r.path.with_file_name("explorer_interval_reset");
+   if let Err(error)=std::fs::write(&reset_marker,b"reset\n") {
+     eprintln!("Could not request Explorer interval cleanup: {error}");
+   }
+   r.latest_books.clear();
+   r.last_book_by_venue.clear();
+   r.latest_gap=None;
  }
 }
 }
