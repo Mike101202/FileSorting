@@ -5,12 +5,17 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{fs, path::Path};
 
+fn default_evidence_records() -> usize {
+    1
+}
+
 #[derive(Serialize, serde::Deserialize)]
 struct Asset {
     exchange: String,
     asset_code: String,
     name: Option<String>,
     status: Option<String>,
+    #[serde(default = "default_evidence_records")]
     evidence_records: usize,
     source_file: String,
 }
@@ -968,6 +973,14 @@ mod tests {
         assert_eq!(networks.len(), 1);
         assert_eq!(networks.values().next().unwrap().network_name.as_deref(), Some("Bitcoin"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_asset_snapshot_without_evidence_records_remains_readable() {
+        let legacy = r#"{"exchange":"Bitstamp","asset_code":"BTC","name":"Bitcoin","status":"enabled","source_file":"older.json"}"#;
+        let asset: Asset = serde_json::from_str(legacy).unwrap();
+        assert_eq!(asset.evidence_records, 1);
+        assert_eq!(asset.asset_code, "BTC");
     }
 
     #[test]
