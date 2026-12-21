@@ -159,8 +159,12 @@ async fn main() -> Result<()> {
              Ok(()) => {
               let _ = books.flush();
               let _ = health.flush();
+              // Leave a completion signal for arb_engine: it owns the separate
+              // market_events.jsonl journal and must clear it using its open handle.
+              let done_marker = output_root.join("explorer_interval_reset.collector_done");
+              std::fs::write(&done_marker, b"collector_done\\n")?;
               let _ = std::fs::remove_file(&reset_marker);
-              println!("Explorer interval elapsed: cleared live_events.jsonl, live_books.jsonl and feed_health/status.jsonl; cumulative Explorer scoreboard is retained.");
+              println!("Explorer interval elapsed: cleared live_events.jsonl, live_books.jsonl and feed_health/status.jsonl; arb_engine has been notified to clear market_events.jsonl. Cumulative Explorer scoreboard is retained.");
              }
              Err(error) => eprintln!("Explorer interval cleanup failed: {error}"),
             }
