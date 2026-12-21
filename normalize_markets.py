@@ -41,11 +41,35 @@ report = {
     "sources": {},
     "errors": [],
     "excluded_products": {},
+    "invalid_market_records": {},
 }
 
 def add_market(exchange, symbol, base, quote, status, tradable, raw):
-    if not base or not quote or not symbol:
-        raise ValueError("Missing market symbol, base or quote")
+    # Exchange catalogues can contain placeholders and pre-launch listings.
+    # A malformed row must never discard the valid markets from that exchange.
+    missing = [
+        field for field, value in (
+            ("symbol", symbol), ("base", base), ("quote", quote)
+        )
+        if value is None or not str(value).strip()
+    ]
+    if missing:
+        entry = report["invalid_market_records"].setdefault(
+            exchange, {"count": 0, "examples": []}
+        )
+        entry["count"] += 1
+        if len(entry["examples"]) < 10:
+            entry["examples"].append({
+                "missing_fields": missing,
+                "native_symbol": symbol,
+                "status": status,
+                "reason": (
+                    "pre-opening listing without base/quote metadata"
+                    if str(status).lower() == "preopen"
+                    else "required market identity field is missing"
+                ),
+            })
+        return False
 
     record = {
         "exchange": exchange,
