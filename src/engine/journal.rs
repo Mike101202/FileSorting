@@ -61,6 +61,13 @@ impl EventJournal {
         }
         Ok(Self { file })
     }
+    /// Remove the completed Explorer interval while keeping the journal handle open.
+    pub fn clear(&mut self) -> Result<()> {
+        self.file.set_len(0)?;
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.flush()?;
+        Ok(())
+    }
     pub fn append(&mut self, event: &JournalEvent) -> Result<()> {
         self.append_batch(std::slice::from_ref(event))
     }
