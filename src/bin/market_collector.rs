@@ -202,6 +202,9 @@ async fn main() -> Result<()> {
           shutdown_reason = "ARB_RUN_FOR_SECS elapsed";
           break;
          }
+         _=flush_tick.tick()=>{
+          flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
+         }
          event=rx.recv()=>{
           let Some(event)=event else{break;};
           let (event_type,venue,market,received,sequence,exchange_ts)=match &event{
