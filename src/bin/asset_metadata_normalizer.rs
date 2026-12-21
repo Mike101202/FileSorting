@@ -595,6 +595,66 @@ fn process_v2_catalogue(
     }))
 }
 
+fn process_ccxt_currency_snapshots(
+    root: &Path,
+    assets: &mut BTreeMap<(String, String), Asset>,
+    networks: &mut BTreeMap<String, Network>,
+) -> Result<Value> {
+    let directory = root.join("market_catalogues");
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(json!({"status": "skipped_no_market_catalogues", "files_checked": 0,
+                "currency_records": 0, "asset_references_added": 0}));
+        }
+        Err(error) => return Err(error).context("read market_catalogues for CCXT currency metadata"),
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.file_name().and_then(|name| name.to_str()).is_some_and(|name|
+                name.ends_with("_ccxt.json") || name.ends_with("_currencies.json"))
+        })
+        .collect();
+    files.sort();
+    let mut rows_seen = 0usize;
+    let mut accepted = 0usize;
+    let mut venues = BTreeSet::new();
+    for path in &files {
+        let content = fs::read_to_string(path)
+            .with_context(|| format!("read CCXT currency snapshot {}", path.display()))?;
+        let payload: Value = serde_json::from_str(&content)
+            .with_context(|| format!("parse CCXT currency snapshot {}", path.display()))?;
+        let exchange = get(&payload, &["exchange"]).unwrap_or_default();
+        if exchange.is_empty() { continue; }
+        let Some(currencies) = payload.get("currencies").and_then(Value::as_array) else {
+            continue;
+        };
+        let source = path.to_string_lossy().to_string();
+        for currency in currencies {
+            rows_seen += 1;
+            let code = get(currency, &["code"])
+                .or_else(|| get(currency, &["id"]))
+                .filter(|code| !code.trim().is_empty());
+            let Some(code) = code else { continue; };
+            let name = get(currency, &["name"]).filter(|name| !name.trim().is_empty());
+            let raw = currency.get("raw_record").unwrap_or(currency);
+            if add_asset(assets, &exchange, Some(code.clone()), name, None, &source).is_some() {
+                accepted += 1;
+            }
+            add_v2_networks_for_asset(networks, &exchange, &code, raw, &source);
+            venues.insert(exchange.clone());
+        }
+    }
+    Ok(json!({
+        "status": "loaded",
+        "files_checked": files.len(),
+        "venues_with_currency_metadata": venues,
+        "currency_records": rows_seen,
+        "asset_references_added": accepted
+    }))
+}
+
 pub fn run(root: &Path) -> Result<()> {
     fs::create_dir_all(root.join("asset_metadata/normalised"))?;
 
@@ -854,6 +914,8 @@ pub fn run(root: &Path) -> Result<()> {
     merge_previous_for_skipped(root, &skipped, &mut assets, &mut networks)?;
     let v2_audit = process_v2_catalogue(root, &mut assets, &mut networks)?;
     audit.push(json!({"exchange": "asset_metadata_v2", "catalogue": v2_audit}));
+    let ccxt_currency_audit = process_ccxt_currency_snapshots(root, &mut assets, &mut networks)?;
+    audit.push(json!({"exchange": "ccxt_currency_metadata", "catalogue": ccxt_currency_audit}));
     if assets.is_empty() { bail!("no asset metadata was collected or preserved; refusing to write empty snapshots"); }
     write_outputs(root, assets, networks, audit)
 }
