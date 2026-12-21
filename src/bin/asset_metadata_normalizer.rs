@@ -3,7 +3,7 @@ use chrono::Utc;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::{fs, path::Path};
+use std::{fs, path::{Path, PathBuf}};
 
 fn default_evidence_records() -> usize {
     1
