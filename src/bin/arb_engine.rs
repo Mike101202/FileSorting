@@ -100,6 +100,17 @@ fn launch_collector_book_reader(
         let mut reader = BufReader::new(file);
         let mut pending = String::new();
         loop {
+            // The collector truncates this stream at Explorer interval boundaries.
+            // Detect that reset even if the file has already started growing again.
+            let position = reader.stream_position().unwrap_or(0);
+            let length = reader.get_ref().metadata().map(|m| m.len()).unwrap_or(position);
+            if length < position {
+                pending.clear();
+                if reader.seek(SeekFrom::Start(0)).is_err() {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+            }
             let mut chunk = String::new();
             match reader.read_line(&mut chunk) {
                 Ok(0) => std::thread::sleep(Duration::from_millis(20)),
@@ -2591,6 +2602,17 @@ async fn main() -> Result<()> {
     let mut feed_books = BookStore::default();
 
     while let Some(first) = rx.recv().await {
+        // The collector signals only after its own interval files are truncated.
+        // This process owns market_events.jsonl, so clear it through EventJournal.
+        let interval_reset = root.join("data/explorer_interval_reset.collector_done");
+        if interval_reset.exists() {
+            journal.clear()?;
+            if let Err(error) = fs::remove_file(&interval_reset) {
+                eprintln!("Could not remove Explorer interval completion marker: {error}");
+            } else {
+                eprintln!("Explorer interval elapsed: cleared market_events.jsonl; cumulative Explorer scoreboard is retained.");
+            }
+        }
         // Drain the already-queued burst before writing. Timestamps are captured
         // as each event is dequeued, so batching removes per-event disk flushes
         // without adding an artificial wait to feed-latency measurements.
