@@ -416,6 +416,7 @@ mod alias_tests {
         assert_eq!(ccxt_asset("XXBT"), "BTC");
         assert_eq!(ccxt_asset("XXRP"), "XRP");
         assert_eq!(ccxt_asset("XDG"), "DOGE");
+        assert_eq!(ccxt_asset("XXDG"), "DOGE");
         assert_eq!(ccxt_asset("ZUSD"), "USD");
         assert_eq!(ccxt_asset("XUNKNOWN"), "XUNKNOWN");
     }
