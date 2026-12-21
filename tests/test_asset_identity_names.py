@@ -17,7 +17,7 @@ class CuratedNameIdentityTests(unittest.TestCase):
             ("LTC", "Litecoin"),
             ("ADA", "Cardano"),
             ("SOL", "Solana"),
-            ("XRP", "XRP"),
+            ("XRP", "Ripple"),
         ]:
             with self.subTest(code=code):
                 self.assertIsNotNone(BUILDER.curated_name_identity(code, name))
@@ -33,6 +33,8 @@ class CuratedNameIdentityTests(unittest.TestCase):
         self.assertIsNone(BUILDER.curated_name_identity("BTC", None))
         self.assertIsNone(BUILDER.curated_name_identity("BTC", ""))
         self.assertIsNone(BUILDER.curated_name_identity("BTC", "Bitcoin Cash"))
+        self.assertIsNone(BUILDER.curated_name_identity("XRP", "XRP"))
+        self.assertIsNone(BUILDER.curated_name_identity("DAI", "DAI"))
 
     def test_wrapped_asset_is_not_collapsed_into_underlying_asset(self):
         self.assertIsNone(BUILDER.curated_name_identity("WBTC", "Wrapped Bitcoin"))
