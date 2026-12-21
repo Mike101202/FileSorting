@@ -125,6 +125,43 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn clear_removes_completed_interval_records_and_allows_new_appends() {
+        let path = std::env::temp_dir().join(format!(
+            "arb-engine-journal-clear-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let event = JournalEvent {
+            schema: 1,
+            event_id: "interval-1".into(),
+            event_type: "snapshot".into(),
+            venue: Some("venue_a".into()),
+            market: Some("BTC/USDT".into()),
+            exchange_ts_ms: Some(100),
+            received_ts_ms: 101,
+            ingest_monotonic_ns: 1,
+            sequence: Some(1),
+            payload: json!({"bids":[["99","1"]]}),
+        };
+        let mut journal = EventJournal::open(&path).unwrap();
+        journal.append(&event).unwrap();
+        journal.clear().unwrap();
+        journal.append(&JournalEvent { event_id: "interval-2".into(), ..event }).unwrap();
+        drop(journal);
+        let mut ids = Vec::new();
+        let count = replay(&path, |row| {
+            ids.push(row.event_id);
+            Ok(())
+        }).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(ids, vec!["interval-2".to_string()]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn batch_append_writes_replayable_complete_records() {
         let path = std::env::temp_dir().join(format!(
             "arb-engine-journal-{}-{}.jsonl",
