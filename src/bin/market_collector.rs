@@ -177,8 +177,11 @@ async fn main() -> Result<()> {
           let forced_reset_marker = output_root.join("explorer_forced_reset");
           let live_books_size = books.metadata()?.len();
           let health_size = health.metadata()?.len();
-          let safety_limit = 256 * 1024 * 1024u64;
-          let safety_reset = live_books_size > safety_limit || health_size > safety_limit;
+          // The order-book stream is much higher volume than health telemetry.
+          // Keep a useful rolling window without allowing unbounded disk growth.
+          let books_safety_limit = 2 * 1024 * 1024 * 1024u64;
+          let health_safety_limit = 128 * 1024 * 1024u64;
+          let safety_reset = live_books_size > books_safety_limit || health_size > health_safety_limit;
           if reset_marker.exists() || safety_reset {
            flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
            match journal.clear()
@@ -195,7 +198,7 @@ async fn main() -> Result<()> {
               std::fs::write(&done_marker, b"collector_done\\n")?;
               if safety_reset {
                std::fs::write(&forced_reset_marker, b"forced_reset\\n")?;
-               eprintln!("Safety retention limit reached: raw feed files were cleared at 256 MiB; Explorer and arb_engine were notified.");
+               eprintln!("Safety retention limit reached: raw feed files were cleared at their safety limits (live_books 2 GiB, health 128 MiB); Explorer and arb_engine were notified.");
               } else {
                println!("Explorer interval elapsed: cleared live_events.jsonl, live_books.jsonl and feed_health/status.jsonl; arb_engine has been notified to clear market_events.jsonl. Cumulative Explorer scoreboard is retained.");
               }
