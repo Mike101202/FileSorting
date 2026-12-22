@@ -11,7 +11,7 @@ struct Runtime {
     explorer: Explorer, venues: BTreeSet<String>, pairs: BTreeSet<PairKey>,
     interval_ms: i64, cutoff: Decimal, scoreboard_path: PathBuf, available_venues: BTreeSet<String>,
     available_pairs: BTreeSet<PairKey>, latest_books: BTreeMap<(PairKey,String), MarketObservation>,
-    last_book_by_venue: BTreeMap<String,i64>, latest_gap: Option<GapView>, path: PathBuf, partial: Vec<u8>,
+    last_book_by_venue: BTreeMap<String,i64>, feed_health: BTreeMap<String,serde_json::Value>, latest_gap: Option<GapView>, path: PathBuf, health_path: PathBuf, partial: Vec<u8>,
 }
 #[derive(Clone, serde::Serialize)] struct GapView { pair:String, buy_venue:String, sell_venue:String, bid:Decimal, ask:Decimal, gap_pct:Decimal, received_at_ms:i64 }
 #[derive(Deserialize)] struct Config { interval_ms:i64, minimum_gap_pct:Decimal, venues:Vec<String>, pairs:Vec<String> }
@@ -26,7 +26,7 @@ let init=false, intervalDirty=false, cutoffDirty=false;
 document.getElementById('interval').addEventListener('input',()=>intervalDirty=true);
 document.getElementById('cutoff').addEventListener('input',()=>cutoffDirty=true);
 function fill(id,items,chosen){let e=document.getElementById(id);if(e===document.activeElement)return;let existing=Array.from(e.options).map(x=>x.value);let incoming=Array.from(items);if(existing.length===incoming.length&&existing.every((v,i)=>v===incoming[i]))return;let old=Array.from(e.selectedOptions).map(x=>x.value);e.replaceChildren();incoming.forEach(v=>{let o=document.createElement('option');o.value=v;o.textContent=v;o.selected=chosen.includes(v)||(!init&&old.includes(v));e.appendChild(o)})}
-async function refresh(){try{let s=await(await fetch('/api/state')).json();let st=document.getElementById('status');st.textContent=s.running?'RUNNING':'STOPPED';st.style.color=s.running?'#54d69b':'#ff9b9b';if(!intervalDirty&&document.activeElement!==document.getElementById('interval'))document.getElementById('interval').value=s.interval_ms/1000;if(!cutoffDirty&&document.activeElement!==document.getElementById('cutoff'))document.getElementById('cutoff').value=s.minimum_gap_pct;fill('venues',s.available_venues,s.selected_venues);fill('pairs',s.available_pairs,s.selected_pairs);init=true;document.getElementById('progress-label').textContent=s.running?('Interval '+Math.floor(s.interval_elapsed_ms/1000)+'s / '+Math.floor(s.interval_ms/1000)+'s'):'Stopped';document.getElementById('progress').style.width=s.interval_progress_pct+'%';document.getElementById('feeds').textContent=s.feed_health.length?s.feed_health.map(x=>x.venue+': '+(x.healthy?'LIVE':'STALE')+' ('+(x.last_book_age_ms/1000).toFixed(1)+'s)').join(' · '):'No validated books received yet';document.getElementById('latest').textContent=s.latest_gap?(s.latest_gap.pair+': buy '+s.latest_gap.buy_venue+' @ '+s.latest_gap.ask+', sell '+s.latest_gap.sell_venue+' @ '+s.latest_gap.bid+', gap '+s.latest_gap.gap_pct+'%'):'No current qualifying gap';document.getElementById('scores').replaceChildren();if(s.scoreboard.length){for(const x of s.scoreboard){const tr=document.createElement('tr');for(const v of [x.pair.base+'/'+x.pair.quote,x.venue,'+'+x.positive_points,String(x.negative_points),String(x.positive_points+x.negative_points),String(x.positive_awards),String(x.negative_awards)]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td)}document.getElementById('scores').appendChild(tr)}}else{const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=7;td.textContent='No scores yet';tr.appendChild(td);document.getElementById('scores').appendChild(tr)}}catch(e){document.getElementById('msg').textContent='API unavailable: '+e}}
+async function refresh(){try{let s=await(await fetch('/api/state')).json();let st=document.getElementById('status');st.textContent=s.running?'RUNNING':'STOPPED';st.style.color=s.running?'#54d69b':'#ff9b9b';if(!intervalDirty&&document.activeElement!==document.getElementById('interval'))document.getElementById('interval').value=s.interval_ms/1000;if(!cutoffDirty&&document.activeElement!==document.getElementById('cutoff'))document.getElementById('cutoff').value=s.minimum_gap_pct;fill('venues',s.available_venues,s.selected_venues);fill('pairs',s.available_pairs,s.selected_pairs);init=true;document.getElementById('progress-label').textContent=s.running?('Interval '+Math.floor(s.interval_elapsed_ms/1000)+'s / '+Math.floor(s.interval_ms/1000)+'s'):'Stopped';document.getElementById('progress').style.width=s.interval_progress_pct+'%';document.getElementById('feeds').textContent=s.feed_health.length?s.feed_health.map(x=>x.venue+': '+(x.healthy?'LIVE':'STALE')+' ('+(x.last_book_age_ms===null?'no book':(x.last_book_age_ms/1000).toFixed(1)+'s')+', faults '+x.faults+(x.last_fault?', last fault: '+x.last_fault:'')+')').join(' · '):'No collector health records available';document.getElementById('latest').textContent=s.latest_gap?(s.latest_gap.pair+': buy '+s.latest_gap.buy_venue+' @ '+s.latest_gap.ask+', sell '+s.latest_gap.sell_venue+' @ '+s.latest_gap.bid+', gap '+s.latest_gap.gap_pct+'%'):'No current qualifying gap';document.getElementById('scores').replaceChildren();if(s.scoreboard.length){for(const x of s.scoreboard){const tr=document.createElement('tr');for(const v of [x.pair.base+'/'+x.pair.quote,x.venue,'+'+x.positive_points,String(x.negative_points),String(x.positive_points+x.negative_points),String(x.positive_awards),String(x.negative_awards)]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td)}document.getElementById('scores').appendChild(tr)}}else{const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=7;td.textContent='No scores yet';tr.appendChild(td);document.getElementById('scores').appendChild(tr)}}catch(e){document.getElementById('msg').textContent='API unavailable: '+e}}
 async function act(url){let r=await fetch(url,{method:'POST'});document.getElementById('msg').textContent=r.ok?'Updated':'Request failed';refresh()}
 async function save(){let body={interval_ms:Math.round(Number(document.getElementById('interval').value)*1000),minimum_gap_pct:String(document.getElementById('cutoff').value),venues:Array.from(document.getElementById('venues').selectedOptions).map(x=>x.value),pairs:Array.from(document.getElementById('pairs').selectedOptions).map(x=>x.value)};let r=await fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(r.ok){intervalDirty=false;cutoffDirty=false;document.getElementById('msg').textContent='Selections applied'}else{document.getElementById('msg').textContent='Stop Explorer first; check interval and selections'}refresh()}
 refresh();setInterval(refresh,1000);
@@ -38,14 +38,15 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
  let now=chrono::Utc::now().timestamp_millis();
  let elapsed=r.explorer.interval_started_ms().map(|started|now.saturating_sub(started).max(0)).unwrap_or(0);
  let progress=if r.explorer.is_running(){((elapsed as f64/r.interval_ms as f64)*100.0).clamp(0.0,100.0)}else{0.0};
- let feed_health:Vec<serde_json::Value>=r.last_book_by_venue.iter().map(|(venue,last)|{
-   let age=now.saturating_sub(*last).max(0);
-   serde_json::json!({"venue":venue,"last_book_age_ms":age,"healthy":age<=2000})
+ let feed_health:Vec<serde_json::Value>=r.feed_health.iter().map(|(venue,row)|{
+   let last=row.get("last_book_ms").and_then(|v|v.as_i64());
+   let age=last.map(|t|now.saturating_sub(t).max(0));
+   serde_json::json!({"venue":venue,"last_book_age_ms":age,"healthy":age.is_some_and(|v|v<=2000),"faults":row.get("faults").and_then(|v|v.as_u64()).unwrap_or(0),"last_fault":row.get("last_fault").cloned().unwrap_or(serde_json::Value::Null),"snapshots":row.get("snapshots").and_then(|v|v.as_u64()).unwrap_or(0),"deltas":row.get("deltas").and_then(|v|v.as_u64()).unwrap_or(0),"seconds_since_heartbeat":row.get("seconds_since_heartbeat").cloned().unwrap_or(serde_json::Value::Null)})
  }).collect();
  Json(serde_json::json!({"running":r.explorer.is_running(),"interval_ms":r.interval_ms,"minimum_gap_pct":r.cutoff,
  "interval_elapsed_ms":elapsed,"interval_progress_pct":progress,"feed_health":feed_health,
  "selected_venues":r.venues,"selected_pairs":r.pairs.iter().map(|p|format!("{}/{}",p.base,p.quote)).collect::<Vec<_>>(),
- "available_venues":r.available_venues,"available_pairs":r.available_pairs.iter().map(|p|format!("{}/{}",p.base,p.quote)).collect::<Vec<_>>(),"latest_gap":r.latest_gap,"scoreboard":r.explorer.scoreboard()}))
+ "available_venues":r.available_venues,"available_pairs":r.available_pairs.iter().map(|p|format!("{}/{}",p.base,p.quote)).collect::<Vec<_>>(),"latest_gap":r.latest_gap,"scoreboard":r.explorer.scoreboard().into_iter().filter(|score|r.available_pairs.contains(&score.pair)).collect::<Vec<_>>()}))
 }
 async fn start(State(a):State<App>)->StatusCode{a.inner.lock().await.explorer.start(chrono::Utc::now().timestamp_millis());StatusCode::NO_CONTENT}
 async fn stop(State(a):State<App>)->StatusCode{a.inner.lock().await.explorer.stop();StatusCode::NO_CONTENT}
@@ -69,6 +70,33 @@ fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
  if let Some((b,a,g))=best.filter(|(_,_,g)|*g>=r.cutoff) {
   let candidate=GapView{pair:format!("{}/{}",pair.base,pair.quote),buy_venue:a.venue.clone(),sell_venue:b.venue.clone(),bid:b.bid,ask:a.ask,gap_pct:g,received_at_ms:b.received_at_ms.max(a.received_at_ms)};
   if r.latest_gap.as_ref().map(|old|candidate.received_at_ms>=old.received_at_ms).unwrap_or(true){r.latest_gap=Some(candidate);}
+ }
+}
+async fn consume_health(app:App)->Result<()>{
+ let path=app.inner.lock().await.health_path.clone();
+ if let Ok(contents)=tokio::fs::read_to_string(&path).await {
+  let mut latest=BTreeMap::<String,serde_json::Value>::new();
+  for line in contents.lines(){if let Ok(row)=serde_json::from_str::<serde_json::Value>(line){
+   if let Some(venue)=row.get("venue").and_then(|v|v.as_str()){latest.insert(venue.to_ascii_lowercase(),row);}
+  }}
+  let mut r=app.inner.lock().await;r.feed_health.extend(latest);
+ }
+ let mut f=tokio::fs::OpenOptions::new().read(true).open(&path).await.with_context(||format!("open {}",path.display()))?;
+ f.seek(std::io::SeekFrom::End(0)).await?;
+ let mut tick=tokio::time::interval(Duration::from_millis(500));let mut buf=vec![0;65536];let mut partial=Vec::new();
+ loop{tick.tick().await;
+  let len=f.metadata().await?.len();let pos=f.seek(std::io::SeekFrom::Current(0)).await?;
+  if len<pos{f.seek(std::io::SeekFrom::Start(0)).await?;partial.clear();}
+  let n=f.read(&mut buf).await?;if n==0{continue;}partial.extend_from_slice(&buf[..n]);
+  while let Some(i)=partial.iter().position(|b|*b==b'\n'){
+   let line:Vec<u8>=partial.drain(..=i).collect();
+   if let Ok(row)=serde_json::from_slice::<serde_json::Value>(&line){
+    if let Some(venue)=row.get("venue").and_then(|v|v.as_str()){
+     app.inner.lock().await.feed_health.insert(venue.to_ascii_lowercase(),row);
+    }
+   }
+  }
+  if partial.len()>1024*1024&&!partial.contains(&b'\n'){partial.clear();}
  }
 }
 async fn consume(app:App)->Result<()>{
@@ -112,6 +140,7 @@ async fn consume(app:App)->Result<()>{
 #[tokio::main] async fn main()->Result<()>{
  let root=std::env::var_os("ARB_FEED_DATA_DIR").map(PathBuf::from).unwrap_or_else(||PathBuf::from("data"));let path=root.join("live_books.jsonl");if !path.exists(){anyhow::bail!("{} not found. Start market_collector first.",path.display())}
  let scoreboard_path=root.join("explorer_scoreboard.json");
+ let health_path=root.join("feed_health/status.jsonl");
  let default_cutoff=Decimal::new(20,2);
  let mut explorer=Explorer::new(ExplorerConfig{interval_ms:60_000,minimum_gap_pct:default_cutoff,venues:BTreeSet::new(),pairs:BTreeSet::new()});
  if scoreboard_path.exists(){let saved=std::fs::read(&scoreboard_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairScore>=serde_json::from_slice(&saved).context("parse persisted Explorer scoreboard")?;explorer.restore_scoreboard(rows);}
@@ -136,8 +165,9 @@ async fn consume(app:App)->Result<()>{
    }
   }
  }
- let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:default_cutoff,scoreboard_path,available_venues,available_pairs,latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),latest_gap:None,path,partial:Vec::new()};
+ let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:default_cutoff,scoreboard_path,available_venues,available_pairs,latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,partial:Vec::new()};
  let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
+ let health_bg=app.clone();tokio::spawn(async move{if let Err(e)=consume_health(health_bg).await{eprintln!("Explorer feed-health input stopped: {e}")}});
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/config",post(config)).with_state(app);
  let addr=std::env::var("EXPLORER_BIND").unwrap_or_else(|_|"127.0.0.1:8787".into());let listener=tokio::net::TcpListener::bind(&addr).await?;println!("Explorer: http://{addr}");axum::serve(listener,router).await?;Ok(())
 }
