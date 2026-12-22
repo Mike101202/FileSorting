@@ -131,9 +131,12 @@ async fn main() -> Result<()> {
         .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
         .unwrap_or(false);
     if rest_enabled {
-        eprintln!("REST discovery enabled: ten CCXT venues will poll public order-book snapshots; this is low-frequency discovery data, not execution-grade streaming.");
-        tasks.extend(launch_ccxt_rest_feeds(&assets, tx));
+        eprintln!("REST discovery enabled: ten CCXT venues plus Bitfinex will poll public order-book snapshots; this is low-frequency discovery data, not execution-grade streaming.");
+        tasks.extend(launch_ccxt_rest_feeds(&assets, tx, true));
     } else {
+        // Bitfinex is isolated on REST because its CCXT Pro checksum handler
+        // panics on otherwise recoverable checksum mismatches.
+        tasks.extend(launch_ccxt_rest_feeds(&assets, tx.clone(), false));
         tasks.extend(launch_ccxt_pro_single_symbol_feeds(&markets, &assets, tx));
     }
     let run_for_secs = std::env::var("ARB_RUN_FOR_SECS")
