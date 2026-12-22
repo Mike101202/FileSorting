@@ -14,7 +14,7 @@ use serde::Serialize;
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
-    io::{Seek, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -65,6 +65,19 @@ struct FeedStatus {
     last_fault: Option<String>,
 }
 
+
+
+fn retain_jsonl_window(file: &mut std::fs::File, key: &str, cutoff_ms: i64) -> Result<u64> {
+ file.flush()?; let mut reader=file.try_clone()?; reader.seek(SeekFrom::Start(0))?;
+ let mut input=Vec::new(); reader.read_to_end(&mut input)?; let before=input.len() as u64;
+ let mut retained=Vec::with_capacity(input.len());
+ for line in input.split(|byte| *byte==b'\\n') { if line.is_empty(){continue;}
+  let recent=serde_json::from_slice::<serde_json::Value>(line).ok().and_then(|row|row.get(key).and_then(serde_json::Value::as_i64)).is_some_and(|t|t>=cutoff_ms);
+  if recent {retained.extend_from_slice(line);retained.push(b'\\n');}
+ }
+ file.set_len(0)?;file.seek(SeekFrom::Start(0))?;file.write_all(&retained)?;file.flush()?;
+ Ok(before.saturating_sub(retained.len() as u64))
+}
 
 fn flush_pending(
     journal: &mut EventJournal,
@@ -131,10 +144,12 @@ async fn main() -> Result<()> {
     let mut journal = EventJournal::open(output_root.join("live_events.jsonl"))?;
     let mut books = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(output_root.join("live_books.jsonl"))?;
     let mut health = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(health_dir.join("status.jsonl"))?;
     let mut status: BTreeMap<String, FeedStatus> = BTreeMap::new();
@@ -175,14 +190,7 @@ async fn main() -> Result<()> {
           // owns these files, so it performs the truncation between event writes.
           let reset_marker = output_root.join("explorer_interval_reset");
           let forced_reset_marker = output_root.join("explorer_forced_reset");
-          let live_books_size = books.metadata()?.len();
-          let health_size = health.metadata()?.len();
-          // The order-book stream is much higher volume than health telemetry.
-          // Keep a useful rolling window without allowing unbounded disk growth.
-          let books_safety_limit = 2 * 1024 * 1024 * 1024u64;
-          let health_safety_limit = 128 * 1024 * 1024u64;
-          let safety_reset = live_books_size > books_safety_limit || health_size > health_safety_limit;
-          if reset_marker.exists() || safety_reset {
+          if reset_marker.exists() {
            flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
            match journal.clear()
             .and_then(|_| books.set_len(0).map_err(anyhow::Error::from))
@@ -196,12 +204,7 @@ async fn main() -> Result<()> {
               // market_events.jsonl journal and must clear it using its open handle.
               let done_marker = output_root.join("explorer_interval_reset.collector_done");
               std::fs::write(&done_marker, b"collector_done\\n")?;
-              if safety_reset {
-               std::fs::write(&forced_reset_marker, b"forced_reset\\n")?;
-               eprintln!("Safety retention limit reached: raw feed files were cleared at their safety limits (live_books 2 GiB, health 128 MiB); Explorer and arb_engine were notified.");
-              } else {
-               println!("Explorer interval elapsed: cleared live_events.jsonl, live_books.jsonl and feed_health/status.jsonl; arb_engine has been notified to clear market_events.jsonl. Cumulative Explorer scoreboard is retained.");
-              }
+              println!("Explorer interval elapsed: cleared the live feed interval; cumulative Explorer scoreboard is retained.");
               let _ = std::fs::remove_file(&reset_marker);
              }
              Err(error) => eprintln!("Explorer interval cleanup failed: {error}"),
@@ -289,7 +292,12 @@ async fn main() -> Result<()> {
          }
          _=ticker.tick()=>{
           flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
-          let now=chrono::Utc::now().timestamp_millis();
+          
+           let cutoff = chrono::Utc::now().timestamp_millis().saturating_sub(60_000);
+           let _removed_books = retain_jsonl_window(&mut books, "received_at_ms", cutoff)?;
+           let _removed_health = retain_jsonl_window(&mut health, "captured_at_ms", cutoff)?;
+           let _removed_events = journal.retain_since(cutoff)?;
+let now=chrono::Utc::now().timestamp_millis();
           for (venue,s) in &mut status{
            let book_count=store.count_venue(venue);
            let stale_books=store.count_stale_venue(venue,now,2_000);
