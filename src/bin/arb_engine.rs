@@ -2439,23 +2439,33 @@ async fn main() -> Result<()> {
     let (depth_tx, mut depth_rx) = mpsc::channel::<PriceDifference>(128);
     let depth_fees = fees.clone();
     let depth_markets = markets.clone();
+    let depth_treasury = shared_treasury.clone();
     tokio::spawn(async move {
         // One candidate at a time prevents a burst of noisy ticker spreads
         // from creating an unbounded REST request storm. Each candidate's
         // buy and sell books are fetched concurrently.
         while let Some(candidate) = depth_rx.recv().await {
-            let quote_code = candidate.buy_symbol
-                .split_once('/')
-                .map(|(_, quote)| quote.to_ascii_uppercase())
-                .unwrap_or_default();
-            let Some(quote_budget) = depth_quote_budgets.get(&quote_code).copied() else {
+            // Explicit research budgets remain supported. Otherwise derive the
+            // test notional from currently available quote inventory at the
+            // actual buy venue; never invent a USDC/USDT balance or assume it
+            // is interchangeable with another quote asset.
+            let quote_code = candidate.buy_market.quote.trim().to_ascii_uppercase();
+            let configured_budget = depth_quote_budgets.get(&quote_code).copied();
+            let available_budget = depth_treasury.read()
+                .ok()
+                .map(|treasury| treasury.available(&candidate.buy_venue, &quote_code))
+                .unwrap_or(Decimal::ZERO);
+            let quote_budget = configured_budget
+                .map(|configured| configured.min(available_budget))
+                .unwrap_or(available_budget);
+            if quote_budget <= Decimal::ZERO {
                 eprintln!(
-                    "DEPTH_REJECTED pair={}/{} buy={} sell={} quote_code={} reason=no positive ARB_DEPTH_QUOTE_BUDGETS entry for quote currency",
+                    "DEPTH_REJECTED pair={}/{} buy={} sell={} quote_code={} reason=no available {} balance at buy venue (configure account inventory or ARB_DEPTH_QUOTE_BUDGETS for an explicit research budget)",
                     candidate.pair.base, candidate.pair.quote,
-                    candidate.buy_venue, candidate.sell_venue, quote_code
+                    candidate.buy_venue, candidate.sell_venue, quote_code, quote_code
                 );
                 continue;
-            };
+            }
             match verify_candidate_depth(candidate.clone(), quote_budget, max_depth_age_ms, &depth_fees, &depth_markets).await {
                 Ok(result) => eprintln!(
                     "DEPTH_VERIFIED pair={}/{} buy={} sell={} quote_spent={} base_qty={} quote_received={} net_profit={} net_profit_pct={} buy_fee_confidence={} sell_fee_confidence={} fees_verified={} buy_book_age_ms={} sell_book_age_ms={}",
