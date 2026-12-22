@@ -620,8 +620,22 @@ async fn main() -> Result<()> {
         dir.join("download_report.json"),
         serde_json::to_vec_pretty(&report)?,
     )?;
-    if !report["failures"].as_array().unwrap().is_empty() || !missing.is_empty() {
-        bail!("catalogue collection incomplete; successful snapshots were saved, failed venues retain their last good snapshots. Do not run setup until every selected exchange is collected. See market_catalogues/download_report.json");
+    // A venue with no usable current or cached catalogue must not prevent
+    // every other selected venue from starting. Failed venues remain explicitly
+    // listed in download_report.json and are excluded from this run's validation;
+    // they can be retried on the next catalogue refresh.
+    if successes.is_empty() {
+        bail!("no selected exchange catalogue is available; see market_catalogues/download_report.json");
+    }
+    if !missing.is_empty() {
+        bail!("unsupported selected exchanges: {missing:?}; see market_catalogues/download_report.json");
+    }
+    if !failures.is_empty() {
+        eprintln!(
+            "CATALOGUE_PARTIAL_START available={} unavailable={}; unavailable venues are excluded for this run",
+            successes.len(),
+            failures.len()
+        );
     }
     let status = Command::new("python3")
         .arg(root.join("normalize_markets.py"))
@@ -641,11 +655,14 @@ async fn main() -> Result<()> {
     let normalization_errors = normalization["errors"]
         .as_array()
         .context("normalization report has no errors array")?;
+    let successful_ids: BTreeSet<String> = successes.iter()
+        .filter_map(|entry| entry["exchange"].as_str().map(str::to_owned))
+        .collect();
     let selected_names: Vec<&str> = SOURCES.iter()
-        .filter(|s| selected_source(s.id, &selected))
+        .filter(|s| successful_ids.contains(s.id))
         .map(|s| display_name(s.id))
         .chain(CCXT_SOURCES.iter()
-            .filter(|(id, _)| selected_source(id, &selected))
+            .filter(|(id, _)| successful_ids.contains(**id))
             .map(|(_, name)| *name))
         .collect();
     for name in selected_names {
