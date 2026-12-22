@@ -225,6 +225,7 @@ fn panic_detail(payload: Box<dyn std::any::Any + Send>) -> String {
 pub fn launch_ccxt_rest_feeds(
     assets: &AssetRegistry,
     tx: mpsc::Sender<MarketEvent>,
+    all_venues: bool,
 ) -> Vec<JoinHandle<()>> {
     let mut handles = Vec::new();
     macro_rules! launch {
@@ -235,15 +236,20 @@ pub fn launch_ccxt_rest_feeds(
             )));
         }};
     }
-    launch!("bingx", poll_bingx);
+    // CCXT Pro's Bitfinex order-book checksum currently panics inside the
+    // generated connector. Keep this venue on bounded REST snapshots until
+    // the upstream checksum path is reliable.
     launch!("bitfinex", poll_bitfinex);
-    launch!("bitrue", poll_bitrue);
-    launch!("bitvavo", poll_bitvavo);
-    launch!("lbank", poll_lbank);
-    launch!("phemex", poll_phemex);
-    launch!("poloniex", poll_poloniex);
-    launch!("toobit", poll_toobit);
-    launch!("upbit", poll_upbit);
-    launch!("whitebit", poll_whitebit);
+    if all_venues {
+        launch!("bingx", poll_bingx);
+        launch!("bitrue", poll_bitrue);
+        launch!("bitvavo", poll_bitvavo);
+        launch!("lbank", poll_lbank);
+        launch!("phemex", poll_phemex);
+        launch!("poloniex", poll_poloniex);
+        launch!("toobit", poll_toobit);
+        launch!("upbit", poll_upbit);
+        launch!("whitebit", poll_whitebit);
+    }
     handles
 }
