@@ -406,6 +406,13 @@ impl MarketRegistry {
     pub fn len(&self) -> usize {
         self.markets.len()
     }
+    /// Number of distinct native base/quote asset codes represented by the catalogue.
+    pub fn unique_asset_count(&self) -> usize {
+        self.markets.values()
+            .flat_map(|market| [market.base.as_str(), market.quote.as_str()])
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+    }
 }
 
 #[cfg(test)]
