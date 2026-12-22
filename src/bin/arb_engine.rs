@@ -2455,9 +2455,7 @@ async fn main() -> Result<()> {
                 .ok()
                 .map(|treasury| treasury.available(&candidate.buy_venue, &quote_code))
                 .unwrap_or(Decimal::ZERO);
-            let quote_budget = configured_budget
-                .map(|configured| configured.min(available_budget))
-                .unwrap_or(available_budget);
+            let quote_budget = configured_budget.unwrap_or(available_budget);
             if quote_budget <= Decimal::ZERO {
                 eprintln!(
                     "DEPTH_REJECTED pair={}/{} buy={} sell={} quote_code={} reason=no available {} balance at buy venue (configure account inventory or ARB_DEPTH_QUOTE_BUDGETS for an explicit research budget)",
