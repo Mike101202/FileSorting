@@ -46,8 +46,6 @@ struct VenueStats {
     #[serde(skip)]
     latency_seen: u64,
     #[serde(skip)]
-    previous_book_ms: Option<i64>,
-    #[serde(skip)]
     interval_sum: i128,
     #[serde(skip)]
     interval_seen: u64,
