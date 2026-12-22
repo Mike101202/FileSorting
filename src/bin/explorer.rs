@@ -102,8 +102,17 @@ async fn consume_health(app:App)->Result<()>{
 }
 async fn consume(app:App)->Result<()>{
  let path=app.inner.lock().await.path.clone();let mut f=tokio::fs::File::open(&path).await.with_context(||format!("open {}",path.display()))?;
- f.seek(std::io::SeekFrom::End(0)).await?;let mut tick=tokio::time::interval(Duration::from_millis(100));let mut buf=vec![0;262144];
+ f.seek(std::io::SeekFrom::End(0)).await?;
+ let generation_path=path.with_file_name("live_books.generation");
+ let mut generation=tokio::fs::read_to_string(&generation_path).await.ok().and_then(|v|v.trim().parse::<u64>().ok()).unwrap_or(0);
+ let mut tick=tokio::time::interval(Duration::from_millis(100));let mut buf=vec![0;262144];
  loop{tick.tick().await;
+ let current_generation=tokio::fs::read_to_string(&generation_path).await.ok().and_then(|v|v.trim().parse::<u64>().ok()).unwrap_or(generation);
+ if current_generation!=generation{
+  f.seek(std::io::SeekFrom::Start(0)).await?;
+  let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;
+  generation=current_generation;
+ }
  let forced_reset=path.with_file_name("explorer_forced_reset");
  if forced_reset.exists(){
   f.seek(std::io::SeekFrom::Start(0)).await?;
