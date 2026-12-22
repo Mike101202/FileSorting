@@ -61,6 +61,10 @@ impl EventJournal {
         }
         Ok(Self { file })
     }
+    /// Current on-disk size of this live journal.
+    pub fn file_size(&self) -> Result<u64> {
+        Ok(self.file.metadata()?.len())
+    }
     /// Remove the completed Explorer interval while keeping the journal handle open.
     pub fn clear(&mut self) -> Result<()> {
         self.file.set_len(0)?;
