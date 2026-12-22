@@ -174,11 +174,18 @@ async fn main() -> Result<()> {
           // Explorer requests interval cleanup through a marker file. The collector
           // owns these files, so it performs the truncation between event writes.
           let reset_marker = output_root.join("explorer_interval_reset");
-          if reset_marker.exists() {
+          let forced_reset_marker = output_root.join("explorer_forced_reset");
+          let live_books_size = books.metadata()?.len();
+          let health_size = health.metadata()?.len();
+          let safety_limit = 256 * 1024 * 1024u64;
+          let safety_reset = live_books_size > safety_limit || health_size > safety_limit;
+          if reset_marker.exists() || safety_reset {
            flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
            match journal.clear()
             .and_then(|_| books.set_len(0).map_err(anyhow::Error::from))
-            .and_then(|_| health.set_len(0).map_err(anyhow::Error::from)) {
+            .and_then(|_| books.seek(std::io::SeekFrom::Start(0)).map_err(anyhow::Error::from))
+            .and_then(|_| health.set_len(0).map_err(anyhow::Error::from))
+            .and_then(|_| health.seek(std::io::SeekFrom::Start(0)).map_err(anyhow::Error::from)) {
              Ok(()) => {
               let _ = books.flush();
               let _ = health.flush();
@@ -186,8 +193,13 @@ async fn main() -> Result<()> {
               // market_events.jsonl journal and must clear it using its open handle.
               let done_marker = output_root.join("explorer_interval_reset.collector_done");
               std::fs::write(&done_marker, b"collector_done\\n")?;
+              if safety_reset {
+               std::fs::write(&forced_reset_marker, b"forced_reset\\n")?;
+               eprintln!("Safety retention limit reached: raw feed files were cleared at 256 MiB; Explorer and arb_engine were notified.");
+              } else {
+               println!("Explorer interval elapsed: cleared live_events.jsonl, live_books.jsonl and feed_health/status.jsonl; arb_engine has been notified to clear market_events.jsonl. Cumulative Explorer scoreboard is retained.");
+              }
               let _ = std::fs::remove_file(&reset_marker);
-              println!("Explorer interval elapsed: cleared live_events.jsonl, live_books.jsonl and feed_health/status.jsonl; arb_engine has been notified to clear market_events.jsonl. Cumulative Explorer scoreboard is retained.");
              }
              Err(error) => eprintln!("Explorer interval cleanup failed: {error}"),
             }
