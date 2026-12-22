@@ -108,6 +108,10 @@ async fn consume(app:App)->Result<()>{
  let default_cutoff=Decimal::new(20,2);
  let mut explorer=Explorer::new(ExplorerConfig{interval_ms:60_000,minimum_gap_pct:default_cutoff,venues:BTreeSet::new(),pairs:BTreeSet::new()});
  if scoreboard_path.exists(){let saved=std::fs::read(&scoreboard_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairScore>=serde_json::from_slice(&saved).context("parse persisted Explorer scoreboard")?;explorer.restore_scoreboard(rows);}
+ // The supervisor launches Explorer as a background service. Start its scoring
+ // interval here so it actually observes live books without requiring a second
+ // manual HTTP action on port 8787.
+ explorer.start(chrono::Utc::now().timestamp_millis());
  let mut available_venues=BTreeSet::new();
  let mut available_pairs=BTreeSet::new();
  let catalogue_path=PathBuf::from("data/setup/selected_markets.jsonl");
