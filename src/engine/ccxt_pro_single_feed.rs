@@ -234,7 +234,6 @@ pub fn launch_ccxt_pro_single_symbol_feeds(
         }};
     }
     launch!("bingx", stream_bingx);
-    launch!("bitfinex", stream_bitfinex);
     launch!("bitrue", stream_bitrue);
     launch!("bitvavo", stream_bitvavo);
     launch!("lbank", stream_lbank);
