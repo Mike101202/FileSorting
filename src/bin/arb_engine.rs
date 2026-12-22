@@ -2601,6 +2601,7 @@ async fn main() -> Result<()> {
 
     let mut feed_books = BookStore::default();
 
+    let mut last_journal_prune = std::time::Instant::now();
     while let Some(first) = rx.recv().await {
         // The collector signals only after its own interval files are truncated.
         // This process owns market_events.jsonl, so clear it through EventJournal.
@@ -2649,6 +2650,11 @@ async fn main() -> Result<()> {
             .map(|(event, ingest_ns)| journal_event(event, *ingest_ns))
             .collect::<Result<Vec<_>>>()?;
         journal.append_batch(&journal_events)?;
+        if last_journal_prune.elapsed() >= Duration::from_secs(10) {
+            let cutoff_ms = chrono::Utc::now().timestamp_millis().saturating_sub(60_000);
+            journal.retain_since(cutoff_ms)?;
+            last_journal_prune = std::time::Instant::now();
+        }
         journal_update_tx.send_modify(|version| *version = version.wrapping_add(1));
         for (event, _) in batch {
             match event {
