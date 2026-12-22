@@ -81,14 +81,14 @@ impl EventJournal {
         self.file.read_to_end(&mut input)?;
         let original_len = input.len() as u64;
         let mut retained = Vec::with_capacity(input.len());
-        for line in input.split(|byte| *byte == b'\\n') {
+        for line in input.split(|byte| *byte == b'\n') {
             if line.is_empty() { continue; }
             let recent = serde_json::from_slice::<JournalEvent>(line)
                 .ok()
                 .is_some_and(|event| event.received_ts_ms >= cutoff_ms);
             if recent {
                 retained.extend_from_slice(line);
-                retained.push(b'\\n');
+                retained.push(b'\n');
             }
         }
         self.file.set_len(0)?;
