@@ -208,7 +208,6 @@ async fn main() -> Result<()> {
           // Explorer requests interval cleanup through a marker file. The collector
           // owns these files, so it performs the truncation between event writes.
           let reset_marker = output_root.join("explorer_interval_reset");
-          let forced_reset_marker = output_root.join("explorer_forced_reset");
           if reset_marker.exists() {
            // Explorer intervals are 60 seconds, but live telemetry is now a
            // continuous rolling window. Flush safely and let timestamp pruning
