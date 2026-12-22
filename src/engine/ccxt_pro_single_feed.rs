@@ -150,7 +150,6 @@ macro_rules! ccxt_single_symbol_stream {
 }
 
 ccxt_single_symbol_stream!(stream_bingx, ccxt_pro::Bingx, "bingx");
-ccxt_single_symbol_stream!(stream_bitfinex, ccxt_pro::Bitfinex, "bitfinex");
 ccxt_single_symbol_stream!(stream_bitrue, ccxt_pro::Bitrue, "bitrue");
 ccxt_single_symbol_stream!(stream_bitvavo, ccxt_pro::Bitvavo, "bitvavo");
 ccxt_single_symbol_stream!(stream_lbank, ccxt_pro::Lbank, "lbank");
