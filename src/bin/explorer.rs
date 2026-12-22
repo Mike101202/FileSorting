@@ -9,7 +9,7 @@ use tokio::{io::{AsyncReadExt, AsyncSeekExt}, sync::Mutex};
 #[derive(Clone)] struct App { inner: Arc<Mutex<Runtime>> }
 struct Runtime {
     explorer: Explorer, venues: BTreeSet<String>, pairs: BTreeSet<PairKey>,
-    interval_ms: i64, cutoff: Decimal, scoreboard_path: PathBuf, available_venues: BTreeSet<String>,
+    interval_ms: i64, cutoff: Decimal, max_book_age_ms: i64, scoreboard_path: PathBuf, available_venues: BTreeSet<String>,
     available_pairs: BTreeSet<PairKey>, latest_books: BTreeMap<(PairKey,String), MarketObservation>,
     last_book_by_venue: BTreeMap<String,i64>, feed_health: BTreeMap<String,serde_json::Value>, latest_gap: Option<GapView>, path: PathBuf, health_path: PathBuf, partial: Vec<u8>,
 }
