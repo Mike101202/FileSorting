@@ -79,6 +79,22 @@ fn retain_jsonl_window(file: &mut std::fs::File, key: &str, cutoff_ms: i64) -> R
  Ok(before.saturating_sub(retained.len() as u64))
 }
 
+// Publish a generation change after the rolling-window rewrite completes. The
+// engine bridge uses this sidecar to detect truncate-and-regrow races that a
+// file-length check alone cannot detect.
+fn advance_book_stream_generation(output_root: &PathBuf) -> Result<()> {
+    let generation_path = output_root.join("live_books.generation");
+    let current = std::fs::read_to_string(&generation_path)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let next = current.saturating_add(1);
+    let temporary_path = output_root.join("live_books.generation.tmp");
+    std::fs::write(&temporary_path, next.to_string())?;
+    std::fs::rename(temporary_path, generation_path)?;
+    Ok(())
+}
+
 fn flush_pending(
     journal: &mut EventJournal,
     books: &mut std::fs::File,
@@ -285,6 +301,10 @@ async fn main() -> Result<()> {
           
            let cutoff = chrono::Utc::now().timestamp_millis().saturating_sub(60_000);
            let _removed_books = retain_jsonl_window(&mut books, "received_at_ms", cutoff)?;
+           // Signal the engine bridge after the rewrite. File length alone is
+           // insufficient: the rolling file may regrow past the reader offset
+           // before the reader gets a chance to observe the truncation.
+           advance_book_stream_generation(&output_root)?;
            let _removed_health = retain_jsonl_window(&mut health, "captured_at_ms", cutoff)?;
            let _removed_events = journal.retain_since(cutoff)?;
 
