@@ -312,8 +312,8 @@ async fn main() -> Result<()> {
            let dynamic_window_limit = catalogue_budget.max(
                observed_window_bytes.saturating_mul(3).saturating_div(2)
            );
-           if observed_window_bytes > dynamic_window_limit {
-               eprintln!("60-second feed window exceeded calculated budget: {observed_window_bytes} bytes > {dynamic_window_limit} bytes (markets={market_count}, coins={coin_count}).");
+           if observed_window_bytes > catalogue_budget {
+               eprintln!("Adaptive 60-second feed budget increased to {dynamic_window_limit} bytes from the catalogue estimate {catalogue_budget} bytes (markets={market_count}, coins={coin_count}; observed window={observed_window_bytes} bytes).");
            }
 let now=chrono::Utc::now().timestamp_millis();
           for (venue,s) in &mut status{
