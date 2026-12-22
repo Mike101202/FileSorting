@@ -79,6 +79,8 @@ impl Explorer {
         self.interval_winners.clear();
         self.interval_started_ms = None;
     }
+    /// Clear cumulative scores without changing the active interval.
+    pub fn clear_scoreboard(&mut self) { self.scoreboard.clear(); }
     /// Restore a previously persisted cumulative scoreboard.
     pub fn restore_scoreboard(&mut self, rows: Vec<PairScore>) {
         self.scoreboard.clear();
