@@ -61,7 +61,22 @@ async function refresh(){
   showRows("direct",s.opportunities.direct);showRows("cycles",s.opportunities.cycles);showRows("multi",s.opportunities.multi_venue);$("catalogue").textContent=s.catalogue_log||"No catalogue run yet.";$("log").textContent=s.engine_log||"No engine log yet.";if($("collector"))$("collector").textContent=s.collector_log||"No collector log yet.";
  }catch(e){$("state").textContent="Control server error";$("message").textContent=e.message}
 }
-$("start").onclick=async()=>{try{$("message").textContent=(await request("/api/start","POST")).message;await refresh()}catch(e){$("message").textContent=e.message}};
+$("start").onclick=async()=>{
+ const button=$("start"),frame=document.querySelector('iframe[title="Exchange and coin setup"]');
+ button.disabled=true;
+ try{
+  $("message").textContent="Saving current setup selections…";
+  const save=frame?.contentWindow?.saveSettings;
+  if(typeof save!=="function")throw Error("Setup panel is not ready. Wait for it to load, then try again.");
+  const saved=await save();
+  if(!saved)throw Error("Setup was not saved. System has not been started.");
+  $("message").textContent="Setup saved. Starting system…";
+  const result=await request("/api/start","POST");
+  $("message").textContent=result.message;
+  await refresh();
+ }catch(e){$("message").textContent=e.message}
+ finally{button.disabled=false}
+};
 $("stop").onclick=async()=>{try{$("message").textContent=(await request("/api/stop","POST")).message;await refresh()}catch(e){$("message").textContent=e.message}};
 $("refresh").onclick=refresh;
 refresh();setInterval(refresh,2000);
