@@ -662,7 +662,7 @@ async fn main() -> Result<()> {
         .filter(|s| successful_ids.contains(s.id))
         .map(|s| display_name(s.id))
         .chain(CCXT_SOURCES.iter()
-            .filter(|(id, _)| successful_ids.contains(**id))
+            .filter(|(id, _)| successful_ids.contains(*id))
             .map(|(_, name)| *name))
         .collect();
     for name in selected_names {
