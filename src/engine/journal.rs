@@ -78,6 +78,16 @@ impl EventJournal {
             buffer.push(b'\n');
         }
         if !buffer.is_empty() {
+            // These journals are rolling runtime telemetry, not permanent trade
+            // history. Enforce a hard disk bound even if interval cleanup fails.
+            const MAX_JOURNAL_BYTES: u64 = 256 * 1024 * 1024;
+            if self.file.metadata()?.len().saturating_add(buffer.len() as u64) > MAX_JOURNAL_BYTES {
+                self.clear()?;
+            }
+            // A single oversized batch must not defeat the cap.
+            if buffer.len() as u64 > MAX_JOURNAL_BYTES {
+                anyhow::bail!("journal batch exceeds the 256 MiB safety limit");
+            }
             self.file.write_all(&buffer)?;
             self.file.flush()?;
         }
