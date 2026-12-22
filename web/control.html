@@ -74,8 +74,7 @@ $("start").onclick=async()=>{
   const result=await request("/api/start","POST");
   $("message").textContent=result.message;
   await refresh();
- }catch(e){$("message").textContent=e.message}
- finally{button.disabled=false}
+ }catch(e){$("message").textContent=e.message;await refresh()}
 };
 $("stop").onclick=async()=>{try{$("message").textContent=(await request("/api/stop","POST")).message;await refresh()}catch(e){$("message").textContent=e.message}};
 $("refresh").onclick=refresh;
