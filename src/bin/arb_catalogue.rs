@@ -520,8 +520,25 @@ async fn main() -> Result<()> {
                 );
             }
             Err(e) => {
-                failures.push(json!({"exchange":source.id,"error":e.to_string()}));
-                eprintln!("CATALOGUE_FAIL exchange={} error={e:#}", source.id);
+                // A transient public API failure must not discard a previously
+                // validated catalogue. Reuse the last-good snapshot and make its
+                // age/status explicit in the download report.
+                let path = dir.join(source.file);
+                let cached = fs::read(&path).ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .and_then(|body| rows(&body, source.shape).ok().map(|items| (body, items.len())))
+                    .filter(|(_, count)| *count > 0);
+                if let Some((_, count)) = cached {
+                    successes.push(json!({
+                        "exchange":source.id,"file":source.file,"markets":count,"pages":0,
+                        "pagination_complete":true,"cached_last_good":true,
+                        "refresh_error":e.to_string()
+                    }));
+                    eprintln!("CATALOGUE_STALE_FALLBACK exchange={} markets={} error={e:#}", source.id, count);
+                } else {
+                    failures.push(json!({"exchange":source.id,"error":e.to_string()}));
+                    eprintln!("CATALOGUE_FAIL exchange={} error={e:#}", source.id);
+                }
             }
         }
     }
@@ -547,8 +564,24 @@ async fn main() -> Result<()> {
                 println!("CATALOGUE_OK exchange={} markets={} source=ccxt-rust", id, count);
             }
             Err(e) => {
-                failures.push(json!({"exchange":id,"error":e.to_string()}));
-                eprintln!("CATALOGUE_FAIL exchange={} error={e:#}", id);
+                // CCXT can fail during ancillary currency/network discovery even
+                // when a usable market snapshot was saved on an earlier run.
+                let path = dir.join(&file);
+                let cached_count = fs::read(&path).ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .and_then(|body| body.get("markets").and_then(Value::as_array).map(Vec::len))
+                    .filter(|count| *count > 0);
+                if let Some(count) = cached_count {
+                    successes.push(json!({
+                        "exchange":id,"file":file,"markets":count,"pages":0,
+                        "pagination_complete":true,"catalogue_source":"ccxt-rust",
+                        "cached_last_good":true,"refresh_error":e.to_string()
+                    }));
+                    eprintln!("CATALOGUE_STALE_FALLBACK exchange={} markets={} error={e:#}", id, count);
+                } else {
+                    failures.push(json!({"exchange":id,"error":e.to_string()}));
+                    eprintln!("CATALOGUE_FAIL exchange={} error={e:#}", id);
+                }
             }
         }
     }
