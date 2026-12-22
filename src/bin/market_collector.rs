@@ -14,7 +14,7 @@ use serde::Serialize;
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
-    io::Write,
+    io::{Seek, Write},
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
