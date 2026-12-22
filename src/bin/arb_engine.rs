@@ -2603,17 +2603,8 @@ async fn main() -> Result<()> {
 
     let mut last_journal_prune = std::time::Instant::now();
     while let Some(first) = rx.recv().await {
-        // The collector signals only after its own interval files are truncated.
-        // This process owns market_events.jsonl, so clear it through EventJournal.
-        let interval_reset = root.join("data/explorer_interval_reset.collector_done");
-        if interval_reset.exists() {
-            journal.clear()?;
-            if let Err(error) = fs::remove_file(&interval_reset) {
-                eprintln!("Could not remove Explorer interval completion marker: {error}");
-            } else {
-                eprintln!("Explorer interval elapsed: cleared market_events.jsonl; cumulative Explorer scoreboard is retained.");
-            }
-        }
+        // The market journal is a continuous 60-second rolling window.
+        // It is pruned by receive timestamp after each ten seconds of activity.
         // Drain the already-queued burst before writing. Timestamps are captured
         // as each event is dequeued, so batching removes per-event disk flushes
         // without adding an artificial wait to feed-latency measurements.
