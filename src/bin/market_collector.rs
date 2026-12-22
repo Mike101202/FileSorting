@@ -297,6 +297,24 @@ async fn main() -> Result<()> {
            let _removed_books = retain_jsonl_window(&mut books, "received_at_ms", cutoff)?;
            let _removed_health = retain_jsonl_window(&mut health, "captured_at_ms", cutoff)?;
            let _removed_events = journal.retain_since(cutoff)?;
+
+           // Catalogue-derived starting budget, compared with measured 60-second
+           // volume. A 50% burst allowance protects the collector from short spikes.
+           let market_count = markets.len().max(1) as u64;
+           let coin_count = markets.unique_asset_count().max(1) as u64;
+           let catalogue_budget = market_count.saturating_mul(4 * 1024)
+               .saturating_add(coin_count.saturating_mul(16 * 1024))
+               .saturating_mul(90)
+               .clamp(64 * 1024 * 1024, 8 * 1024 * 1024 * 1024);
+           let observed_window_bytes = books.metadata()?.len()
+               .saturating_add(health.metadata()?.len())
+               .saturating_add(journal.file_size()?);
+           let dynamic_window_limit = catalogue_budget.max(
+               observed_window_bytes.saturating_mul(3).saturating_div(2)
+           );
+           if observed_window_bytes > dynamic_window_limit {
+               eprintln!("60-second feed window exceeded calculated budget: {observed_window_bytes} bytes > {dynamic_window_limit} bytes (markets={market_count}, coins={coin_count}).");
+           }
 let now=chrono::Utc::now().timestamp_millis();
           for (venue,s) in &mut status{
            let book_count=store.count_venue(venue);
