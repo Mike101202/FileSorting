@@ -191,24 +191,11 @@ async fn main() -> Result<()> {
           let reset_marker = output_root.join("explorer_interval_reset");
           let forced_reset_marker = output_root.join("explorer_forced_reset");
           if reset_marker.exists() {
+           // Explorer intervals are 60 seconds, but live telemetry is now a
+           // continuous rolling window. Flush safely and let timestamp pruning
+           // retire old rows instead of wiping the files at every interval.
            flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
-           match journal.clear()
-            .and_then(|_| books.set_len(0).map_err(anyhow::Error::from))
-            .and_then(|_| books.seek(std::io::SeekFrom::Start(0)).map_err(anyhow::Error::from))
-            .and_then(|_| health.set_len(0).map_err(anyhow::Error::from))
-            .and_then(|_| health.seek(std::io::SeekFrom::Start(0)).map_err(anyhow::Error::from)) {
-             Ok(()) => {
-              let _ = books.flush();
-              let _ = health.flush();
-              // Leave a completion signal for arb_engine: it owns the separate
-              // market_events.jsonl journal and must clear it using its open handle.
-              let done_marker = output_root.join("explorer_interval_reset.collector_done");
-              std::fs::write(&done_marker, b"collector_done\\n")?;
-              println!("Explorer interval elapsed: cleared the live feed interval; cumulative Explorer scoreboard is retained.");
-              let _ = std::fs::remove_file(&reset_marker);
-             }
-             Err(error) => eprintln!("Explorer interval cleanup failed: {error}"),
-            }
+           let _ = std::fs::remove_file(&reset_marker);
           }
           #[cfg(unix)]
           if SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
