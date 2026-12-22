@@ -71,9 +71,9 @@ fn retain_jsonl_window(file: &mut std::fs::File, key: &str, cutoff_ms: i64) -> R
  file.flush()?; let mut reader=file.try_clone()?; reader.seek(SeekFrom::Start(0))?;
  let mut input=Vec::new(); reader.read_to_end(&mut input)?; let before=input.len() as u64;
  let mut retained=Vec::with_capacity(input.len());
- for line in input.split(|byte| *byte==b'\\n') { if line.is_empty(){continue;}
+ for line in input.split(|byte| *byte==b'\n') { if line.is_empty(){continue;}
   let recent=serde_json::from_slice::<serde_json::Value>(line).ok().and_then(|row|row.get(key).and_then(serde_json::Value::as_i64)).is_some_and(|t|t>=cutoff_ms);
-  if recent {retained.extend_from_slice(line);retained.push(b'\\n');}
+  if recent {retained.extend_from_slice(line);retained.push(b'\n');}
  }
  file.set_len(0)?;file.seek(SeekFrom::Start(0))?;file.write_all(&retained)?;file.flush()?;
  Ok(before.saturating_sub(retained.len() as u64))
