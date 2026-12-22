@@ -61,7 +61,8 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
  next.restore_scoreboard(previous_scores);r.explorer=next;StatusCode::NO_CONTENT
 }
 fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
- r.latest_books.retain(|(p,_),o|p!=pair||now.saturating_sub(o.received_at_ms)<=r.max_book_age_ms);
+ let max_book_age_ms=r.max_book_age_ms;
+ r.latest_books.retain(|(p,_),o|p!=pair||now.saturating_sub(o.received_at_ms)<=max_book_age_ms);
  let rows:Vec<&MarketObservation>=r.latest_books.iter().filter_map(|((p,v),o)|if p==pair&&(r.venues.is_empty()||r.venues.contains(v))&&(r.pairs.is_empty()||r.pairs.contains(p)){Some(o)}else{None}).collect();
  let mut best:Option<(&MarketObservation,&MarketObservation,Decimal)>=None;
  for bid in &rows{for ask in &rows{if bid.venue==ask.venue||bid.bid<=ask.ask{continue}
