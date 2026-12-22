@@ -4,7 +4,7 @@
 //! These snapshots are monitoring/research data, not low-latency execution data.
 use crate::engine::{
     assets::AssetRegistry,
-    feed::{acquire_market_bootstrap, AdapterFault, MarketEvent},
+    feed::{AdapterFault, MarketEvent},
     market_registry::MarketSubscription,
     Book, BookHealth, Level, MarketKey,
 };
