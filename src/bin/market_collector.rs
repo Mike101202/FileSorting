@@ -304,9 +304,10 @@ async fn main() -> Result<()> {
            // Signal the engine bridge after the rewrite. File length alone is
            // insufficient: the rolling file may regrow past the reader offset
            // before the reader gets a chance to observe the truncation.
-           advance_book_stream_generation(&output_root)?;
            let _removed_health = retain_jsonl_window(&mut health, "captured_at_ms", cutoff)?;
            let _removed_events = journal.retain_since(cutoff)?;
+           // Publish only after all rolling files for this cycle have been rewritten.
+           advance_book_stream_generation(&output_root)?;
 
            // Catalogue-derived starting budget, compared with measured 60-second
            // volume. A 50% burst allowance protects the collector from short spikes.
