@@ -96,20 +96,32 @@ fn launch_collector_book_reader(
         .with_context(|| format!("open collector book stream {}", path.display()))?;
     file.seek(SeekFrom::End(0))
         .with_context(|| format!("seek collector book stream {}", path.display()))?;
+    let generation_path = path.with_file_name("live_books.generation");
+    let initial_generation = fs::read_to_string(&generation_path)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
     Ok(std::thread::spawn(move || {
         let mut reader = BufReader::new(file);
         let mut pending = String::new();
+        let mut generation = initial_generation;
         loop {
-            // The collector truncates this stream at Explorer interval boundaries.
-            // Detect that reset even if the file has already started growing again.
+            // The collector rewrites this rolling file periodically. A
+            // generation sidecar detects truncate-and-regrow races where the
+            // new file is already longer than our old read position.
+            let current_generation = fs::read_to_string(&generation_path)
+                .ok()
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .unwrap_or(generation);
             let position = reader.stream_position().unwrap_or(0);
             let length = reader.get_ref().metadata().map(|m| m.len()).unwrap_or(position);
-            if length < position {
+            if current_generation != generation || length < position {
                 pending.clear();
                 if reader.seek(SeekFrom::Start(0)).is_err() {
                     std::thread::sleep(Duration::from_millis(100));
                     continue;
                 }
+                generation = current_generation;
             }
             let mut chunk = String::new();
             match reader.read_line(&mut chunk) {
@@ -118,7 +130,7 @@ fn launch_collector_book_reader(
                     pending.push_str(&chunk);
                     // The collector writes JSON and its trailing newline in
                     // separate calls. Never discard a record read mid-write.
-                    if !pending.ends_with('\n') {
+                    if !pending.ends_with('\\n') {
                         if pending.len() > 8 * 1024 * 1024 {
                             eprintln!("Collector book bridge discarded an oversized unterminated record");
                             pending.clear();
