@@ -243,7 +243,9 @@ The registry workflow therefore distinguishes:
 - chain/network information;
 - verified identities and entries requiring review.
 
-Automatic cross-venue token verification is conservative: it requires matching chain and exact contract-address evidence that is unambiguous for the relevant venue assets and appears on at least two exchanges. A symbol or name match alone is not sufficient. Kraken legacy aliases are handled explicitly rather than by blindly stripping prefixes.
+Automatic cross-venue token verification is conservative: it requires matching chain and exact contract-address evidence that is unambiguous for the relevant venue assets and appears on at least two exchanges. Native assets and major stablecoins that do not have contract addresses can also be verified against a small curated reference, but only when BOTH the exchange-native code and the exchange-supplied full name match. Ticker-only matches, external ticker search results, and wrapped/bridged variants are not promoted into the underlying asset identity. Kraken legacy aliases are handled explicitly rather than by blindly stripping prefixes.
+
+The catalogue collector also stores CCXT currency metadata (where the venue exposes it), including exchange-supplied names and raw network/contract fields. Currency metadata collection is supplementary: an unavailable currency endpoint does not invalidate a successfully collected market catalogue. Check the asset metadata audit and unresolved review queue to see which venues supplied usable definitions.
 
 Review these generated files after catalogue collection:
 
@@ -370,6 +372,13 @@ Optional environment settings referenced by the code include:
 Additional exchange credentials and optional settings are described in the example account configuration and source. Environment-variable defaults and venue-specific names should be checked against the current code before deployment.
 
 ## Testing and diagnostics
+
+Run the curated asset identity regression tests with:
+
+```sh
+python3 tests/test_asset_identity_names.py
+```
+
 
 Compile all binaries:
 

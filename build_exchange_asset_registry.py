@@ -128,6 +128,53 @@ def normalise_contract(value):
         return value.lower()
     return value
 
+# Curated identity references for widely used native assets and major stablecoins.
+# A venue record is accepted only when BOTH its exchange-native code and its
+# exchange-supplied full name match this reference. Ticker equality alone never
+# verifies an asset. Wrapped/bridged variants (WBTC, WETH, etc.) remain separate.
+CURATED_ASSET_NAMES = {
+    "BTC": ("native", {"bitcoin"}),
+    "ETH": ("native", {"ethereum"}),
+    "DOGE": ("native", {"dogecoin"}),
+    "LTC": ("native", {"litecoin"}),
+    "ADA": ("native", {"cardano"}),
+    "SOL": ("native", {"solana"}),
+    "XRP": ("native", {"ripple", "xrpledger"}),
+    "USDT": ("stablecoin", {"tether", "tetherusd", "tetherus", "tetherusdt"}),
+    "USDC": ("stablecoin", {"usdcoin", "usdcoinethereum"}),
+    "DAI": ("stablecoin", {"daistablecoin"}),
+    "USDE": ("stablecoin", {"ethenausde"}),
+    "FDUSD": ("stablecoin", {"firstdigitalusd"}),
+    "TUSD": ("stablecoin", {"trueusd"}),
+    "USDP": ("stablecoin", {"paxdollar"}),
+    "PYUSD": ("stablecoin", {"paypalusd"}),
+    "EURC": ("stablecoin", {"eurocoin"}),
+    "USDS": ("stablecoin", {"skydollar", "skydollarusds"}),
+}
+
+def curated_name_identity(code, exchange_name):
+    """Return a curated identity only for exact code + exchange-name evidence."""
+    code = str(code or "").strip().upper()
+    name_key = re.sub(r"[^a-z0-9]", "", str(exchange_name or "").lower())
+    reference = CURATED_ASSET_NAMES.get(code)
+    if not reference or not name_key:
+        return None
+    asset_class, accepted_names = reference
+    if name_key not in accepted_names:
+        return None
+    return {
+        "canonical_asset_id": f"{asset_class}:{code.lower()}",
+        "canonical_asset": code,
+        "asset_class": asset_class,
+        "unit_scale": "1",
+        "contract_address": None,
+        "chain": None,
+        "identity_evidence": (
+            f"curated {asset_class} reference: exact exchange-native code "
+            f"{code} and exchange-supplied name {exchange_name!r}"
+        ),
+    }
+
 def load_overrides():
     overrides = {}
     for row in read_jsonl(OVERRIDES):
@@ -290,6 +337,16 @@ def main():
         if identity:
             defaults.update(identity)
             verified = True
+
+        # Native assets and major stablecoins often have no contract address.
+        # Accept only an exact curated code + exchange-supplied-name match;
+        # do not promote a ticker-only match or an external ticker search result.
+        if not verified:
+            name_identity = curated_name_identity(code, exchange_name)
+            if name_identity:
+                defaults.update(name_identity)
+                verified = True
+
         if (venue, code) in overrides:
             defaults.update(overrides[(venue, code)])
             verified = True
@@ -352,6 +409,7 @@ def main():
         "verified_records": sum(1 for row in records if row["identity_verified"]),
         "unresolved_records": len(unresolved),
         "contract_verified_records": sum(1 for row in records if str(row["canonical_asset_id"] or "").startswith("contract:")),
+        "curated_name_verified_records": sum(1 for row in records if str(row["identity_evidence"] or "").startswith("curated ")),
         "curated_override_records_including_kraken_aliases": len(overrides),
         "asset_metadata_source": str(asset_file) if asset_file else None,
         "network_metadata_source": str(network_file) if network_file else None,

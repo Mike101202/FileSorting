@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::{
+    collections::VecDeque,
     env,
     fs::{self, OpenOptions},
     io::{Read, Write},
@@ -15,6 +16,112 @@ use std::{
 const PAGE: &str = include_str!("../../web/control.html");
 const SETUP_PAGE: &str = include_str!("../../web/setup.html");
 
+struct NetworkStatus {
+    target: String,
+    samples: VecDeque<Option<f64>>,
+    last_rtt_ms: Option<f64>,
+    last_probe_epoch: Option<u64>,
+    last_success_epoch: Option<u64>,
+    consecutive_failures: u64,
+    outage_started_epoch: Option<u64>,
+    last_error: Option<String>,
+}
+
+impl NetworkStatus {
+    fn new(target: String) -> Self {
+        Self { target, samples: VecDeque::with_capacity(60), last_rtt_ms: None,
+            last_probe_epoch: None, last_success_epoch: None, consecutive_failures: 0,
+            outage_started_epoch: None, last_error: None }
+    }
+
+    fn record(&mut self, result: std::result::Result<f64, String>) {
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default().as_secs();
+        self.last_probe_epoch = Some(now);
+        match result {
+            Ok(ms) => {
+                self.last_rtt_ms = Some(ms);
+                self.last_success_epoch = Some(now);
+                self.consecutive_failures = 0;
+                self.outage_started_epoch = None;
+                self.last_error = None;
+                self.samples.push_back(Some(ms));
+            }
+            Err(error) => {
+                self.consecutive_failures += 1;
+                if self.outage_started_epoch.is_none() { self.outage_started_epoch = Some(now); }
+                self.last_error = Some(error);
+                self.samples.push_back(None);
+            }
+        }
+        while self.samples.len() > 60 { self.samples.pop_front(); }
+    }
+
+    fn json(&self) -> serde_json::Value {
+        let mut successful: Vec<f64> = self.samples.iter().filter_map(|v| *v).collect();
+        successful.sort_by(|a, b| a.total_cmp(b));
+        let avg = if successful.is_empty() { None } else {
+            Some(successful.iter().sum::<f64>() / successful.len() as f64)
+        };
+        let min = successful.first().copied();
+        let max = successful.last().copied();
+        let failures = self.samples.iter().filter(|v| v.is_none()).count();
+        let loss = if self.samples.is_empty() { 0.0 } else {
+            failures as f64 * 100.0 / self.samples.len() as f64
+        };
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default().as_secs();
+        json!({
+            "target": self.target,
+            "state": if self.last_probe_epoch.is_none() { "starting" } else if self.consecutive_failures == 0 { "online" } else { "offline" },
+            "last_rtt_ms": self.last_rtt_ms,
+            "average_rtt_ms": avg,
+            "min_rtt_ms": min,
+            "max_rtt_ms": max,
+            "packet_loss_pct": loss,
+            "samples": self.samples.len(),
+            "consecutive_failures": self.consecutive_failures,
+            "outage_seconds": self.outage_started_epoch.map(|start| now.saturating_sub(start)),
+            "last_probe_epoch": self.last_probe_epoch,
+            "last_success_epoch": self.last_success_epoch,
+            "last_error": self.last_error
+        })
+    }
+}
+
+fn ping_once(target: &str) -> std::result::Result<f64, String> {
+    let output = Command::new("ping")
+        .args(["-n", "-c", "1", "-W", "2", target])
+        .output()
+        .map_err(|e| format!("could not run ping: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(if stderr.trim().is_empty() { "no ping reply".into() } else { stderr.trim().to_string() });
+    }
+    for token in stdout.split_whitespace() {
+        if let Some(value) = token.strip_prefix("time=") {
+            if let Ok(ms) = value.trim_end_matches("ms").parse::<f64>() { return Ok(ms); }
+        }
+        if let Some(value) = token.strip_prefix("time<") {
+            if let Ok(ms) = value.trim_end_matches("ms").parse::<f64>() { return Ok(ms / 2.0); }
+        }
+    }
+    Err("ping succeeded but RTT was not present in output".into())
+}
+
+fn start_network_monitor(status: Arc<Mutex<NetworkStatus>>) {
+    thread::spawn(move || loop {
+        let target = match status.lock() {
+            Ok(state) => state.target.clone(),
+            Err(_) => return,
+        };
+        let result = ping_once(&target);
+        if let Ok(mut state) = status.lock() { state.record(result); } else { return; }
+        thread::sleep(Duration::from_secs(5));
+    });
+}
+
 struct Controller {
     root: PathBuf,
     engine: Option<Child>,
@@ -23,6 +130,7 @@ struct Controller {
     configure: Option<Child>,
     started_at: Option<SystemTime>,
     last_exit: Option<String>,
+    network: Arc<Mutex<NetworkStatus>>,
 }
 
 fn executable(name: &str) -> Result<PathBuf> {
@@ -195,11 +303,13 @@ impl Controller {
         let direct = tail_jsonl(&self.root.join("data/opportunities/direct.jsonl"), 30);
         let cycles = tail_jsonl(&self.root.join("data/opportunities/cycles.jsonl"), 30);
         let multi_venue = tail_jsonl(&self.root.join("data/opportunities/multi_venue.jsonl"), 30);
+        let network = self.network.lock().map_err(|_| anyhow::anyhow!("network monitor lock poisoned"))?.json();
         Ok(json!({
             "running": engine || collector || explorer, "fully_running": engine && collector && explorer,
             "engine_running": engine, "collector_running": collector, "explorer_running": explorer,
             "pid": pid, "uptime_seconds": if engine { uptime_seconds } else { None },
             "last_exit": self.last_exit.clone(), "root": self.root.display().to_string(),
+            "network": network,
             "catalogue_log": tail_text(&self.root.join("data/logs/arb_catalogue.log"), 8000),
             "engine_log": tail_text(&self.root.join("data/logs/arb_engine.log"), 12000),
             "collector_log": tail_text(&self.root.join("data/logs/market_collector.log"), 8000),
@@ -300,7 +410,10 @@ fn main() -> Result<()> {
     let address=env::var("ARB_CONTROL_BIND").unwrap_or_else(|_|"127.0.0.1:8766".into());
     if !address.starts_with("127.0.0.1:") && !address.starts_with("[::1]:") { anyhow::bail!("control server must bind to localhost; refusing {address}"); }
     let listener=TcpListener::bind(&address).with_context(||format!("bind control page at {address}"))?;
-    let mut controller=Controller{root:root.clone(),engine:None,collector:None,explorer:None,configure:None,started_at:None,last_exit:None};
+    let ping_target=env::var("ARB_PING_TARGET").unwrap_or_else(|_| "8.8.8.8".into());
+    let network=Arc::new(Mutex::new(NetworkStatus::new(ping_target)));
+    start_network_monitor(Arc::clone(&network));
+    let mut controller=Controller{root:root.clone(),engine:None,collector:None,explorer:None,configure:None,started_at:None,last_exit:None,network};
     // The configuration page is a companion service started by this one command.
     controller.configure=Some(spawn_logged(&root,"arb_configure",&[],"arb_configure.log",&[("ARB_CONFIG_ROOT",root.to_string_lossy().as_ref())])?);
     let controller=Arc::new(Mutex::new(controller));

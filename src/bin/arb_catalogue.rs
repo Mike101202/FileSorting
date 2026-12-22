@@ -143,10 +143,23 @@ macro_rules! ccxt_catalogue_loader {
             if markets.is_empty() {
                 bail!("{} CCXT returned no spot markets", $venue);
             }
+            // CCXT loads currencies alongside markets when the venue exposes
+            // public currency metadata. Preserve the exchange-supplied name,
+            // native id, and raw network/contract fields for identity review.
+            let currencies: Vec<Value> = exchange.currencies().iter()
+                .map(|currency| json!({
+                    "id": currency.id,
+                    "code": currency.code,
+                    "name": currency.name,
+                    "active": currency.active,
+                    "raw_record": Value::from(&currency.raw)
+                }))
+                .collect();
             Ok(json!({
                 "source": "ccxt-rust",
                 "exchange": $venue,
-                "markets": markets
+                "markets": markets,
+                "currencies": currencies
             }))
         }
     };
@@ -173,6 +186,60 @@ const CCXT_SOURCES: &[(&str, &str)] = &[
     ("toobit", "Toobit"),
     ("upbit", "Upbit"),
     ("whitebit", "WhiteBIT"),
+];
+
+// Supplement the ten CCXT market-catalogue venues with currency metadata
+// for the exchanges whose market catalogues use native public REST endpoints.
+macro_rules! ccxt_currency_loader {
+    ($function:ident, $exchange:ty, $venue:literal) => {
+        async fn $function() -> Result<Vec<Value>> {
+            let mut exchange = <$exchange>::new(None);
+            exchange.load_markets(false, ()).await
+                .with_context(|| format!("{} CCXT currency bootstrap failed", $venue))?;
+            Ok(exchange.currencies().iter().map(|currency| json!({
+                "id": currency.id,
+                "code": currency.code,
+                "name": currency.name,
+                "active": currency.active,
+                "raw_record": Value::from(&currency.raw)
+            })).collect())
+        }
+    };
+}
+ccxt_currency_loader!(currencies_binance, ccxt::Binance, "binance");
+ccxt_currency_loader!(currencies_bybit, ccxt::Bybit, "bybit");
+ccxt_currency_loader!(currencies_bitstamp, ccxt::Bitstamp, "bitstamp");
+ccxt_currency_loader!(currencies_bitget, ccxt::Bitget, "bitget");
+ccxt_currency_loader!(currencies_coinbase, ccxt::Coinbase, "coinbase");
+ccxt_currency_loader!(currencies_okx, ccxt::Okx, "okx");
+ccxt_currency_loader!(currencies_kraken, ccxt::Kraken, "kraken");
+ccxt_currency_loader!(currencies_mexc, ccxt::Mexc, "mexc");
+ccxt_currency_loader!(currencies_gate, ccxt::Gate, "gate");
+ccxt_currency_loader!(currencies_kucoin, ccxt::Kucoin, "kucoin");
+ccxt_currency_loader!(currencies_cryptocom, ccxt::Cryptocom, "cryptocom");
+ccxt_currency_loader!(currencies_btcmarkets, ccxt::Btcmarkets, "btcmarkets");
+
+async fn fetch_ccxt_currencies(id: &str) -> Result<Vec<Value>> {
+    match id {
+        "binance" => currencies_binance().await,
+        "bybit" => currencies_bybit().await,
+        "bitstamp" => currencies_bitstamp().await,
+        "bitget" => currencies_bitget().await,
+        "coinbase" => currencies_coinbase().await,
+        "okx" => currencies_okx().await,
+        "kraken" => currencies_kraken().await,
+        "mexc" => currencies_mexc().await,
+        "gate" => currencies_gate().await,
+        "kucoin" => currencies_kucoin().await,
+        "cryptocom" => currencies_cryptocom().await,
+        "btcmarkets" => currencies_btcmarkets().await,
+        _ => bail!("unsupported CCXT currency metadata venue: {id}"),
+    }
+}
+
+const CCXT_CURRENCY_SOURCES: &[&str] = &[
+    "binance", "bybit", "bitstamp", "bitget", "coinbase", "okx",
+    "kraken", "mexc", "gate", "kucoin", "cryptocom", "btcmarkets",
 ];
 
 async fn fetch_ccxt_catalogue(id: &str) -> Result<Value> {
@@ -453,8 +520,25 @@ async fn main() -> Result<()> {
                 );
             }
             Err(e) => {
-                failures.push(json!({"exchange":source.id,"error":e.to_string()}));
-                eprintln!("CATALOGUE_FAIL exchange={} error={e:#}", source.id);
+                // A transient public API failure must not discard a previously
+                // validated catalogue. Reuse the last-good snapshot and make its
+                // age/status explicit in the download report.
+                let path = dir.join(source.file);
+                let cached = fs::read(&path).ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .and_then(|body| rows(&body, source.shape).ok().map(|items| (body, items.len())))
+                    .filter(|(_, count)| *count > 0);
+                if let Some((_, count)) = cached {
+                    successes.push(json!({
+                        "exchange":source.id,"file":source.file,"markets":count,"pages":0,
+                        "pagination_complete":true,"cached_last_good":true,
+                        "refresh_error":e.to_string()
+                    }));
+                    eprintln!("CATALOGUE_STALE_FALLBACK exchange={} markets={} error={e:#}", source.id, count);
+                } else {
+                    failures.push(json!({"exchange":source.id,"error":e.to_string()}));
+                    eprintln!("CATALOGUE_FAIL exchange={} error={e:#}", source.id);
+                }
             }
         }
     }
@@ -480,9 +564,45 @@ async fn main() -> Result<()> {
                 println!("CATALOGUE_OK exchange={} markets={} source=ccxt-rust", id, count);
             }
             Err(e) => {
-                failures.push(json!({"exchange":id,"error":e.to_string()}));
-                eprintln!("CATALOGUE_FAIL exchange={} error={e:#}", id);
+                // CCXT can fail during ancillary currency/network discovery even
+                // when a usable market snapshot was saved on an earlier run.
+                let path = dir.join(&file);
+                let cached_count = fs::read(&path).ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .and_then(|body| body.get("markets").and_then(Value::as_array).map(Vec::len))
+                    .filter(|count| *count > 0);
+                if let Some(count) = cached_count {
+                    successes.push(json!({
+                        "exchange":id,"file":file,"markets":count,"pages":0,
+                        "pagination_complete":true,"catalogue_source":"ccxt-rust",
+                        "cached_last_good":true,"refresh_error":e.to_string()
+                    }));
+                    eprintln!("CATALOGUE_STALE_FALLBACK exchange={} markets={} error={e:#}", id, count);
+                } else {
+                    failures.push(json!({"exchange":id,"error":e.to_string()}));
+                    eprintln!("CATALOGUE_FAIL exchange={} error={e:#}", id);
+                }
             }
+        }
+    }
+
+    // Fetch CCXT currency definitions for the twelve supported native-catalogue venues.
+    // This is supplementary metadata: a failure does not invalidate a successful
+    // market catalogue, and the last successful currency snapshot is retained.
+    let currency_dir = dir.clone();
+    for id in CCXT_CURRENCY_SOURCES.iter().filter(|id| selected_source(id, &selected)) {
+        match fetch_ccxt_currencies(id).await {
+            Ok(currencies) if !currencies.is_empty() => {
+                let body = json!({"exchange": id, "source": "ccxt-rust-currencies", "currencies": currencies});
+                let file = format!("{id}_currencies.json");
+                let path = currency_dir.join(&file);
+                let tmp = path.with_extension("json.tmp");
+                fs::write(&tmp, serde_json::to_vec(&body)?)?;
+                fs::rename(tmp, path)?;
+                println!("ASSET_METADATA_OK exchange={} currencies={}", id, body["currencies"].as_array().map(Vec::len).unwrap_or(0));
+            }
+            Ok(_) => eprintln!("ASSET_METADATA_WARN exchange={} reason=no_currency_metadata_returned", id),
+            Err(error) => eprintln!("ASSET_METADATA_WARN exchange={} reason={:#}", id, error),
         }
     }
 
@@ -500,8 +620,22 @@ async fn main() -> Result<()> {
         dir.join("download_report.json"),
         serde_json::to_vec_pretty(&report)?,
     )?;
-    if !report["failures"].as_array().unwrap().is_empty() || !missing.is_empty() {
-        bail!("catalogue collection incomplete; successful snapshots were saved, failed venues retain their last good snapshots. Do not run setup until every selected exchange is collected. See market_catalogues/download_report.json");
+    // A venue with no usable current or cached catalogue must not prevent
+    // every other selected venue from starting. Failed venues remain explicitly
+    // listed in download_report.json and are excluded from this run's validation;
+    // they can be retried on the next catalogue refresh.
+    if successes.is_empty() {
+        bail!("no selected exchange catalogue is available; see market_catalogues/download_report.json");
+    }
+    if !missing.is_empty() {
+        bail!("unsupported selected exchanges: {missing:?}; see market_catalogues/download_report.json");
+    }
+    if !failures.is_empty() {
+        eprintln!(
+            "CATALOGUE_PARTIAL_START available={} unavailable={}; unavailable venues are excluded for this run",
+            successes.len(),
+            failures.len()
+        );
     }
     let status = Command::new("python3")
         .arg(root.join("normalize_markets.py"))
@@ -521,11 +655,14 @@ async fn main() -> Result<()> {
     let normalization_errors = normalization["errors"]
         .as_array()
         .context("normalization report has no errors array")?;
+    let successful_ids: BTreeSet<String> = successes.iter()
+        .filter_map(|entry| entry["exchange"].as_str().map(str::to_owned))
+        .collect();
     let selected_names: Vec<&str> = SOURCES.iter()
-        .filter(|s| selected_source(s.id, &selected))
+        .filter(|s| successful_ids.contains(s.id))
         .map(|s| display_name(s.id))
         .chain(CCXT_SOURCES.iter()
-            .filter(|(id, _)| selected_source(id, &selected))
+            .filter(|(id, _)| successful_ids.contains(*id))
             .map(|(_, name)| *name))
         .collect();
     for name in selected_names {

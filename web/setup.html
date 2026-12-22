@@ -7,6 +7,7 @@
 :root{color-scheme:light dark;font:16px system-ui,sans-serif}body{max-width:1050px;margin:32px auto;padding:0 18px}
 h1{margin-bottom:6px}.muted{opacity:.72}.panel{border:1px solid #8886;border-radius:12px;padding:18px;margin:18px 0}
 .toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.save-toolbar{position:sticky;top:0;z-index:20;padding:10px 12px;background:Canvas;border:1px solid #2875c7;border-radius:10px;box-shadow:0 3px 12px #0003}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px}
 label.choice{display:flex;gap:9px;align-items:center;padding:8px;border:1px solid #8885;border-radius:8px}
 input[type=checkbox]{width:18px;height:18px}input[type=text]{padding:9px;min-width:220px;max-width:100%}
@@ -24,6 +25,10 @@ button.secondary{background:transparent;color:inherit}button:disabled{opacity:.5
 <div class="toolbar"><button class="secondary" id="allEx">Select all</button><button class="secondary" id="noneEx">Clear all</button><span id="exchangeCount" class="summary"></span></div>
 <div id="exchanges" class="grid"></div>
 </section>
+<div class="toolbar save-toolbar" role="region" aria-label="Save setup settings">
+<button id="saveTop" type="button">Save Settings</button>
+<span class="muted">Save your exchange and asset selections before starting the engine.</span>
+</div>
 <section class="panel">
 <h2>2. Crypto assets</h2>
 <p class="muted">Select the assets you want to monitor. A market can be included when either its base or quote asset is selected. Fiat-quoted markets are excluded by the current setup filter.</p>
@@ -40,7 +45,7 @@ button.secondary{background:transparent;color:inherit}button:disabled{opacity:.5
 <section class="panel">
 <h2>4. Save and continue</h2>
 <p class="muted">Saving updates config/setup.json. It does not start trading or enable order placement.</p>
-<button id="save">Save selections</button>
+<button id="save">Save Settings</button>
 <div id="status" role="status"></div>
 </section>
 <script>
@@ -88,7 +93,7 @@ async function load(){
   document.getElementById("status").textContent="Could not load saved selections; showing defaults. "+e.message;
  }
 }
-document.getElementById("save").onclick=async()=>{
+const saveSettings=async()=>{
  const exchanges=checked("exchanges");
  const assets=checked("assets");
  const extra=document.getElementById("customAssets").value.split(",").map(x=>x.trim().toUpperCase()).filter(Boolean);
@@ -103,6 +108,8 @@ document.getElementById("save").onclick=async()=>{
  }catch(e){status.textContent="Could not save: "+e.message}
  finally{button.disabled=false}
 };
+document.getElementById("save").onclick=saveSettings;
+document.getElementById("saveTop").onclick=saveSettings;
 load();
 </script>
 </body></html>

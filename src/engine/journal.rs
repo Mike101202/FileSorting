@@ -61,6 +61,43 @@ impl EventJournal {
         }
         Ok(Self { file })
     }
+    /// Current on-disk size of this live journal.
+    pub fn file_size(&self) -> Result<u64> {
+        Ok(self.file.metadata()?.len())
+    }
+    /// Remove the completed Explorer interval while keeping the journal handle open.
+    pub fn clear(&mut self) -> Result<()> {
+        self.file.set_len(0)?;
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.flush()?;
+        Ok(())
+    }
+
+    /// Retain only records whose receive timestamp falls within the live window.
+    pub fn retain_since(&mut self, cutoff_ms: i64) -> Result<u64> {
+        self.file.flush()?;
+        self.file.seek(SeekFrom::Start(0))?;
+        let mut input = Vec::new();
+        self.file.read_to_end(&mut input)?;
+        let original_len = input.len() as u64;
+        let mut retained = Vec::with_capacity(input.len());
+        for line in input.split(|byte| *byte == b'\n') {
+            if line.is_empty() { continue; }
+            let recent = serde_json::from_slice::<JournalEvent>(line)
+                .ok()
+                .is_some_and(|event| event.received_ts_ms >= cutoff_ms);
+            if recent {
+                retained.extend_from_slice(line);
+                retained.push(b'\n');
+            }
+        }
+        self.file.set_len(0)?;
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(&retained)?;
+        self.file.flush()?;
+        Ok(original_len.saturating_sub(retained.len() as u64))
+    }
+
     pub fn append(&mut self, event: &JournalEvent) -> Result<()> {
         self.append_batch(std::slice::from_ref(event))
     }
@@ -71,6 +108,8 @@ impl EventJournal {
             buffer.push(b'\n');
         }
         if !buffer.is_empty() {
+            // Retention is timestamp-based in the owning collector/engine loop.
+            // Do not clear a whole journal at an arbitrary fixed byte threshold.
             self.file.write_all(&buffer)?;
             self.file.flush()?;
         }
@@ -116,6 +155,43 @@ pub fn replay(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn clear_removes_completed_interval_records_and_allows_new_appends() {
+        let path = std::env::temp_dir().join(format!(
+            "arb-engine-journal-clear-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let event = JournalEvent {
+            schema: 1,
+            event_id: "interval-1".into(),
+            event_type: "snapshot".into(),
+            venue: Some("venue_a".into()),
+            market: Some("BTC/USDT".into()),
+            exchange_ts_ms: Some(100),
+            received_ts_ms: 101,
+            ingest_monotonic_ns: 1,
+            sequence: Some(1),
+            payload: json!({"bids":[["99","1"]]}),
+        };
+        let mut journal = EventJournal::open(&path).unwrap();
+        journal.append(&event).unwrap();
+        journal.clear().unwrap();
+        journal.append(&JournalEvent { event_id: "interval-2".into(), ..event }).unwrap();
+        drop(journal);
+        let mut ids = Vec::new();
+        let count = replay(&path, |row| {
+            ids.push(row.event_id);
+            Ok(())
+        }).unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(ids, vec!["interval-2".to_string()]);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn batch_append_writes_replayable_complete_records() {

@@ -14,7 +14,7 @@ use serde::Serialize;
 use std::{
     collections::BTreeMap,
     fs::OpenOptions,
-    io::Write,
+    io::{Read, Seek, SeekFrom, Write},
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -65,6 +65,53 @@ struct FeedStatus {
     last_fault: Option<String>,
 }
 
+
+
+fn retain_jsonl_window(file: &mut std::fs::File, key: &str, cutoff_ms: i64) -> Result<u64> {
+ file.flush()?; let mut reader=file.try_clone()?; reader.seek(SeekFrom::Start(0))?;
+ let mut input=Vec::new(); reader.read_to_end(&mut input)?; let before=input.len() as u64;
+ let mut retained=Vec::with_capacity(input.len());
+ for line in input.split(|byte| *byte==b'\n') { if line.is_empty(){continue;}
+  let recent=serde_json::from_slice::<serde_json::Value>(line).ok().and_then(|row|row.get(key).and_then(serde_json::Value::as_i64)).is_some_and(|t|t>=cutoff_ms);
+  if recent {retained.extend_from_slice(line);retained.push(b'\n');}
+ }
+ file.set_len(0)?;file.seek(SeekFrom::Start(0))?;file.write_all(&retained)?;file.flush()?;
+ Ok(before.saturating_sub(retained.len() as u64))
+}
+
+// Publish a generation change after the rolling-window rewrite completes. The
+// engine bridge uses this sidecar to detect truncate-and-regrow races that a
+// file-length check alone cannot detect.
+fn advance_book_stream_generation(output_root: &PathBuf) -> Result<()> {
+    let generation_path = output_root.join("live_books.generation");
+    let current = std::fs::read_to_string(&generation_path)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let next = current.saturating_add(1);
+    let temporary_path = output_root.join("live_books.generation.tmp");
+    std::fs::write(&temporary_path, next.to_string())?;
+    std::fs::rename(temporary_path, generation_path)?;
+    Ok(())
+}
+
+fn flush_pending(
+    journal: &mut EventJournal,
+    books: &mut std::fs::File,
+    pending_events: &mut Vec<JournalEvent>,
+    pending_books: &mut Vec<u8>,
+) -> Result<()> {
+    if !pending_events.is_empty() {
+        journal.append_batch(pending_events)?;
+        pending_events.clear();
+    }
+    if !pending_books.is_empty() {
+        books.write_all(pending_books)?;
+        pending_books.clear();
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -100,9 +147,12 @@ async fn main() -> Result<()> {
         .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
         .unwrap_or(false);
     if rest_enabled {
-        eprintln!("REST discovery enabled: ten CCXT venues will poll public order-book snapshots; this is low-frequency discovery data, not execution-grade streaming.");
-        tasks.extend(launch_ccxt_rest_feeds(&assets, tx));
+        eprintln!("REST discovery enabled: ten CCXT venues plus Bitfinex will poll public order-book snapshots; this is low-frequency discovery data, not execution-grade streaming.");
+        tasks.extend(launch_ccxt_rest_feeds(&assets, tx, true));
     } else {
+        // Bitfinex is isolated on REST because its CCXT Pro checksum handler
+        // panics on otherwise recoverable checksum mismatches.
+        tasks.extend(launch_ccxt_rest_feeds(&assets, tx.clone(), false));
         tasks.extend(launch_ccxt_pro_single_symbol_feeds(&markets, &assets, tx));
     }
     let run_for_secs = std::env::var("ARB_RUN_FOR_SECS")
@@ -113,13 +163,17 @@ async fn main() -> Result<()> {
     let mut journal = EventJournal::open(output_root.join("live_events.jsonl"))?;
     let mut books = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(output_root.join("live_books.jsonl"))?;
     let mut health = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(health_dir.join("status.jsonl"))?;
     let mut status: BTreeMap<String, FeedStatus> = BTreeMap::new();
+    let mut pending_events: Vec<JournalEvent> = Vec::with_capacity(256);
+    let mut pending_books: Vec<u8> = Vec::with_capacity(1024 * 1024);
     let mut event_counter: u64 = 0;
     let ingest_started = std::time::Instant::now();
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(10));
@@ -136,6 +190,8 @@ async fn main() -> Result<()> {
     );
     println!("Press Ctrl-C to stop cleanly. Output is monitor-only; no private account keys or order APIs are used.");
     let mut shutdown_poll = tokio::time::interval(Duration::from_millis(200));
+    let mut flush_tick = tokio::time::interval(Duration::from_millis(10));
+    flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     shutdown_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let run_timer = async move {
         if let Some(seconds) = run_for_secs {
@@ -149,6 +205,17 @@ async fn main() -> Result<()> {
     loop {
         tokio::select! {
          _ = shutdown_poll.tick() => {
+          // Explorer requests interval cleanup through a marker file. The collector
+          // owns these files, so it performs the truncation between event writes.
+          let reset_marker = output_root.join("explorer_interval_reset");
+          let forced_reset_marker = output_root.join("explorer_forced_reset");
+          if reset_marker.exists() {
+           // Explorer intervals are 60 seconds, but live telemetry is now a
+           // continuous rolling window. Flush safely and let timestamp pruning
+           // retire old rows instead of wiping the files at every interval.
+           flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
+           let _ = std::fs::remove_file(&reset_marker);
+          }
           #[cfg(unix)]
           if SHUTDOWN_REQUESTED.load(Ordering::Relaxed) {
            shutdown_reason = "SIGINT/SIGTERM";
@@ -158,6 +225,9 @@ async fn main() -> Result<()> {
          _ = &mut run_timer => {
           shutdown_reason = "ARB_RUN_FOR_SECS elapsed";
           break;
+         }
+         _=flush_tick.tick()=>{
+          flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
          }
          event=rx.recv()=>{
           let Some(event)=event else{break;};
@@ -198,9 +268,9 @@ async fn main() -> Result<()> {
           }
           let payload=serde_json::to_value(&event)?;
           event_counter=event_counter.saturating_add(1);
-          journal.append(&JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received,event_counter),
+          pending_events.push(JournalEvent{schema:1,event_id:format!("{}:{}:{}:{}:{}",event_type,venue.as_deref().unwrap_or(""),market.as_deref().unwrap_or(""),received,event_counter),
            event_type:event_type.into(),venue:venue.clone(),market:market.clone(),exchange_ts_ms:exchange_ts,received_ts_ms:received,
-           ingest_monotonic_ns:ingest_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,sequence,payload})?;
+           ingest_monotonic_ns:ingest_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,sequence,payload});
           let result=match event{
            MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid,..}=>{
             let key=book.market.clone();
@@ -217,13 +287,46 @@ async fn main() -> Result<()> {
            MarketEvent::Heartbeat{..}|MarketEvent::Fault{..}=>None,
           };
           if let Some(book)=result{
-           serde_json::to_writer(&mut books,&book)?;
-           books.write_all(b"\n")?;
-           books.flush()?;
+           serde_json::to_writer(&mut pending_books,&book)?;
+           pending_books.push(b'\n');
+          }
+          // Bound the batch and keep Explorer's live feed latency low. Event
+          // order and every accepted event/book are preserved; nothing is dropped.
+          if pending_events.len() >= 256 || pending_books.len() >= 1024 * 1024 {
+           flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
           }
          }
          _=ticker.tick()=>{
-          let now=chrono::Utc::now().timestamp_millis();
+          flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
+          
+           let cutoff = chrono::Utc::now().timestamp_millis().saturating_sub(60_000);
+           let _removed_books = retain_jsonl_window(&mut books, "received_at_ms", cutoff)?;
+           // Signal the engine bridge after the rewrite. File length alone is
+           // insufficient: the rolling file may regrow past the reader offset
+           // before the reader gets a chance to observe the truncation.
+           let _removed_health = retain_jsonl_window(&mut health, "captured_at_ms", cutoff)?;
+           let _removed_events = journal.retain_since(cutoff)?;
+           // Publish only after all rolling files for this cycle have been rewritten.
+           advance_book_stream_generation(&output_root)?;
+
+           // Catalogue-derived starting budget, compared with measured 60-second
+           // volume. A 50% burst allowance protects the collector from short spikes.
+           let market_count = markets.len().max(1) as u64;
+           let coin_count = markets.unique_asset_count().max(1) as u64;
+           let catalogue_budget = market_count.saturating_mul(4 * 1024)
+               .saturating_add(coin_count.saturating_mul(16 * 1024))
+               .saturating_mul(90)
+               .clamp(64 * 1024 * 1024, 8 * 1024 * 1024 * 1024);
+           let observed_window_bytes = books.metadata()?.len()
+               .saturating_add(health.metadata()?.len())
+               .saturating_add(journal.file_size()?);
+           let dynamic_window_limit = catalogue_budget.max(
+               observed_window_bytes.saturating_mul(3).saturating_div(2)
+           );
+           if observed_window_bytes > catalogue_budget {
+               eprintln!("Adaptive 60-second feed budget increased to {dynamic_window_limit} bytes from the catalogue estimate {catalogue_budget} bytes (markets={market_count}, coins={coin_count}; observed window={observed_window_bytes} bytes).");
+           }
+let now=chrono::Utc::now().timestamp_millis();
           for (venue,s) in &mut status{
            let book_count=store.count_venue(venue);
            let stale_books=store.count_stale_venue(venue,now,2_000);
@@ -263,6 +366,7 @@ async fn main() -> Result<()> {
     for task in tasks.drain(..) {
         let _ = task.await;
     }
+    flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
     books.flush()?;
     health.flush()?;
     println!(

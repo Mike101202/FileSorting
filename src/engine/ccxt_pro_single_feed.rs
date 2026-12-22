@@ -72,11 +72,16 @@ fn quote_priority(quote: &str) -> usize {
     }
 }
 fn max_markets(venue: &str) -> Option<usize> {
+    const SAFE_DEFAULT_PER_VENUE: usize = 8;
+    const MAX_CONFIGURED_PER_VENUE: usize = 256;
     let key = format!("ARB_WS_MAX_MARKETS_{}", venue.to_ascii_uppercase());
-    std::env::var(key)
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|limit| *limit > 0)
+    Some(
+        std::env::var(key)
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|limit| (1..=MAX_CONFIGURED_PER_VENUE).contains(limit))
+            .unwrap_or(SAFE_DEFAULT_PER_VENUE),
+    )
 }
 fn selected_markets(mut subs: Vec<MarketSubscription>, venue: &str) -> Vec<MarketSubscription> {
     subs.sort_by_key(|s| {
@@ -86,8 +91,9 @@ fn selected_markets(mut subs: Vec<MarketSubscription>, venue: &str) -> Vec<Marke
             s.ccxt_symbol.clone(),
         )
     });
-    // Discovery is complete: no implicit market cap. An operator may set an
-    // explicit per-venue cap after reviewing that exchange's subscription limits.
+    // Each selected market owns a separate CCXT Pro exchange instance and
+    // WebSocket. Keep startup and connection load conservative by default;
+    // operators can raise the per-venue cap after checking venue limits.
     if let Some(cap) = max_markets(venue) {
         subs.truncate(cap);
     }
@@ -228,13 +234,12 @@ pub fn launch_ccxt_pro_single_symbol_feeds(
                 handles.push(tokio::spawn(supervise($venue.into(), sub, tx.clone(), $runner)));
             }
             eprintln!(
-                "FEED_PLAN venue={} mode=ccxt_pro_single_symbol_ws selected_markets={} catalogue_markets={} explicit_operator_limit={:?} connections=bounded_by_selected_markets",
-                $venue, selected.len(), total, max_markets($venue)
+                "FEED_PLAN venue={} mode=ccxt_pro_single_symbol_ws selected_markets={} catalogue_markets={} effective_market_limit={} connections=one_per_selected_market",
+                $venue, selected.len(), total, max_markets($venue).unwrap_or(0)
             );
         }};
     }
     launch!("bingx", stream_bingx);
-    launch!("bitfinex", stream_bitfinex);
     launch!("bitrue", stream_bitrue);
     launch!("bitvavo", stream_bitvavo);
     launch!("lbank", stream_lbank);

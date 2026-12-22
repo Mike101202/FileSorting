@@ -96,10 +96,33 @@ fn launch_collector_book_reader(
         .with_context(|| format!("open collector book stream {}", path.display()))?;
     file.seek(SeekFrom::End(0))
         .with_context(|| format!("seek collector book stream {}", path.display()))?;
+    let generation_path = path.with_file_name("live_books.generation");
+    let initial_generation = fs::read_to_string(&generation_path)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(0);
     Ok(std::thread::spawn(move || {
         let mut reader = BufReader::new(file);
         let mut pending = String::new();
+        let mut generation = initial_generation;
         loop {
+            // The collector rewrites this rolling file periodically. A
+            // generation sidecar detects truncate-and-regrow races where the
+            // new file is already longer than our old read position.
+            let current_generation = fs::read_to_string(&generation_path)
+                .ok()
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .unwrap_or(generation);
+            let position = reader.stream_position().unwrap_or(0);
+            let length = reader.get_ref().metadata().map(|m| m.len()).unwrap_or(position);
+            if current_generation != generation || length < position {
+                pending.clear();
+                if reader.seek(SeekFrom::Start(0)).is_err() {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                generation = current_generation;
+            }
             let mut chunk = String::new();
             match reader.read_line(&mut chunk) {
                 Ok(0) => std::thread::sleep(Duration::from_millis(20)),
@@ -2428,23 +2451,31 @@ async fn main() -> Result<()> {
     let (depth_tx, mut depth_rx) = mpsc::channel::<PriceDifference>(128);
     let depth_fees = fees.clone();
     let depth_markets = markets.clone();
+    let depth_treasury = shared_treasury.clone();
     tokio::spawn(async move {
         // One candidate at a time prevents a burst of noisy ticker spreads
         // from creating an unbounded REST request storm. Each candidate's
         // buy and sell books are fetched concurrently.
         while let Some(candidate) = depth_rx.recv().await {
-            let quote_code = candidate.buy_symbol
-                .split_once('/')
-                .map(|(_, quote)| quote.to_ascii_uppercase())
-                .unwrap_or_default();
-            let Some(quote_budget) = depth_quote_budgets.get(&quote_code).copied() else {
+            // Explicit research budgets remain supported. Otherwise derive the
+            // test notional from currently available quote inventory at the
+            // actual buy venue; never invent a USDC/USDT balance or assume it
+            // is interchangeable with another quote asset.
+            let quote_code = candidate.buy_market.quote.trim().to_ascii_uppercase();
+            let configured_budget = depth_quote_budgets.get(&quote_code).copied();
+            let available_budget = depth_treasury.read()
+                .ok()
+                .map(|treasury| treasury.available(&candidate.buy_venue, &quote_code))
+                .unwrap_or(Decimal::ZERO);
+            let quote_budget = configured_budget.unwrap_or(available_budget);
+            if quote_budget <= Decimal::ZERO {
                 eprintln!(
-                    "DEPTH_REJECTED pair={}/{} buy={} sell={} quote_code={} reason=no positive ARB_DEPTH_QUOTE_BUDGETS entry for quote currency",
+                    "DEPTH_REJECTED pair={}/{} buy={} sell={} quote_code={} reason=no available {} balance at buy venue (configure account inventory or ARB_DEPTH_QUOTE_BUDGETS for an explicit research budget)",
                     candidate.pair.base, candidate.pair.quote,
-                    candidate.buy_venue, candidate.sell_venue, quote_code
+                    candidate.buy_venue, candidate.sell_venue, quote_code, quote_code
                 );
                 continue;
-            };
+            }
             match verify_candidate_depth(candidate.clone(), quote_budget, max_depth_age_ms, &depth_fees, &depth_markets).await {
                 Ok(result) => eprintln!(
                     "DEPTH_VERIFIED pair={}/{} buy={} sell={} quote_spent={} base_qty={} quote_received={} net_profit={} net_profit_pct={} buy_fee_confidence={} sell_fee_confidence={} fees_verified={} buy_book_age_ms={} sell_book_age_ms={}",
@@ -2590,7 +2621,10 @@ async fn main() -> Result<()> {
 
     let mut feed_books = BookStore::default();
 
+    let mut last_journal_prune = std::time::Instant::now();
     while let Some(first) = rx.recv().await {
+        // The market journal is a continuous 60-second rolling window.
+        // It is pruned by receive timestamp after each ten seconds of activity.
         // Drain the already-queued burst before writing. Timestamps are captured
         // as each event is dequeued, so batching removes per-event disk flushes
         // without adding an artificial wait to feed-latency measurements.
@@ -2627,6 +2661,11 @@ async fn main() -> Result<()> {
             .map(|(event, ingest_ns)| journal_event(event, *ingest_ns))
             .collect::<Result<Vec<_>>>()?;
         journal.append_batch(&journal_events)?;
+        if last_journal_prune.elapsed() >= Duration::from_secs(10) {
+            let cutoff_ms = chrono::Utc::now().timestamp_millis().saturating_sub(60_000);
+            journal.retain_since(cutoff_ms)?;
+            last_journal_prune = std::time::Instant::now();
+        }
         journal_update_tx.send_modify(|version| *version = version.wrapping_add(1));
         for (event, _) in batch {
             match event {
