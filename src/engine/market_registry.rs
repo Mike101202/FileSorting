@@ -350,8 +350,9 @@ impl MarketRegistry {
                 m.venue == venue_id
                     && m.spot
                     && m.tradable
+                    // Fiat is valid as a quote currency (USD, EUR, AUD, etc.).
+                    // Only fiat base assets are excluded from crypto spot feeds.
                     && !assets.is_fiat(&m.venue, &m.base)
-                    && !assets.is_fiat(&m.venue, &m.quote)
             })
             .map(|m| {
                 let base = ccxt_asset(&m.base);
