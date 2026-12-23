@@ -200,19 +200,19 @@ mod tests {
         e.start(0);
         e.observe(obs("A", "11", "12", 100));
         e.observe(obs("B", "9", "10", 3_000));
-        assert!(e.close_interval(1_000));
+        assert!(e.close_interval(4_000));
         assert_eq!(e.scoreboard().iter().find(|r| r.venue == "A").unwrap().positive_points, 3);
     }
 
     #[test]
     fn qualifying_winner_survives_later_one_sided_feed_update() {
         let mut e = Explorer::new(ExplorerConfig { interval_ms: 1_000, ..Default::default() });
-        e.set_max_book_age_ms(5_000);
+        e.set_max_book_age_ms(2_000);
         e.start(0);
         e.observe(obs("A", "11", "12", 100));
         e.observe(obs("B", "9", "10", 101));
-        e.observe(obs("A", "11.5", "12", 5_000));
-        assert!(e.close_interval(1_000));
+        e.observe(obs("A", "11.5", "12", 2_202));
+        assert!(e.close_interval(2_300));
         assert_eq!(e.scoreboard().iter().find(|r| r.venue == "A").unwrap().positive_points, 3);
     }
 
