@@ -9,7 +9,7 @@ use tokio::{io::{AsyncReadExt, AsyncSeekExt}, sync::Mutex};
 #[derive(Clone)] struct App { inner: Arc<Mutex<Runtime>> }
 struct Runtime {
     explorer: Explorer, venues: BTreeSet<String>, pairs: BTreeSet<PairKey>,
-    interval_ms: i64, cutoff: Decimal, max_book_age_ms: i64, scoreboard_path: PathBuf, available_venues: BTreeSet<String>,
+    interval_ms: i64, cutoff: Decimal, max_book_age_ms: i64, scoreboard_path: PathBuf, opportunities_path: PathBuf, available_venues: BTreeSet<String>,
     available_pairs: BTreeSet<PairKey>, latest_books: BTreeMap<(PairKey,String), MarketObservation>,
     last_book_by_venue: BTreeMap<String,i64>, feed_health: BTreeMap<String,serde_json::Value>, latest_gap: Option<GapView>, path: PathBuf, health_path: PathBuf, partial: Vec<u8>,
 }
@@ -20,13 +20,13 @@ const PAGE:&str=r#"<!doctype html><html><head><meta name="viewport" content="wid
 body{font:15px system-ui;background:#101820;color:#edf2f7;margin:0}main{max-width:1100px;margin:auto;padding:20px}.panel{background:#1b2935;padding:16px;border-radius:9px;margin:14px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}input,select{box-sizing:border-box;width:100%;padding:8px;background:#101820;color:white;border:1px solid #536575;border-radius:5px}select[multiple]{height:190px}button{padding:10px 20px;border:0;border-radius:5px;margin:8px 8px 8px 0;font-weight:bold}.go{background:#36b37e}.halt{background:#d65b5b;color:white}.apply{background:#477fbd;color:white}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid #344554}.muted{color:#aab7c4}.up{color:#54d69b}.down{color:#ff9b9b}</style></head><body><main><h1>Arbitrage Explorer</h1><p class="muted">Cross-exchange best bid / best ask screening. No orders are placed.</p>
 <section class="panel"><b>Status: <span id="status">STOPPED</span></b><br><button class="go" onclick="act('/api/start')">Start</button><button class="halt" onclick="act('/api/stop')">Stop</button><button class="apply" onclick="clearScoreboard()">Clear scoreboard</button>
 <div class="grid"><div>Interval seconds<input id="interval" type="number" min="1" value="60"></div><div>Minimum gap (%)<input id="cutoff" type="number" min="0" step="0.001" value="0.20"></div><div>Maximum book age (seconds)<input id="max-age" type="number" min="0.1" max="300" step="0.1" value="2.0"><small class="muted">Testing range: up to 300 seconds</small></div><div>Exchanges<select id="venues" multiple></select></div><div>Pairs<select id="pairs" multiple></select></div></div><button class="apply" onclick="save()">Apply selections</button><span id="msg" class="muted"></span></section>
-<section class="panel"><h2>Interval progress</h2><div id="progress-label" class="muted">Stopped</div><div style="height:10px;background:#101820;border-radius:5px;overflow:hidden"><div id="progress" style="height:10px;width:0%;background:#36b37e"></div></div></section><section class="panel"><h2>Feed health</h2><div id="feeds" class="muted">Waiting for market data.</div></section><section class="panel"><h2>Latest qualifying opportunity</h2><div id="latest" class="muted">Waiting for market data.</div></section><section class="panel"><h2>Cumulative scoreboard</h2><div style="overflow:auto"><table><thead><tr><th>Pair</th><th>Exchange</th><th>Positive</th><th>Negative</th><th>Net</th><th>Bid awards</th><th>Ask awards</th></tr></thead><tbody id="scores"></tbody></table></div></section><p class="muted">Select markets discovered from validated live books. Stop preserves cumulative scores. Apply selections while stopped.</p></main>
+<section class="panel"><h2>Interval progress</h2><div id="progress-label" class="muted">Stopped</div><div style="height:10px;background:#101820;border-radius:5px;overflow:hidden"><div id="progress" style="height:10px;width:0%;background:#36b37e"></div></div></section><section class="panel"><h2>Feed health</h2><div id="feeds" class="muted">Waiting for market data.</div></section><section class="panel"><h2>Latest qualifying opportunity</h2><div id="latest" class="muted">Waiting for market data.</div></section><section class="panel"><h2>Qualifying opportunities awarded</h2><div id="opportunities" class="muted">No completed intervals yet.</div></section><section class="panel"><h2>Cumulative scoreboard</h2><div style="overflow:auto"><table><thead><tr><th>Pair</th><th>Exchange</th><th>Positive</th><th>Negative</th><th>Net</th><th>Bid awards</th><th>Ask awards</th></tr></thead><tbody id="scores"></tbody></table></div></section><p class="muted">Select markets discovered from validated live books. Stop preserves cumulative scores. Apply selections while stopped.</p></main>
 <script>
 let init=false, intervalDirty=false, cutoffDirty=false, maxAgeDirty=false;
 document.getElementById('interval').addEventListener('input',()=>intervalDirty=true);
 document.getElementById('cutoff').addEventListener('input',()=>cutoffDirty=true);document.getElementById('max-age').addEventListener('input',()=>maxAgeDirty=true);
 function fill(id,items,chosen){let e=document.getElementById(id);if(e===document.activeElement)return;let existing=Array.from(e.options).map(x=>x.value);let incoming=Array.from(items);if(existing.length===incoming.length&&existing.every((v,i)=>v===incoming[i]))return;let old=Array.from(e.selectedOptions).map(x=>x.value);e.replaceChildren();incoming.forEach(v=>{let o=document.createElement('option');o.value=v;o.textContent=v;o.selected=chosen.includes(v)||(!init&&old.includes(v));e.appendChild(o)})}
-async function refresh(){try{let s=await(await fetch('/api/state')).json();let st=document.getElementById('status');st.textContent=s.running?'RUNNING':'STOPPED';st.style.color=s.running?'#54d69b':'#ff9b9b';if(!intervalDirty&&document.activeElement!==document.getElementById('interval'))document.getElementById('interval').value=s.interval_ms/1000;if(!cutoffDirty&&document.activeElement!==document.getElementById('cutoff'))document.getElementById('cutoff').value=s.minimum_gap_pct;if(!maxAgeDirty&&document.activeElement!==document.getElementById('max-age'))document.getElementById('max-age').value=s.max_book_age_ms/1000;fill('venues',s.available_venues,s.selected_venues);fill('pairs',s.available_pairs,s.selected_pairs);init=true;document.getElementById('progress-label').textContent=s.running?('Interval '+Math.floor(s.interval_elapsed_ms/1000)+'s / '+Math.floor(s.interval_ms/1000)+'s'):'Stopped';document.getElementById('progress').style.width=s.interval_progress_pct+'%';document.getElementById('feeds').textContent=s.feed_health.length?s.feed_health.map(x=>x.venue+': '+(x.healthy?'LIVE':'STALE')+' ('+(x.last_book_age_ms===null?'no book':(x.last_book_age_ms/1000).toFixed(1)+'s')+', faults '+x.faults+(x.last_fault?', last fault: '+x.last_fault:'')+')').join(' · '):'No collector health records available';document.getElementById('latest').textContent=s.latest_gap?(s.latest_gap.pair+': buy '+s.latest_gap.buy_venue+' @ '+s.latest_gap.ask+', sell '+s.latest_gap.sell_venue+' @ '+s.latest_gap.bid+', gap '+s.latest_gap.gap_pct+'%'):'No current qualifying gap';document.getElementById('scores').replaceChildren();if(s.scoreboard.length){for(const x of s.scoreboard){const tr=document.createElement('tr');for(const v of [x.pair.base+'/'+x.pair.quote,x.venue,'+'+x.positive_points,String(x.negative_points),String(x.positive_points+x.negative_points),String(x.positive_awards),String(x.negative_awards)]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td)}document.getElementById('scores').appendChild(tr)}}else{const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=7;td.textContent='No scores yet';tr.appendChild(td);document.getElementById('scores').appendChild(tr)}}catch(e){document.getElementById('msg').textContent='API unavailable: '+e}}
+async function refresh(){try{let s=await(await fetch('/api/state')).json();let st=document.getElementById('status');st.textContent=s.running?'RUNNING':'STOPPED';st.style.color=s.running?'#54d69b':'#ff9b9b';if(!intervalDirty&&document.activeElement!==document.getElementById('interval'))document.getElementById('interval').value=s.interval_ms/1000;if(!cutoffDirty&&document.activeElement!==document.getElementById('cutoff'))document.getElementById('cutoff').value=s.minimum_gap_pct;if(!maxAgeDirty&&document.activeElement!==document.getElementById('max-age'))document.getElementById('max-age').value=s.max_book_age_ms/1000;fill('venues',s.available_venues,s.selected_venues);fill('pairs',s.available_pairs,s.selected_pairs);init=true;document.getElementById('progress-label').textContent=s.running?('Interval '+Math.floor(s.interval_elapsed_ms/1000)+'s / '+Math.floor(s.interval_ms/1000)+'s'):'Stopped';document.getElementById('progress').style.width=s.interval_progress_pct+'%';document.getElementById('feeds').textContent=s.feed_health.length?s.feed_health.map(x=>x.venue+': '+(x.healthy?'LIVE':'STALE')+' ('+(x.last_book_age_ms===null?'no book':(x.last_book_age_ms/1000).toFixed(1)+'s')+', faults '+x.faults+(x.last_fault?', last fault: '+x.last_fault:'')+')').join(' · '):'No collector health records available';document.getElementById('latest').textContent=s.latest_gap?(s.latest_gap.pair+': buy '+s.latest_gap.buy_venue+' @ '+s.latest_gap.ask+', sell '+s.latest_gap.sell_venue+' @ '+s.latest_gap.bid+', gap '+s.latest_gap.gap_pct+'%'):'No current qualifying gap';document.getElementById('opportunities').textContent=s.awarded_opportunities.length?s.awarded_opportunities.map(o=>o.pair.base+'/'+o.pair.quote+' | buy '+o.buy_venue+' @ '+o.ask+' | sell '+o.sell_venue+' @ '+o.bid+' | gap '+o.gap_pct+'% | awarded '+new Date(o.awarded_at_ms).toLocaleString()).join('\n'):'No completed intervals yet';document.getElementById('scores').replaceChildren();if(s.scoreboard.length){for(const x of s.scoreboard){const tr=document.createElement('tr');for(const v of [x.pair.base+'/'+x.pair.quote,x.venue,'+'+x.positive_points,String(x.negative_points),String(x.positive_points+x.negative_points),String(x.positive_awards),String(x.negative_awards)]){const td=document.createElement('td');td.textContent=v;tr.appendChild(td)}document.getElementById('scores').appendChild(tr)}}else{const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=7;td.textContent='No scores yet';tr.appendChild(td);document.getElementById('scores').appendChild(tr)}}catch(e){document.getElementById('msg').textContent='API unavailable: '+e}}
 async function act(url){let r=await fetch(url,{method:'POST'});document.getElementById('msg').textContent=r.ok?'Updated':'Request failed';refresh()}
 async function clearScoreboard(){if(!confirm('Clear all cumulative Explorer scores? This cannot be undone.'))return;let r=await fetch('/api/scoreboard/clear',{method:'POST'});document.getElementById('msg').textContent=r.ok?'Scoreboard cleared':'Could not clear scoreboard';refresh()}
 async function save(){let body={interval_ms:Math.round(Number(document.getElementById('interval').value)*1000),minimum_gap_pct:String(document.getElementById('cutoff').value),max_book_age_ms:Math.round(Number(document.getElementById('max-age').value)*1000),venues:Array.from(document.getElementById('venues').selectedOptions).map(x=>x.value),pairs:Array.from(document.getElementById('pairs').selectedOptions).map(x=>x.value)};let r=await fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(r.ok){intervalDirty=false;cutoffDirty=false;maxAgeDirty=false;document.getElementById('msg').textContent='Selections applied'}else{document.getElementById('msg').textContent='Stop Explorer first; check interval and selections'}refresh()}
@@ -47,16 +47,19 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
  Json(serde_json::json!({"running":r.explorer.is_running(),"interval_ms":r.interval_ms,"minimum_gap_pct":r.cutoff,"max_book_age_ms":r.max_book_age_ms,
  "interval_elapsed_ms":elapsed,"interval_progress_pct":progress,"feed_health":feed_health,
  "selected_venues":r.venues,"selected_pairs":r.pairs.iter().map(|p|format!("{}/{}",p.base,p.quote)).collect::<Vec<_>>(),
- "available_venues":r.available_venues,"available_pairs":r.available_pairs.iter().map(|p|format!("{}/{}",p.base,p.quote)).collect::<Vec<_>>(),"latest_gap":r.latest_gap,"scoreboard":r.explorer.scoreboard().into_iter().filter(|score|r.available_pairs.contains(&score.pair)).collect::<Vec<_>>()}))
+ "available_venues":r.available_venues,"available_pairs":r.available_pairs.iter().map(|p|format!("{}/{}",p.base,p.quote)).collect::<Vec<_>>(),"latest_gap":r.latest_gap,"awarded_opportunities":r.explorer.awarded_opportunities(),"scoreboard":r.explorer.scoreboard().into_iter().filter(|score|r.available_pairs.contains(&score.pair)).collect::<Vec<_>>()}))
 }
 async fn start(State(a):State<App>)->StatusCode{a.inner.lock().await.explorer.start(chrono::Utc::now().timestamp_millis());StatusCode::NO_CONTENT}
 async fn stop(State(a):State<App>)->StatusCode{a.inner.lock().await.explorer.stop();StatusCode::NO_CONTENT}
 async fn clear_scoreboard(State(a):State<App>)->StatusCode{
  let mut r=a.inner.lock().await;
  let tmp=r.scoreboard_path.with_extension("json.tmp");
- if let Err(error)=std::fs::write(&tmp,b"[]\n").and_then(|_|std::fs::rename(&tmp,&r.scoreboard_path)){
+ let opportunities_tmp=r.opportunities_path.with_extension("json.tmp");
+ let cleared=std::fs::write(&tmp,b"[]\n").and_then(|_|std::fs::write(&opportunities_tmp,b"[]\n"))
+  .and_then(|_|std::fs::rename(&tmp,&r.scoreboard_path)).and_then(|_|std::fs::rename(&opportunities_tmp,&r.opportunities_path));
+ if let Err(error)=cleared{
   eprintln!("Could not clear Explorer scoreboard: {error}");
-  let _=std::fs::remove_file(&tmp);
+  let _=std::fs::remove_file(&tmp);let _=std::fs::remove_file(&opportunities_tmp);
   return StatusCode::INTERNAL_SERVER_ERROR;
  }
  r.explorer.clear_scoreboard();
@@ -68,9 +71,10 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
  let venues:BTreeSet<String>=c.venues.into_iter().map(|v|v.to_ascii_lowercase()).collect();
  let mut pairs=BTreeSet::new();for s in c.pairs{let mut p=s.split('/');let (Some(b),Some(q),None)=(p.next(),p.next(),p.next()) else{return StatusCode::BAD_REQUEST};pairs.insert(PairKey::new(b,q));}
  let previous_scores=r.explorer.scoreboard();
+ let previous_opportunities=r.explorer.awarded_opportunities().to_vec();
  r.interval_ms=c.interval_ms;r.cutoff=c.minimum_gap_pct;r.max_book_age_ms=c.max_book_age_ms;r.venues=venues.clone();r.pairs=pairs.clone();
  let mut next=Explorer::new(ExplorerConfig{interval_ms:r.interval_ms,minimum_gap_pct:r.cutoff,venues,pairs});
- next.restore_scoreboard(previous_scores);r.explorer=next;StatusCode::NO_CONTENT
+ next.set_max_book_age_ms(r.max_book_age_ms);next.restore_scoreboard(previous_scores);next.restore_awarded_opportunities(previous_opportunities);r.explorer=next;StatusCode::NO_CONTENT
 }
 fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
  let max_book_age_ms=r.max_book_age_ms;
@@ -141,7 +145,11 @@ async fn consume(app:App)->Result<()>{
      let tmp=r.scoreboard_path.with_extension("json.tmp");
      std::fs::write(&tmp,bytes).and_then(|_|std::fs::rename(tmp,&r.scoreboard_path)).is_ok()
    }).unwrap_or(false);
-   if scoreboard_saved {
+   let opportunities_saved=serde_json::to_vec_pretty(r.explorer.awarded_opportunities()).ok().map(|bytes| {
+     let tmp=r.opportunities_path.with_extension("json.tmp");
+     std::fs::write(&tmp,bytes).and_then(|_|std::fs::rename(tmp,&r.opportunities_path)).is_ok()
+   }).unwrap_or(false);
+   if scoreboard_saved && opportunities_saved {
      // The collector owns the append-only feed files and performs the reset safely
      // between event writes. Its truncation is detected above so this tailer seeks
      // back to byte zero and starts the next interval with a clean buffer.
@@ -154,7 +162,7 @@ async fn consume(app:App)->Result<()>{
        r.latest_gap=None;
      }
    } else {
-     eprintln!("Explorer scoreboard could not be saved; raw interval data was retained.");
+     eprintln!("Explorer scoreboard or opportunity history could not be saved; raw interval data was retained.");
    }
  }
 }
@@ -162,10 +170,12 @@ async fn consume(app:App)->Result<()>{
 #[tokio::main] async fn main()->Result<()>{
  let root=std::env::var_os("ARB_FEED_DATA_DIR").map(PathBuf::from).unwrap_or_else(||PathBuf::from("data"));let path=root.join("live_books.jsonl");if !path.exists(){anyhow::bail!("{} not found. Start market_collector first.",path.display())}
  let scoreboard_path=root.join("explorer_scoreboard.json");
+ let opportunities_path=root.join("explorer_opportunities.json");
  let health_path=root.join("feed_health/status.jsonl");
  let default_cutoff=Decimal::new(20,2);
  let mut explorer=Explorer::new(ExplorerConfig{interval_ms:60_000,minimum_gap_pct:default_cutoff,venues:BTreeSet::new(),pairs:BTreeSet::new()});
  if scoreboard_path.exists(){let saved=std::fs::read(&scoreboard_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairScore>=serde_json::from_slice(&saved).context("parse persisted Explorer scoreboard")?;explorer.restore_scoreboard(rows);}
+ if opportunities_path.exists(){let saved=std::fs::read(&opportunities_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairOpportunity>=serde_json::from_slice(&saved).context("parse persisted Explorer opportunity history")?;explorer.restore_awarded_opportunities(rows);}
  // The supervisor launches Explorer as a background service. Start its scoring
  // interval here so it actually observes live books without requiring a second
  // manual HTTP action on port 8787.
@@ -187,7 +197,7 @@ async fn consume(app:App)->Result<()>{
    }
   }
  }
- let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:default_cutoff,max_book_age_ms:2000,scoreboard_path,available_venues,available_pairs,latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,partial:Vec::new()};
+ let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:BTreeSet::new(),interval_ms:60000,cutoff:default_cutoff,max_book_age_ms:2000,scoreboard_path,opportunities_path,available_venues,available_pairs,latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,partial:Vec::new()};
  let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let health_bg=app.clone();tokio::spawn(async move{if let Err(e)=consume_health(health_bg).await{eprintln!("Explorer feed-health input stopped: {e}")}});
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/scoreboard/clear",post(clear_scoreboard)).route("/api/config",post(config)).with_state(app);
