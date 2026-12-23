@@ -83,21 +83,39 @@ fn max_markets(venue: &str) -> Option<usize> {
             .unwrap_or(SAFE_DEFAULT_PER_VENUE),
     )
 }
-fn selected_markets(mut subs: Vec<MarketSubscription>, venue: &str) -> Vec<MarketSubscription> {
-    subs.sort_by_key(|s| {
-        (
-            asset_priority(&s.market.base),
-            quote_priority(&s.market.quote),
-            s.ccxt_symbol.clone(),
-        )
-    });
-    // Each selected market owns a separate CCXT Pro exchange instance and
-    // WebSocket. Keep startup and connection load conservative by default;
-    // operators can raise the per-venue cap after checking venue limits.
-    if let Some(cap) = max_markets(venue) {
-        subs.truncate(cap);
+fn select_market_candidates(mut subs: Vec<MarketSubscription>, cap: usize) -> Vec<MarketSubscription> {
+    // Select across quote currencies before spending remaining connections on
+    // additional markets in the same quote. This prevents USDT-heavy catalogues
+    // from consuming every WebSocket slot.
+    let mut by_quote = std::collections::BTreeMap::<String, Vec<MarketSubscription>>::new();
+    for sub in subs.drain(..) {
+        by_quote.entry(sub.market.quote.to_ascii_uppercase()).or_default().push(sub);
     }
-    subs
+    for markets in by_quote.values_mut() {
+        markets.sort_by_key(|s| (asset_priority(&s.market.base), s.ccxt_symbol.clone()));
+    }
+    let mut quotes: Vec<String> = by_quote.keys().cloned().collect();
+    quotes.sort_by_key(|quote| (quote_priority(quote), quote.clone()));
+
+    let mut selected = Vec::with_capacity(cap.min(by_quote.values().map(Vec::len).sum()));
+    while selected.len() < cap {
+        let mut added = false;
+        for quote in &quotes {
+            if let Some(markets) = by_quote.get_mut(quote) {
+                if !markets.is_empty() && selected.len() < cap {
+                    selected.push(markets.remove(0));
+                    added = true;
+                }
+            }
+        }
+        if !added { break; }
+    }
+    selected
+}
+
+fn selected_markets(subs: Vec<MarketSubscription>, venue: &str) -> Vec<MarketSubscription> {
+    // Keep startup and connection load bounded while diversifying quote currencies.
+    select_market_candidates(subs, max_markets(venue).unwrap_or(8))
 }
 
 macro_rules! ccxt_single_symbol_stream {
@@ -252,12 +270,32 @@ pub fn launch_ccxt_pro_single_symbol_feeds(
 
 #[cfg(test)]
 mod tests {
-    use super::{asset_priority, quote_priority};
+    use super::{asset_priority, quote_priority, select_market_candidates};
+    use crate::engine::{market_registry::MarketSubscription, MarketKey};
     #[test]
     fn major_assets_are_selected_before_long_tail_assets() {
         assert!(asset_priority("BTC") < asset_priority("ETH"));
         assert!(asset_priority("ETH") < asset_priority("UNKNOWN"));
     }
+    #[test]
+    fn capped_selection_covers_distinct_quote_currencies_before_repeating() {
+        let subscriptions = ["USDT", "USDT", "USDT", "USDC", "USD", "BTC", "EUR"]
+            .into_iter().enumerate().map(|(i, quote)| MarketSubscription {
+                ccxt_symbol: format!("COIN{i}/{quote}"),
+                market: MarketKey {
+                    venue: "test".into(),
+                    native_symbol: format!("COIN{i}{quote}"),
+                    base: format!("COIN{i}"),
+                    quote: quote.into(),
+                },
+            }).collect();
+        let selected = select_market_candidates(subscriptions, 5);
+        let quotes: std::collections::BTreeSet<_> =
+            selected.iter().map(|s| s.market.quote.as_str()).collect();
+        assert_eq!(selected.len(), 5);
+        assert_eq!(quotes.len(), 5);
+    }
+
     #[test]
     fn stable_quotes_are_prioritised() {
         assert!(quote_priority("USDT") < quote_priority("AUD"));
