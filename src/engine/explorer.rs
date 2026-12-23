@@ -139,7 +139,7 @@ impl Explorer {
                 if bid.venue == ask.venue { continue; }
                 let gap = (bid.bid / ask.ask - Decimal::ONE) * Decimal::from(100);
                 if gap <= Decimal::ZERO { continue; }
-                if best.as_ref().map(|(_, _, old)| gap > *old).unwrap_or(true) {
+                if best.as_ref().map(|(_, _, old, _, _)| gap > *old).unwrap_or(true) {
                     best = Some((bid.venue.clone(), ask.venue.clone(), gap, bid.bid, ask.ask));
                 }
             }
