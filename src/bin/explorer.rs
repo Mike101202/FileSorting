@@ -242,3 +242,40 @@ async fn consume(app:App)->Result<()>{
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/scoreboard/clear",post(clear_scoreboard)).route("/api/config",post(config)).with_state(app);
  let addr=std::env::var("EXPLORER_BIND").unwrap_or_else(|_|"127.0.0.1:8787".into());let listener=tokio::net::TcpListener::bind(&addr).await?;println!("Explorer: http://{addr}");axum::serve(listener,router).await?;Ok(())
 }
+
+
+#[cfg(test)]
+mod identity_tests {
+ use super::*;
+ use arb14_exchange_sweep::engine::assets::{AssetClass,AssetMapping};
+
+ fn mapping(venue:&str,code:&str,label:&str,id:&str,class:AssetClass)->AssetMapping{
+  AssetMapping{
+   venue:venue.into(),exchange_asset_code:code.into(),canonical_asset:label.into(),
+   canonical_asset_id:id.into(),asset_class:class,identity_verified:true,market_count:1,
+   unit_scale:Decimal::ONE,contract_address:None,chain:None,
+  }
+ }
+
+ #[test]
+ fn kraken_legacy_codes_join_the_same_verified_cross_venue_pair(){
+  let mut assets=AssetRegistry::default();
+  assets.insert(mapping("kraken","XXBT","BTC","native:btc",AssetClass::Crypto));
+  assets.insert(mapping("kraken","USDT","USDT","stablecoin:usdt",AssetClass::Stablecoin));
+  assets.insert(mapping("coinbase","BTC","BTC","native:btc",AssetClass::Crypto));
+  assets.insert(mapping("coinbase","USDT","USDT","stablecoin:usdt",AssetClass::Stablecoin));
+  let (kraken,kraken_label)=canonical_pair(&assets,"kraken","XXBT","USDT");
+  let (coinbase,coinbase_label)=canonical_pair(&assets,"coinbase","BTC","USDT");
+  assert_eq!(kraken,coinbase);
+  assert_eq!(kraken_label,PairKey::new("BTC","USDT"));
+  assert_eq!(coinbase_label,PairKey::new("BTC","USDT"));
+ }
+
+ #[test]
+ fn unverified_same_ticker_on_different_venues_never_joins(){
+  let assets=AssetRegistry::default();
+  let (venue_a,_)=canonical_pair(&assets,"venue_a","ABC","USDT");
+  let (venue_b,_)=canonical_pair(&assets,"venue_b","ABC","USDT");
+  assert_ne!(venue_a,venue_b);
+ }
+}
