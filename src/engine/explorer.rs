@@ -34,7 +34,13 @@ pub struct PairScore {
     pub positive_awards: u64, pub negative_awards: u64,
 }
 #[derive(Clone, Debug)]
-struct IntervalWinner { positive_venue: String, negative_venue: String, gap_pct: Decimal }
+struct IntervalWinner { positive_venue: String, negative_venue: String, gap_pct: Decimal, bid: Decimal, ask: Decimal }
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PairOpportunity {
+    pub pair: PairKey, pub buy_venue: String, pub sell_venue: String,
+    pub bid: Decimal, pub ask: Decimal, pub gap_pct: Decimal, pub awarded_at_ms: i64,
+}
 #[derive(Clone, Debug)]
 pub struct ExplorerConfig {
     pub interval_ms: i64,
@@ -52,16 +58,17 @@ impl Default for ExplorerConfig {
 }
 #[derive(Clone, Debug)]
 pub struct Explorer {
-    config: ExplorerConfig, running: bool, interval_started_ms: Option<i64>,
+    config: ExplorerConfig, max_book_age_ms: i64, running: bool, interval_started_ms: Option<i64>,
     latest: BTreeMap<(PairKey, String), MarketObservation>,
     interval_winners: BTreeMap<PairKey, IntervalWinner>,
     scoreboard: BTreeMap<(PairKey, String), VenueScore>,
+    awarded_opportunities: Vec<PairOpportunity>,
 }
 impl Explorer {
     pub fn new(config: ExplorerConfig) -> Self {
-        Self { config, running: false, interval_started_ms: None,
+        Self { config, max_book_age_ms: 2_000, running: false, interval_started_ms: None,
             latest: BTreeMap::new(), interval_winners: BTreeMap::new(),
-            scoreboard: BTreeMap::new() }
+            scoreboard: BTreeMap::new(), awarded_opportunities: Vec::new() }
     }
     pub fn start(&mut self, now_ms: i64) {
         if !self.running {
@@ -80,7 +87,9 @@ impl Explorer {
         self.interval_started_ms = None;
     }
     /// Clear cumulative scores without changing the active interval.
-    pub fn clear_scoreboard(&mut self) { self.scoreboard.clear(); }
+    pub fn clear_scoreboard(&mut self) { self.scoreboard.clear(); self.awarded_opportunities.clear(); }
+    pub fn restore_awarded_opportunities(&mut self, rows: Vec<PairOpportunity>) { self.awarded_opportunities = rows; self.awarded_opportunities.sort_by(|a,b| b.awarded_at_ms.cmp(&a.awarded_at_ms)); }
+    pub fn awarded_opportunities(&self) -> &[PairOpportunity] { &self.awarded_opportunities }
     /// Restore a previously persisted cumulative scoreboard.
     pub fn restore_scoreboard(&mut self, rows: Vec<PairScore>) {
         self.scoreboard.clear();
@@ -93,6 +102,7 @@ impl Explorer {
             });
         }
     }
+    pub fn set_max_book_age_ms(&mut self, age_ms: i64) { self.max_book_age_ms = age_ms.max(1); }
     pub fn is_running(&self) -> bool { self.running }
     fn accepts(&self, o: &MarketObservation) -> bool {
         (self.config.venues.is_empty() || self.config.venues.contains(&o.venue))
@@ -120,27 +130,27 @@ impl Explorer {
             .filter(|o| {
                 if &o.pair != pair { return false; }
                 let age = reference_time_ms.saturating_sub(o.received_at_ms);
-                age >= 0 && age <= 2_000
+                age >= 0 && age <= self.max_book_age_ms
             }).collect();
-        if rows.len() < 2 { self.interval_winners.remove(pair); return; }
-        let mut best: Option<(String, String, Decimal)> = None;
+        if rows.len() < 2 { return; }
+        let mut best: Option<(String, String, Decimal, Decimal, Decimal)> = None;
         for bid in &rows {
             for ask in &rows {
                 if bid.venue == ask.venue { continue; }
                 let gap = (bid.bid / ask.ask - Decimal::ONE) * Decimal::from(100);
                 if gap <= Decimal::ZERO { continue; }
                 if best.as_ref().map(|(_, _, old)| gap > *old).unwrap_or(true) {
-                    best = Some((bid.venue.clone(), ask.venue.clone(), gap));
+                    best = Some((bid.venue.clone(), ask.venue.clone(), gap, bid.bid, ask.ask));
                 }
             }
         }
-        if let Some((positive_venue, negative_venue, gap_pct)) = best {
+        if let Some((positive_venue, negative_venue, gap_pct, bid, ask)) = best {
             if gap_pct >= self.config.minimum_gap_pct {
                 let replace = self.interval_winners.get(pair)
                     .map(|old| gap_pct > old.gap_pct).unwrap_or(true);
                 if replace {
                     self.interval_winners.insert(pair.clone(),
-                        IntervalWinner { positive_venue, negative_venue, gap_pct });
+                        IntervalWinner { positive_venue, negative_venue, gap_pct, bid, ask });
                 }
             }
         }
@@ -153,6 +163,7 @@ impl Explorer {
         };
         if now_ms.saturating_sub(started) < self.config.interval_ms { return false; }
         for (pair, winner) in std::mem::take(&mut self.interval_winners) {
+            self.awarded_opportunities.push(PairOpportunity { pair: pair.clone(), buy_venue: winner.negative_venue.clone(), sell_venue: winner.positive_venue.clone(), bid: winner.bid, ask: winner.ask, gap_pct: winner.gap_pct, awarded_at_ms: now_ms });
             let positive = self.scoreboard.entry((pair.clone(), winner.positive_venue)).or_default();
             positive.positive_points += EXPLORER_SCORE;
             positive.positive_awards += 1;
@@ -160,6 +171,7 @@ impl Explorer {
             negative.negative_points -= EXPLORER_SCORE;
             negative.negative_awards += 1;
         }
+        self.awarded_opportunities.sort_by(|a,b| b.awarded_at_ms.cmp(&a.awarded_at_ms));
         self.latest.clear();
         self.interval_started_ms = Some(now_ms);
         true
@@ -181,6 +193,44 @@ mod tests {
         MarketObservation { venue: venue.into(), pair: PairKey::new("BTC", "ETH"),
             bid: bid.parse().unwrap(), ask: ask.parse().unwrap(), received_at_ms: t }
     }
+    #[test]
+    fn configured_book_age_is_used_by_scoring() {
+        let mut e = Explorer::new(ExplorerConfig { interval_ms: 1_000, ..Default::default() });
+        e.set_max_book_age_ms(5_000);
+        e.start(0);
+        e.observe(obs("A", "11", "12", 100));
+        e.observe(obs("B", "9", "10", 3_000));
+        assert!(e.close_interval(1_000));
+        assert_eq!(e.scoreboard().iter().find(|r| r.venue == "A").unwrap().positive_points, 3);
+    }
+
+    #[test]
+    fn qualifying_winner_survives_later_one_sided_feed_update() {
+        let mut e = Explorer::new(ExplorerConfig { interval_ms: 1_000, ..Default::default() });
+        e.set_max_book_age_ms(5_000);
+        e.start(0);
+        e.observe(obs("A", "11", "12", 100));
+        e.observe(obs("B", "9", "10", 101));
+        e.observe(obs("A", "11.5", "12", 5_000));
+        assert!(e.close_interval(1_000));
+        assert_eq!(e.scoreboard().iter().find(|r| r.venue == "A").unwrap().positive_points, 3);
+    }
+
+    #[test]
+    fn completed_opportunity_is_recorded_and_clear_removes_it() {
+        let mut e = Explorer::new(ExplorerConfig { interval_ms: 100, ..Default::default() });
+        e.start(0);
+        e.observe(obs("A", "11", "12", 1));
+        e.observe(obs("B", "9", "10", 2));
+        assert!(e.close_interval(100));
+        let row = e.awarded_opportunities().first().unwrap();
+        assert_eq!(row.buy_venue, "B");
+        assert_eq!(row.sell_venue, "A");
+        assert_eq!(row.awarded_at_ms, 100);
+        e.clear_scoreboard();
+        assert!(e.awarded_opportunities().is_empty());
+    }
+
     #[test]
     fn awards_three_positive_and_negative_points_after_interval() {
         let mut e = Explorer::new(ExplorerConfig { interval_ms: 1_000,
