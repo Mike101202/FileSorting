@@ -62,7 +62,8 @@ macro_rules! rest_poller {
             let mut subs: Vec<MarketSubscription> = loaded.iter()
                 .filter(|m| m.spot && m.active == Some(true))
                 .filter(|m| !m.base.is_empty() && !m.quote.is_empty())
-                .filter(|m| !assets.is_fiat(venue, &m.base) && !assets.is_fiat(venue, &m.quote))
+                // Fiat quote markets are valid spot markets; exclude fiat only as the base.
+                .filter(|m| !assets.is_fiat(venue, &m.base))
                 .filter_map(|m| {
                     let native_symbol = m.id.clone()?;
                     Some(MarketSubscription {
