@@ -73,6 +73,8 @@ struct FeedStatus {
     last_poll_interval_ms: Option<u64>,
     last_poll_market: Option<String>,
     last_poll_error: Option<String>,
+    last_report_poll_requests: u64,
+    last_report_poll_ms: Option<i64>,
 }
 
 
@@ -291,8 +293,8 @@ async fn main() -> Result<()> {
              else {
               s.rest_poll_failures=s.rest_poll_failures.saturating_add(1);
               s.last_poll_error=error_category.clone();
-              if *status_code==Some(429) {s.rest_rate_limited=s.rest_rate_limited.saturating_add(1);}
-              if *status_code==Some(418) {s.rest_ban_responses=s.rest_ban_responses.saturating_add(1);}
+              if *status_code==Some(429) || error_category.as_deref()==Some("rate_limited") {s.rest_rate_limited=s.rest_rate_limited.saturating_add(1);}
+              if *status_code==Some(418) || error_category.as_deref()==Some("ban_or_ip_restriction") {s.rest_ban_responses=s.rest_ban_responses.saturating_add(1);}
              }
             },
            }
@@ -376,6 +378,11 @@ let now=chrono::Utc::now().timestamp_millis();
             messages.saturating_sub(s.last_report_messages) as f64/elapsed
            });
            s.last_report_ms=Some(now);s.last_report_messages=messages;
+           let rest_requests_per_second=s.last_report_poll_ms.map(|last|{
+            let elapsed=now.saturating_sub(last).max(1) as f64/1000.0;
+            s.rest_poll_requests.saturating_sub(s.last_report_poll_requests) as f64/elapsed
+           });
+           s.last_report_poll_ms=Some(now);s.last_report_poll_requests=s.rest_poll_requests;
            let row=serde_json::json!({
             "captured_at_ms":now,"venue":venue,"snapshots":s.snapshots,"deltas":s.deltas,
             "faults":s.faults,"last_event_ms":s.last_event_ms,
@@ -393,7 +400,7 @@ let now=chrono::Utc::now().timestamp_millis();
             "rest_ban_responses":s.rest_ban_responses,"last_request_latency_ms":s.last_request_latency_ms,
             "mean_request_latency_ms":if s.rest_poll_requests>0{Some(s.request_latency_sum_ms as f64/s.rest_poll_requests as f64)}else{None},
             "last_poll_interval_ms":s.last_poll_interval_ms,"last_poll_market":s.last_poll_market,
-            "last_poll_error":s.last_poll_error
+            "last_poll_error":s.last_poll_error,"rest_requests_per_second":rest_requests_per_second
            });
            serde_json::to_writer(&mut health,&row)?;
            health.write_all(b"\n")?;
