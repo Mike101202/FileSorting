@@ -17,10 +17,19 @@ impl PairKey {
         Self { base: base.into().to_ascii_uppercase(), quote: quote.into().to_ascii_uppercase() }
     }
 }
+/// The exact exchange-native market identifiers needed to reconstruct a later order.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct NativeMarket {
+    pub symbol: String,
+    pub base: String,
+    pub quote: String,
+    /// True when native base/quote is opposite to the canonical pair orientation.
+    pub reversed: bool,
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MarketObservation {
     pub venue: String, pub pair: PairKey, pub bid: Decimal, pub ask: Decimal,
-    pub received_at_ms: i64,
+    pub received_at_ms: i64, pub native_market: NativeMarket,
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct VenueScore {
@@ -34,12 +43,21 @@ pub struct PairScore {
     pub positive_awards: u64, pub negative_awards: u64,
 }
 #[derive(Clone, Debug)]
-struct IntervalWinner { positive_venue: String, negative_venue: String, gap_pct: Decimal, bid: Decimal, ask: Decimal }
+struct IntervalWinner {
+    positive_venue: String, negative_venue: String, gap_pct: Decimal, bid: Decimal, ask: Decimal,
+    buy_market: NativeMarket, sell_market: NativeMarket,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PairOpportunity {
     pub pair: PairKey, pub buy_venue: String, pub sell_venue: String,
     pub bid: Decimal, pub ask: Decimal, pub gap_pct: Decimal, pub awarded_at_ms: i64,
+    /// Native market on the buy venue, including whether that venue lists the inverse pair.
+    #[serde(default)]
+    pub buy_market: NativeMarket,
+    /// Native market on the sell venue, including whether that venue lists the inverse pair.
+    #[serde(default)]
+    pub sell_market: NativeMarket,
 }
 #[derive(Clone, Debug)]
 pub struct ExplorerConfig {
@@ -133,24 +151,25 @@ impl Explorer {
                 age >= 0 && age <= self.max_book_age_ms
             }).collect();
         if rows.len() < 2 { return; }
-        let mut best: Option<(String, String, Decimal, Decimal, Decimal)> = None;
+        let mut best: Option<(String, String, Decimal, Decimal, Decimal, NativeMarket, NativeMarket)> = None;
         for bid in &rows {
             for ask in &rows {
                 if bid.venue == ask.venue { continue; }
                 let gap = (bid.bid / ask.ask - Decimal::ONE) * Decimal::from(100);
                 if gap <= Decimal::ZERO { continue; }
-                if best.as_ref().map(|(_, _, old, _, _)| gap > *old).unwrap_or(true) {
-                    best = Some((bid.venue.clone(), ask.venue.clone(), gap, bid.bid, ask.ask));
+                if best.as_ref().map(|(_, _, old, _, _, _, _)| gap > *old).unwrap_or(true) {
+                    best = Some((bid.venue.clone(), ask.venue.clone(), gap, bid.bid, ask.ask,
+                        ask.native_market.clone(), bid.native_market.clone()));
                 }
             }
         }
-        if let Some((positive_venue, negative_venue, gap_pct, bid, ask)) = best {
+        if let Some((positive_venue, negative_venue, gap_pct, bid, ask, buy_market, sell_market)) = best {
             if gap_pct >= self.config.minimum_gap_pct {
                 let replace = self.interval_winners.get(pair)
                     .map(|old| gap_pct > old.gap_pct).unwrap_or(true);
                 if replace {
                     self.interval_winners.insert(pair.clone(),
-                        IntervalWinner { positive_venue, negative_venue, gap_pct, bid, ask });
+                        IntervalWinner { positive_venue, negative_venue, gap_pct, bid, ask, buy_market, sell_market });
                 }
             }
         }
@@ -163,7 +182,7 @@ impl Explorer {
         };
         if now_ms.saturating_sub(started) < self.config.interval_ms { return false; }
         for (pair, winner) in std::mem::take(&mut self.interval_winners) {
-            self.awarded_opportunities.push(PairOpportunity { pair: pair.clone(), buy_venue: winner.negative_venue.clone(), sell_venue: winner.positive_venue.clone(), bid: winner.bid, ask: winner.ask, gap_pct: winner.gap_pct, awarded_at_ms: now_ms });
+            self.awarded_opportunities.push(PairOpportunity { pair: pair.clone(), buy_venue: winner.negative_venue.clone(), sell_venue: winner.positive_venue.clone(), bid: winner.bid, ask: winner.ask, gap_pct: winner.gap_pct, awarded_at_ms: now_ms, buy_market: winner.buy_market, sell_market: winner.sell_market });
             let positive = self.scoreboard.entry((pair.clone(), winner.positive_venue)).or_default();
             positive.positive_points += EXPLORER_SCORE;
             positive.positive_awards += 1;
@@ -191,7 +210,8 @@ mod tests {
     use super::*;
     fn obs(venue: &str, bid: &str, ask: &str, t: i64) -> MarketObservation {
         MarketObservation { venue: venue.into(), pair: PairKey::new("BTC", "ETH"),
-            bid: bid.parse().unwrap(), ask: ask.parse().unwrap(), received_at_ms: t }
+            bid: bid.parse().unwrap(), ask: ask.parse().unwrap(), received_at_ms: t,
+            native_market: NativeMarket { symbol: "BTCETH".into(), base: "BTC".into(), quote: "ETH".into(), reversed: false } }
     }
     #[test]
     fn configured_book_age_is_used_by_scoring() {
