@@ -110,6 +110,13 @@ macro_rules! poll_market {
             error_category,
             received_at_ms,
         }).await.map_err(|e| fault(venue, "event_channel", e))?;
+        if !success {
+            match status_code {
+                Some(418) => tokio::time::sleep(Duration::from_secs(60)).await,
+                Some(429) => tokio::time::sleep(Duration::from_secs(5)).await,
+                _ => {}
+            }
+        }
         match result {
             Ok(ob) => {
                 let mut bids: Vec<Level> = ob.bids.iter()
