@@ -69,6 +69,17 @@ pub enum MarketEvent {
         detail: String,
         received_at_ms: i64,
     },
+    /// Request-level telemetry emitted by REST polling adapters.
+    PollMetric {
+        venue: String,
+        market: String,
+        interval_ms: u64,
+        request_latency_ms: u64,
+        success: bool,
+        status_code: Option<u16>,
+        error_category: Option<String>,
+        received_at_ms: i64,
+    },
 }
 #[derive(Clone, Debug, Default)]
 pub struct BookMeta {
