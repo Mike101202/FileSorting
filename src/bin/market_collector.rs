@@ -63,6 +63,16 @@ struct FeedStatus {
     max_exchange_latency_ms: Option<i64>,
     negative_latency_samples: u64,
     last_fault: Option<String>,
+    rest_poll_requests: u64,
+    rest_poll_successes: u64,
+    rest_poll_failures: u64,
+    rest_rate_limited: u64,
+    rest_ban_responses: u64,
+    last_request_latency_ms: Option<u64>,
+    request_latency_sum_ms: u128,
+    last_poll_interval_ms: Option<u64>,
+    last_poll_market: Option<String>,
+    last_poll_error: Option<String>,
 }
 
 
@@ -252,6 +262,7 @@ async fn main() -> Result<()> {
            MarketEvent::Heartbeat{venue,received_at_ms}=>("heartbeat",Some(venue.clone()),None,*received_at_ms,None,None),
            MarketEvent::Fault{venue,received_at_ms,..}=>("feed_fault",Some(venue.clone()),None,*received_at_ms,None,None),
            MarketEvent::MarketFault{market,received_at_ms,..}=>("market_fault",Some(market.venue.clone()),Some(market.native_symbol.clone()),*received_at_ms,None,None),
+           MarketEvent::PollMetric{venue,market,received_at_ms,..}=>("rest_poll_metric",Some(venue.clone()),Some(market.clone()),*received_at_ms,None,None),
           };
           if let Some(v)=venue.as_deref(){
            let s=status.entry(v.to_string()).or_default();
@@ -270,6 +281,20 @@ async fn main() -> Result<()> {
              store.mark_market(&market, BookHealth::Recovering);
             },
             MarketEvent::Heartbeat{..}=>s.last_heartbeat_ms=Some(received),
+            MarketEvent::PollMetric{interval_ms,request_latency_ms,success,status_code,error_category,market,..}=>{
+             s.rest_poll_requests=s.rest_poll_requests.saturating_add(1);
+             s.last_request_latency_ms=Some(*request_latency_ms);
+             s.request_latency_sum_ms=s.request_latency_sum_ms.saturating_add(*request_latency_ms as u128);
+             s.last_poll_interval_ms=Some(*interval_ms);
+             s.last_poll_market=Some(market.clone());
+             if *success {s.rest_poll_successes=s.rest_poll_successes.saturating_add(1);s.last_poll_error=None;}
+             else {
+              s.rest_poll_failures=s.rest_poll_failures.saturating_add(1);
+              s.last_poll_error=error_category.clone();
+              if *status_code==Some(429) {s.rest_rate_limited=s.rest_rate_limited.saturating_add(1);}
+              if *status_code==Some(418) {s.rest_ban_responses=s.rest_ban_responses.saturating_add(1);}
+             }
+            },
            }
            if let Some(exchange_time)=exchange_ts{
             let latency=received.saturating_sub(exchange_time);
@@ -299,7 +324,7 @@ async fn main() -> Result<()> {
             }
            },
            MarketEvent::MarketFault{market,..}=>{store.mark_market(&market,BookHealth::Recovering);None},
-           MarketEvent::Heartbeat{..}|MarketEvent::Fault{..}=>None,
+           MarketEvent::Heartbeat{..}|MarketEvent::Fault{..}|MarketEvent::PollMetric{..}=>None,
           };
           if let Some(book)=result{
            serde_json::to_writer(&mut pending_books,&book)?;
@@ -362,7 +387,13 @@ let now=chrono::Utc::now().timestamp_millis();
             "negative_latency_samples":s.negative_latency_samples,"latency_samples":s.latency_samples,
             "messages_per_second":messages_per_second,
             "event_queue_remaining_capacity":rx.capacity(),"event_queue_capacity":channel_capacity,
-            "last_fault":s.last_fault,"validated_books":book_count,"stale_books_over_2s":stale_books
+            "last_fault":s.last_fault,"validated_books":book_count,"stale_books_over_2s":stale_books,
+            "rest_poll_requests":s.rest_poll_requests,"rest_poll_successes":s.rest_poll_successes,
+            "rest_poll_failures":s.rest_poll_failures,"rest_rate_limited":s.rest_rate_limited,
+            "rest_ban_responses":s.rest_ban_responses,"last_request_latency_ms":s.last_request_latency_ms,
+            "mean_request_latency_ms":if s.rest_poll_requests>0{Some(s.request_latency_sum_ms as f64/s.rest_poll_requests as f64)}else{None},
+            "last_poll_interval_ms":s.last_poll_interval_ms,"last_poll_market":s.last_poll_market,
+            "last_poll_error":s.last_poll_error
            });
            serde_json::to_writer(&mut health,&row)?;
            health.write_all(b"\n")?;
