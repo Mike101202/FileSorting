@@ -1070,7 +1070,7 @@ fn launch_ripple_monitor(
                     MarketEvent::MarketFault { market, .. } => {
                         books.mark_market(&market, BookHealth::Recovering)
                     }
-                    MarketEvent::Heartbeat { .. } => {}
+                    MarketEvent::Heartbeat { .. } | MarketEvent::PollMetric { .. } => {}
                 }
             }
         }
