@@ -12,7 +12,7 @@ use arb14_exchange_sweep::engine::{
 };
 use serde::Serialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::OpenOptions,
     io::{Read, Seek, SeekFrom, Write},
     path::PathBuf,
@@ -135,25 +135,41 @@ async fn main() -> Result<()> {
         .unwrap_or("normalized_market_data/exchange_asset_registry.jsonl");
     let markets = MarketRegistry::load_jsonl(market_path)?;
     let assets = AssetRegistry::load_jsonl(asset_path)?;
+    // Explorer selections are persisted by the Explorer UI. Feed subscriptions
+    // are fixed for a collector process, so apply a changed selection on the next
+    // system start rather than pretending a UI-only filter reduces network load.
+    let selected_coins_path = output_root.join("setup/explorer_selected_coins.json");
+    let selected_coins: BTreeSet<String> = if selected_coins_path.is_file() {
+        serde_json::from_slice(&std::fs::read(&selected_coins_path)?)
+            .with_context(|| format!("decode {}", selected_coins_path.display()))?
+    } else {
+        BTreeSet::new()
+    };
+    if selected_coins.len() > 7 {
+        anyhow::bail!("Explorer selected coin file contains {} entries; maximum is seven", selected_coins.len());
+    }
+    let active_markets = markets.filtered_for_selected_coins(&assets, &selected_coins);
+    eprintln!("EXPLORER_FEED_FILTER selected_coins={} catalogue_markets={} subscribed_markets={}",
+        selected_coins.len(), markets.len(), active_markets.len());
     let channel_capacity = std::env::var("ARB_EVENT_CHANNEL_CAPACITY")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|v| (1_000..=500_000).contains(v))
         .unwrap_or(50_000);
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(channel_capacity);
-    let mut tasks = launch_ccxt_feeds(&markets, &assets, tx.clone());
-    tasks.extend(launch_native_feeds(&markets, &assets, tx.clone()));
+    let mut tasks = launch_ccxt_feeds(&active_markets, &assets, tx.clone());
+    tasks.extend(launch_native_feeds(&active_markets, &assets, tx.clone()));
     let rest_enabled = std::env::var("ARB_ENABLE_REST_DISCOVERY")
         .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
         .unwrap_or(true);
     if rest_enabled {
         eprintln!("Broad REST discovery enabled by default: all active spot markets (including crypto/crypto pairs) on the REST venues are rotated through; this is historical research data, not execution-grade streaming. Set ARB_ENABLE_REST_DISCOVERY=0 to use the capped single-symbol WebSocket mode instead.");
-        tasks.extend(launch_ccxt_rest_feeds(&assets, tx, true));
+        tasks.extend(launch_ccxt_rest_feeds(&assets, &selected_coins, tx, true));
     } else {
         // Bitfinex is isolated on REST because its CCXT Pro checksum handler
         // panics on otherwise recoverable checksum mismatches.
-        tasks.extend(launch_ccxt_rest_feeds(&assets, tx.clone(), false));
-        tasks.extend(launch_ccxt_pro_single_symbol_feeds(&markets, &assets, tx));
+        tasks.extend(launch_ccxt_rest_feeds(&assets, &selected_coins, tx.clone(), false));
+        tasks.extend(launch_ccxt_pro_single_symbol_feeds(&active_markets, &assets, tx, !selected_coins.is_empty()));
     }
     let run_for_secs = std::env::var("ARB_RUN_FOR_SECS")
         .ok()
