@@ -443,6 +443,44 @@ impl MarketRegistry {
 #[cfg(test)]
 mod alias_tests {
     use super::ccxt_asset;
+
+    #[test]
+    fn selected_coin_filter_keeps_both_orientations_and_native_symbols() {
+        use super::{MarketRecord, MarketRegistry};
+        use crate::engine::assets::{AssetClass, AssetMapping, AssetRegistry};
+        use crate::engine::execution::MarketRules;
+        use rust_decimal::Decimal;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let mut assets = AssetRegistry::default();
+        for (venue, code, label, id, class) in [
+            ("venue_a", "BTC", "Bitcoin", "asset:btc", AssetClass::Crypto),
+            ("venue_a", "ETH", "Ether", "asset:eth", AssetClass::Crypto),
+            ("venue_a", "USDT", "Tether", "asset:usdt", AssetClass::Stablecoin),
+        ] {
+            assets.insert(AssetMapping {
+                venue: venue.into(), exchange_asset_code: code.into(), canonical_asset: label.into(),
+                canonical_asset_id: id.into(), asset_class: class, identity_verified: true,
+                market_count: 1, unit_scale: Decimal::ONE, contract_address: None, chain: None,
+            });
+        }
+        let record = |symbol: &str, base: &str, quote: &str| MarketRecord {
+            venue: "venue_a".into(), native_symbol: symbol.into(), base: base.into(), quote: quote.into(),
+            spot: true, tradable: true, status: "active".into(), rules: MarketRules::default(),
+        };
+        let markets = MarketRegistry { markets: BTreeMap::from([
+            (("venue_a".into(), "BTCETH".into()), record("BTCETH", "BTC", "ETH")),
+            (("venue_a".into(), "ETHBTC".into()), record("ETHBTC", "ETH", "BTC")),
+            (("venue_a".into(), "BTCUSDT".into()), record("BTCUSDT", "BTC", "USDT")),
+        ])};
+        let selected = BTreeSet::from(["asset:btc".to_string(), "asset:eth".to_string()]);
+        let filtered = markets.filtered_for_selected_coins(&assets, &selected);
+        assert_eq!(filtered.len(), 2);
+        assert!(filtered.get("venue_a", "BTCETH").is_some());
+        assert!(filtered.get("venue_a", "ETHBTC").is_some());
+        assert!(filtered.get("venue_a", "BTCUSDT").is_none());
+    }
+
     #[test]
     fn kraken_legacy_aliases_are_explicit_and_unknown_prefixes_are_not_stripped() {
         assert_eq!(ccxt_asset("XXBT"), "BTC");
