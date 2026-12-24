@@ -46,7 +46,19 @@ fn install_signal_handlers() {
 #[cfg(not(unix))]
 fn install_signal_handlers() {}
 
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, serde::Deserialize, Clone)]
+struct PollIntervalStats {
+    requests: u64,
+    successes: u64,
+    failures: u64,
+    rate_limited: u64,
+    ban_responses: u64,
+    latency_total_ms: u128,
+    last_latency_ms: Option<u64>,
+    min_latency_ms: Option<u64>,
+    max_latency_ms: Option<u64>,
+}
+#[derive(Default, Serialize, serde::Deserialize)]
 struct FeedStatus {
     snapshots: u64,
     deltas: u64,
@@ -75,6 +87,7 @@ struct FeedStatus {
     last_poll_error: Option<String>,
     last_report_poll_requests: u64,
     last_report_poll_ms: Option<i64>,
+    polling_by_interval: BTreeMap<u64, PollIntervalStats>,
 }
 
 
@@ -200,6 +213,14 @@ async fn main() -> Result<()> {
         .append(true)
         .open(health_dir.join("status.jsonl"))?;
     let mut status: BTreeMap<String, FeedStatus> = BTreeMap::new();
+    let polling_summary_path = health_dir.join("polling_summary.json");
+    if let Ok(saved) = std::fs::read(&polling_summary_path) {
+        if let Ok(summary) = serde_json::from_slice::<BTreeMap<String, BTreeMap<u64, PollIntervalStats>>>(&saved) {
+            for (venue, intervals) in summary {
+                status.entry(venue).or_default().polling_by_interval = intervals;
+            }
+        }
+    }
     let mut pending_events: Vec<JournalEvent> = Vec::with_capacity(256);
     let mut pending_books: Vec<u8> = Vec::with_capacity(1024 * 1024);
     let mut event_counter: u64 = 0;
@@ -289,12 +310,28 @@ async fn main() -> Result<()> {
              s.request_latency_sum_ms=s.request_latency_sum_ms.saturating_add(*request_latency_ms as u128);
              s.last_poll_interval_ms=Some(*interval_ms);
              s.last_poll_market=Some(market.clone());
-             if *success {s.rest_poll_successes=s.rest_poll_successes.saturating_add(1);s.last_poll_error=None;}
-             else {
+             let interval_stats=s.polling_by_interval.entry(*interval_ms).or_default();
+             interval_stats.requests=interval_stats.requests.saturating_add(1);
+             interval_stats.last_latency_ms=Some(*request_latency_ms);
+             interval_stats.latency_total_ms=interval_stats.latency_total_ms.saturating_add(*request_latency_ms as u128);
+             interval_stats.min_latency_ms=Some(interval_stats.min_latency_ms.map_or(*request_latency_ms,|v|v.min(*request_latency_ms)));
+             interval_stats.max_latency_ms=Some(interval_stats.max_latency_ms.map_or(*request_latency_ms,|v|v.max(*request_latency_ms)));
+             if *success {
+              s.rest_poll_successes=s.rest_poll_successes.saturating_add(1);
+              interval_stats.successes=interval_stats.successes.saturating_add(1);
+              s.last_poll_error=None;
+             } else {
               s.rest_poll_failures=s.rest_poll_failures.saturating_add(1);
+              interval_stats.failures=interval_stats.failures.saturating_add(1);
               s.last_poll_error=error_category.clone();
-              if *status_code==Some(429) || error_category.as_deref()==Some("rate_limited") {s.rest_rate_limited=s.rest_rate_limited.saturating_add(1);}
-              if *status_code==Some(418) || error_category.as_deref()==Some("ban_or_ip_restriction") {s.rest_ban_responses=s.rest_ban_responses.saturating_add(1);}
+              if *status_code==Some(429) || error_category.as_deref()==Some("rate_limited") {
+               s.rest_rate_limited=s.rest_rate_limited.saturating_add(1);
+               interval_stats.rate_limited=interval_stats.rate_limited.saturating_add(1);
+              }
+              if *status_code==Some(418) || error_category.as_deref()==Some("ban_or_ip_restriction") {
+               s.rest_ban_responses=s.rest_ban_responses.saturating_add(1);
+               interval_stats.ban_responses=interval_stats.ban_responses.saturating_add(1);
+              }
              }
             },
            }
@@ -400,12 +437,25 @@ let now=chrono::Utc::now().timestamp_millis();
             "rest_ban_responses":s.rest_ban_responses,"last_request_latency_ms":s.last_request_latency_ms,
             "mean_request_latency_ms":if s.rest_poll_requests>0{Some(s.request_latency_sum_ms as f64/s.rest_poll_requests as f64)}else{None},
             "last_poll_interval_ms":s.last_poll_interval_ms,"last_poll_market":s.last_poll_market,
-            "last_poll_error":s.last_poll_error,"rest_requests_per_second":rest_requests_per_second
+            "last_poll_error":s.last_poll_error,"rest_requests_per_second":rest_requests_per_second,
+            "polling_by_interval":s.polling_by_interval
            });
            serde_json::to_writer(&mut health,&row)?;
            health.write_all(b"\n")?;
           }
           health.flush()?;
+          let summary: BTreeMap<String, BTreeMap<u64, PollIntervalStats>> = status.iter()
+           .filter(|(_,feed)|!feed.polling_by_interval.is_empty())
+           .map(|(venue,feed)|(venue.clone(),feed.polling_by_interval.clone())).collect();
+          let summary_tmp=polling_summary_path.with_extension("json.tmp");
+          if let Ok(bytes)=serde_json::to_vec_pretty(&summary) {
+           if std::fs::write(&summary_tmp,bytes).is_ok() {
+            if let Err(error)=std::fs::rename(&summary_tmp,&polling_summary_path) {
+             eprintln!("Could not persist polling interval summary: {error}");
+             let _=std::fs::remove_file(&summary_tmp);
+            }
+           }
+          }
          }
         }
     }
