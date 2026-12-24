@@ -404,6 +404,30 @@ impl MarketRegistry {
             })
             .collect()
     }
+    /// Keep only spot markets whose two assets are both in the user's verified
+    /// selected-coin set. Native symbols and native asset codes are unchanged.
+    pub fn filtered_for_selected_coins(
+        &self,
+        assets: &AssetRegistry,
+        selected: &std::collections::BTreeSet<String>,
+    ) -> Self {
+        if selected.is_empty() {
+            return self.clone();
+        }
+        let markets = self.markets.iter().filter_map(|(key, market)| {
+            if !market.spot || !market.tradable {
+                return None;
+            }
+            let base = assets.canonical_crypto(&market.venue, &market.base)?;
+            let quote = assets.canonical_crypto(&market.venue, &market.quote)?;
+            if base == quote || !selected.contains(base) || !selected.contains(quote) {
+                return None;
+            }
+            Some((key.clone(), market.clone()))
+        }).collect();
+        Self { markets }
+    }
+
     pub fn len(&self) -> usize {
         self.markets.len()
     }
