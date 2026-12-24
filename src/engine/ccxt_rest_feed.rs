@@ -13,6 +13,7 @@ use chrono::Utc;
 use futures_util::FutureExt;
 use rust_decimal::Decimal;
 use std::{
+    collections::BTreeSet,
     future::Future,
     panic::AssertUnwindSafe,
     str::FromStr,
@@ -49,6 +50,7 @@ macro_rules! rest_poller {
     ($runner:ident, $exchange:ty, $venue:literal) => {
         async fn $runner(
             assets: AssetRegistry,
+            selected_assets: BTreeSet<String>,
             tx: mpsc::Sender<MarketEvent>,
         ) -> std::result::Result<(), AdapterFault> {
             let venue = $venue;
@@ -64,6 +66,12 @@ macro_rules! rest_poller {
                 .filter(|m| !m.base.is_empty() && !m.quote.is_empty())
                 // Fiat quote markets are valid spot markets; exclude fiat only as the base.
                 .filter(|m| !assets.is_fiat(venue, &m.base))
+                .filter(|m| {
+                    if selected_assets.is_empty() { return true; }
+                    let Some(base) = assets.canonical_crypto(venue, &m.base) else { return false; };
+                    let Some(quote) = assets.canonical_crypto(venue, &m.quote) else { return false; };
+                    base != quote && selected_assets.contains(base) && selected_assets.contains(quote)
+                })
                 .filter_map(|m| {
                     let native_symbol = m.id.clone()?;
                     Some(MarketSubscription {
@@ -164,6 +172,7 @@ rest_poller!(poll_whitebit, ccxt::Whitebit, "whitebit");
 async fn supervise<F, Fut>(
     venue: String,
     assets: AssetRegistry,
+    selected_assets: BTreeSet<String>,
     tx: mpsc::Sender<MarketEvent>,
     runner: F,
 ) where
@@ -173,7 +182,7 @@ async fn supervise<F, Fut>(
     let mut delay = Duration::from_secs(2);
     loop {
         let started = Instant::now();
-        let run = AssertUnwindSafe(runner(assets.clone(), tx.clone())).catch_unwind();
+        let run = AssertUnwindSafe(runner(assets.clone(), selected_assets.clone(), tx.clone())).catch_unwind();
         tokio::pin!(run);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -225,6 +234,7 @@ fn panic_detail(payload: Box<dyn std::any::Any + Send>) -> String {
 
 pub fn launch_ccxt_rest_feeds(
     assets: &AssetRegistry,
+    selected_assets: &BTreeSet<String>,
     tx: mpsc::Sender<MarketEvent>,
     all_venues: bool,
 ) -> Vec<JoinHandle<()>> {
@@ -233,7 +243,7 @@ pub fn launch_ccxt_rest_feeds(
         ($venue:literal, $runner:ident) => {{
             eprintln!("FEED_PLAN venue={} mode=ccxt_rest_round_robin interval_ms={} market_source=live_ccxt_catalogue", $venue, poll_interval_ms($venue));
             handles.push(tokio::spawn(supervise(
-                $venue.to_string(), assets.clone(), tx.clone(), $runner
+                $venue.to_string(), assets.clone(), selected_assets.clone(), tx.clone(), $runner
             )));
         }};
     }
