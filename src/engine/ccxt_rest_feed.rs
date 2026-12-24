@@ -76,9 +76,11 @@ fn explorer_pair_poll_interval_ms() -> u64 {
 }
 
 macro_rules! poll_market {
-    ($sub:expr) => {{
+    ($exchange:expr, $tx:expr, $venue:expr, $sub:expr) => {{
+        let tx = $tx;
+        let venue = $venue;
         let sub: &MarketSubscription = $sub;
-        match exchange.fetch_order_book(&sub.ccxt_symbol, Some(100), Params::none()).await {
+        match $exchange.fetch_order_book(&sub.ccxt_symbol, Some(100), Params::none()).await {
             Ok(ob) => {
                 let mut bids: Vec<Level> = ob.bids.iter()
                     .filter_map(|[p, q]| level(*p, *q)).collect();
@@ -210,7 +212,7 @@ macro_rules! rest_poller {
                 loop {
                     let sub = &subs[cursor % subs.len()];
                     cursor = cursor.wrapping_add(1);
-                    poll_market!(sub);
+                    poll_market!(&mut exchange, &tx, venue, sub);
                     tokio::time::sleep(delay).await;
                 }
             } else {
@@ -227,7 +229,7 @@ macro_rules! rest_poller {
                     let pair_index = tick_number.saturating_sub(1) as usize % schedule.pair_order.len();
                     if let Some(indices) = pair_subscriptions.get(&schedule.pair_order[pair_index]) {
                         for index in indices {
-                            poll_market!(&subs[*index]);
+                            poll_market!(&mut exchange, &tx, venue, &subs[*index]);
                         }
                     }
                 }
