@@ -213,6 +213,33 @@ mod tests {
             bid: bid.parse().unwrap(), ask: ask.parse().unwrap(), received_at_ms: t,
             native_market: NativeMarket { symbol: "BTCETH".into(), base: "BTC".into(), quote: "ETH".into(), reversed: false } }
     }
+
+    #[test]
+    fn opportunity_retains_each_venues_native_symbol_and_orientation() {
+        let mut e = Explorer::new(ExplorerConfig { interval_ms: 100, ..Default::default() });
+        e.start(0);
+        let normal = MarketObservation {
+            venue: "normal_venue".into(), pair: PairKey::new("NATIVE:BTC", "NATIVE:ETH"),
+            bid: "0.55".parse().unwrap(), ask: "0.56".parse().unwrap(), received_at_ms: 1,
+            native_market: NativeMarket { symbol: "BTC/ETH".into(), base: "BTC".into(), quote: "ETH".into(), reversed: false },
+        };
+        let reversed = MarketObservation {
+            venue: "reversed_venue".into(), pair: PairKey::new("NATIVE:BTC", "NATIVE:ETH"),
+            bid: "0.45".parse().unwrap(), ask: "0.50".parse().unwrap(), received_at_ms: 2,
+            native_market: NativeMarket { symbol: "ETH/BTC".into(), base: "ETH".into(), quote: "BTC".into(), reversed: true },
+        };
+        e.observe(normal);
+        e.observe(reversed);
+        assert!(e.close_interval(100));
+        let opportunity = e.awarded_opportunities().first().unwrap();
+        assert_eq!(opportunity.buy_venue, "reversed_venue");
+        assert_eq!(opportunity.buy_market.symbol, "ETH/BTC");
+        assert!(opportunity.buy_market.reversed);
+        assert_eq!(opportunity.sell_venue, "normal_venue");
+        assert_eq!(opportunity.sell_market.symbol, "BTC/ETH");
+        assert!(!opportunity.sell_market.reversed);
+    }
+
     #[test]
     fn configured_book_age_is_used_by_scoring() {
         let mut e = Explorer::new(ExplorerConfig { interval_ms: 1_000, ..Default::default() });
