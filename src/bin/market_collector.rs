@@ -116,7 +116,7 @@ fn flush_pending(
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("market_collector [MARKETS_JSONL] [ASSETS_JSONL]\n\nEnvironment:\n  ARB_FEED_DATA_DIR                 output directory (default: data)\n  ARB_EVENT_CHANNEL_CAPACITY        event queue size (default: 50000)\n  ARB_RUN_FOR_SECS                  stop automatically after this many seconds\n  ARB_ENABLE_REST_DISCOVERY=1       use REST snapshots instead of single-symbol WS on ten venues\n  ARB_REST_POLL_INTERVAL_MS_<VENUE> per-request delay, 250..60000 ms (default: 1000)\n  ARB_WS_MAX_MARKETS_<VENUE>        optional explicit per-venue single-symbol WS cap (unset = all selected eligible markets)");
+        println!("market_collector [MARKETS_JSONL] [ASSETS_JSONL]\n\nEnvironment:\n  ARB_FEED_DATA_DIR                 output directory (default: data)\n  ARB_EVENT_CHANNEL_CAPACITY        event queue size (default: 50000)\n  ARB_RUN_FOR_SECS                  stop automatically after this many seconds\n  ARB_ENABLE_REST_DISCOVERY=0       opt out of broad REST discovery on ten venues\n  ARB_REST_POLL_INTERVAL_MS_<VENUE> per-request delay, 250..60000 ms (default: 1000)\n  ARB_WS_MAX_MARKETS_<VENUE>        optional per-venue single-symbol WS cap (used only when REST discovery is disabled)");
         return Ok(());
     }
     install_signal_handlers();
@@ -145,9 +145,9 @@ async fn main() -> Result<()> {
     tasks.extend(launch_native_feeds(&markets, &assets, tx.clone()));
     let rest_enabled = std::env::var("ARB_ENABLE_REST_DISCOVERY")
         .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
-        .unwrap_or(false);
+        .unwrap_or(true);
     if rest_enabled {
-        eprintln!("REST discovery enabled: ten CCXT venues plus Bitfinex will poll public order-book snapshots; this is low-frequency discovery data, not execution-grade streaming.");
+        eprintln!("Broad REST discovery enabled by default: all active spot markets (including crypto/crypto pairs) on the REST venues are rotated through; this is historical research data, not execution-grade streaming. Set ARB_ENABLE_REST_DISCOVERY=0 to use the capped single-symbol WebSocket mode instead.");
         tasks.extend(launch_ccxt_rest_feeds(&assets, tx, true));
     } else {
         // Bitfinex is isolated on REST because its CCXT Pro checksum handler
@@ -181,7 +181,7 @@ async fn main() -> Result<()> {
     println!("Live market collector started: {} feed tasks, {} catalogue records, {} asset mappings, event channel capacity {}, output {}",
   tasks.len(),markets.len(),assets.len(),channel_capacity,output_root.display());
     println!(
-        "Feed plan: 6 CCXT multiplexed WS venues, 7 native WS venues, and ten additional venues using {}. See --help for controls.",
+        "Feed plan: 6 CCXT multiplexed WS venues, 7 native WS venues, and ten additional venues using {}. REST discovery rotates through the full eligible catalogue; see --help for controls.",
         if rest_enabled {
             "low-frequency CCXT REST snapshot polling"
         } else {
