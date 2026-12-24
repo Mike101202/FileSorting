@@ -349,3 +349,42 @@ pub fn launch_ccxt_rest_feeds(
     }
     handles
 }
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::selected_pair_order;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn seven_selected_coins_produce_twenty_one_unordered_pairs() {
+        let coins = BTreeSet::from([
+            "native:btc".to_string(),
+            "native:eth".to_string(),
+            "native:sol".to_string(),
+            "native:ada".to_string(),
+            "native:xrp".to_string(),
+            "native:ltc".to_string(),
+            "native:dot".to_string(),
+        ]);
+        let pairs = selected_pair_order(&coins);
+        assert_eq!(pairs.len(), 21);
+        let unique: BTreeSet<_> = pairs.iter().cloned().collect();
+        assert_eq!(unique.len(), 21);
+        assert!(pairs.iter().all(|(a, b)| a < b));
+    }
+
+    #[test]
+    fn selected_pair_order_is_deterministic_and_does_not_duplicate_inverse_pairs() {
+        let coins = BTreeSet::from([
+            "native:btc".to_string(),
+            "native:eth".to_string(),
+            "native:xrp".to_string(),
+        ]);
+        let pairs = selected_pair_order(&coins);
+        assert_eq!(pairs, vec![
+            ("native:btc".into(), "native:eth".into()),
+            ("native:btc".into(), "native:xrp".into()),
+            ("native:eth".into(), "native:xrp".into()),
+        ]);
+    }
+}
