@@ -13,7 +13,8 @@ use chrono::Utc;
 use futures_util::FutureExt;
 use rust_decimal::Decimal;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
     future::Future,
     panic::AssertUnwindSafe,
     str::FromStr,
@@ -46,11 +47,99 @@ fn fault(venue: &str, category: &str, detail: impl ToString) -> AdapterFault {
     }
 }
 
+/// One shared clock and deterministic unordered-pair order for all REST venues.
+/// Each venue owns one CCXT client, so a slow venue can skip missed ticks without
+/// creating overlapping requests or bypassing that client's rate limiter.
+struct RestPollSchedule {
+    pair_order: Vec<(String, String)>,
+    started_at: Instant,
+    interval: Duration,
+}
+
+fn selected_pair_order(selected_assets: &BTreeSet<String>) -> Vec<(String, String)> {
+    let coins: Vec<&String> = selected_assets.iter().collect();
+    let mut pairs = Vec::with_capacity(coins.len().saturating_mul(coins.len().saturating_sub(1)) / 2);
+    for i in 0..coins.len() {
+        for j in (i + 1)..coins.len() {
+            pairs.push((coins[i].clone(), coins[j].clone()));
+        }
+    }
+    pairs
+}
+
+fn explorer_pair_poll_interval_ms() -> u64 {
+    std::env::var("ARB_EXPLORER_PAIR_POLL_INTERVAL_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|value| (250..=60_000).contains(value))
+        .unwrap_or(1_000)
+}
+
+macro_rules! poll_market {
+    ($sub:expr) => {{
+        let sub: &MarketSubscription = $sub;
+        match exchange.fetch_order_book(&sub.ccxt_symbol, Some(100), Params::none()).await {
+            Ok(ob) => {
+                let mut bids: Vec<Level> = ob.bids.iter()
+                    .filter_map(|[p, q]| level(*p, *q)).collect();
+                let mut asks: Vec<Level> = ob.asks.iter()
+                    .filter_map(|[p, q]| level(*p, *q)).collect();
+                bids.sort_by(|a, b| b.price.cmp(&a.price));
+                asks.sort_by(|a, b| a.price.cmp(&b.price));
+                let received = Utc::now().timestamp_millis();
+                let book = Book {
+                    market: sub.market.clone(),
+                    bids,
+                    asks,
+                    received_at_ms: received,
+                    sequence: None,
+                    health: BookHealth::Online,
+                };
+                let complete = !book.bids.is_empty() && !book.asks.is_empty();
+                if let Err(e) = book.validate(2_000, received) {
+                    tx.send(MarketEvent::MarketFault {
+                        market: sub.market.clone(),
+                        category: "invalid_rest_snapshot".into(),
+                        detail: format!("{}: {e}", sub.ccxt_symbol),
+                        received_at_ms: received,
+                    }).await.map_err(|e| fault(venue, "event_channel", e))?;
+                } else {
+                    tx.send(MarketEvent::Snapshot {
+                        book,
+                        exchange_ts_ms: ob.timestamp.filter(|timestamp| *timestamp > 0),
+                        complete,
+                        checksum_valid: true,
+                        raw_payload: Some(serde_json::json!({
+                            "source": "ccxt_rest",
+                            "symbol": ob.symbol,
+                            "timestamp": ob.timestamp,
+                            "nonce": ob.nonce,
+                            "bids": ob.bids.iter().map(|[p,q]| [p,q]).collect::<Vec<_>>(),
+                            "asks": ob.asks.iter().map(|[p,q]| [p,q]).collect::<Vec<_>>()
+                        })),
+                    }).await.map_err(|e| fault(venue, "event_channel", e))?;
+                }
+            }
+            Err(e) => {
+                let received = Utc::now().timestamp_millis();
+                tx.send(MarketEvent::MarketFault {
+                    market: sub.market.clone(),
+                    category: "rest_order_book".into(),
+                    detail: format!("{}: {e}", sub.ccxt_symbol),
+                    received_at_ms: received,
+                }).await.map_err(|e| fault(venue, "event_channel", e))?;
+            }
+        }
+    }};
+}
+
+
 macro_rules! rest_poller {
     ($runner:ident, $exchange:ty, $venue:literal) => {
         async fn $runner(
             assets: AssetRegistry,
             selected_assets: BTreeSet<String>,
+            schedule: Arc<RestPollSchedule>,
             tx: mpsc::Sender<MarketEvent>,
         ) -> std::result::Result<(), AdapterFault> {
             let venue = $venue;
@@ -64,7 +153,8 @@ macro_rules! rest_poller {
             let mut subs: Vec<MarketSubscription> = loaded.iter()
                 .filter(|m| m.spot && m.active == Some(true))
                 .filter(|m| !m.base.is_empty() && !m.quote.is_empty())
-                // Fiat quote markets are valid spot markets; exclude fiat only as the base.
+                // Fiat quote markets are valid for broad discovery; selected Explorer
+                // pairs deliberately contain only two verified crypto identities.
                 .filter(|m| !assets.is_fiat(venue, &m.base))
                 .filter(|m| {
                     if selected_assets.is_empty() { return true; }
@@ -87,77 +177,64 @@ macro_rules! rest_poller {
                 .collect();
             subs.sort_by(|a, b| a.ccxt_symbol.cmp(&b.ccxt_symbol));
             if subs.is_empty() {
-                return Err(fault(venue, "no_spot_markets", "CCXT returned no active non-fiat spot markets"));
+                return Err(fault(venue, "no_spot_markets", "CCXT returned no active eligible spot markets"));
             }
-            eprintln!("FEED_READY venue={} mode=ccxt_rest_round_robin active_spot_markets={}", venue, subs.len());
 
-            // One exchange instance and one worker per venue: the CCXT rate
-            // limiter is therefore shared across that venue's market requests.
             let delay = Duration::from_millis(poll_interval_ms(venue));
-            let mut cursor = 0usize;
-            loop {
-                let sub = &subs[cursor % subs.len()];
-                cursor = cursor.wrapping_add(1);
-                match exchange.fetch_order_book(&sub.ccxt_symbol, Some(100), Params::none()).await {
-                    Ok(ob) => {
-                        let mut bids: Vec<Level> = ob.bids.iter()
-                            .filter_map(|[p, q]| level(*p, *q)).collect();
-                        let mut asks: Vec<Level> = ob.asks.iter()
-                            .filter_map(|[p, q]| level(*p, *q)).collect();
-                        bids.sort_by(|a, b| b.price.cmp(&a.price));
-                        asks.sort_by(|a, b| a.price.cmp(&b.price));
-                        let received = Utc::now().timestamp_millis();
-                        let book = Book {
-                            market: sub.market.clone(),
-                            bids,
-                            asks,
-                            received_at_ms: received,
-                            // REST nonce values are snapshot identifiers, not proof
-                            // that independently fetched snapshots are contiguous.
-                            sequence: None,
-                            health: BookHealth::Online,
-                        };
-                        let complete = !book.bids.is_empty() && !book.asks.is_empty();
-                        if let Err(e) = book.validate(2_000, received) {
-                            tx.send(MarketEvent::MarketFault {
-                                market: sub.market.clone(),
-                                category: "invalid_rest_snapshot".into(),
-                                detail: format!("{}: {e}", sub.ccxt_symbol),
-                                received_at_ms: received,
-                            }).await.map_err(|e| fault(venue, "event_channel", e))?;
-                        } else {
-                            tx.send(MarketEvent::Snapshot {
-                                book,
-                                exchange_ts_ms: ob.timestamp.filter(|timestamp| *timestamp > 0),
-                                complete,
-                                checksum_valid: true,
-                                raw_payload: Some(serde_json::json!({
-                                    "source": "ccxt_rest",
-                                    "symbol": ob.symbol,
-                                    "timestamp": ob.timestamp,
-                                    "nonce": ob.nonce,
-                                    "bids": ob.bids.iter().map(|[p,q]| [p,q]).collect::<Vec<_>>(),
-                                    "asks": ob.asks.iter().map(|[p,q]| [p,q]).collect::<Vec<_>>()
-                                })),
-                            }).await.map_err(|e| fault(venue, "event_channel", e))?;
+            if schedule.pair_order.is_empty() {
+                eprintln!("FEED_READY venue={} mode=ccxt_rest_round_robin active_spot_markets={}", venue, subs.len());
+            } else {
+                eprintln!("FEED_READY venue={} mode=ccxt_rest_pair_batch active_spot_markets={} unordered_pairs={} pair_interval_ms={}",
+                    venue, subs.len(), schedule.pair_order.len(), schedule.interval.as_millis());
+            }
+
+            // Group every native market that represents each verified unordered pair.
+            // Native symbols and base/quote orientation remain untouched in MarketKey.
+            let mut pair_subscriptions = BTreeMap::<(String, String), Vec<usize>>::new();
+            if !schedule.pair_order.is_empty() {
+                for (index, sub) in subs.iter().enumerate() {
+                    let Some(base) = assets.canonical_crypto(venue, &sub.market.base) else { continue; };
+                    let Some(quote) = assets.canonical_crypto(venue, &sub.market.quote) else { continue; };
+                    let pair = if base <= quote {
+                        (base.to_owned(), quote.to_owned())
+                    } else {
+                        (quote.to_owned(), base.to_owned())
+                    };
+                    pair_subscriptions.entry(pair).or_default().push(index);
+                }
+            }
+
+            // Keep the existing broad-discovery rotation when no coin selection is set.
+            if schedule.pair_order.is_empty() {
+                let mut cursor = 0usize;
+                loop {
+                    let sub = &subs[cursor % subs.len()];
+                    cursor = cursor.wrapping_add(1);
+                    poll_market!(sub);
+                    tokio::time::sleep(delay).await;
+                }
+            } else {
+                // All REST venue workers share the same epoch and pair ordering.
+                // A slow venue never queues old pair requests: missed ticks are skipped.
+                let start = tokio::time::Instant::from_std(schedule.started_at);
+                let mut ticker = tokio::time::interval_at(start + schedule.interval, schedule.interval);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    ticker.tick().await;
+                    let elapsed_ms = Instant::now().saturating_duration_since(schedule.started_at).as_millis();
+                    let interval_ms = schedule.interval.as_millis().max(1);
+                    let tick_number = elapsed_ms / interval_ms;
+                    let pair_index = tick_number.saturating_sub(1) as usize % schedule.pair_order.len();
+                    if let Some(indices) = pair_subscriptions.get(&schedule.pair_order[pair_index]) {
+                        for index in indices {
+                            poll_market!(&subs[*index]);
                         }
                     }
-                    Err(e) => {
-                        let received = Utc::now().timestamp_millis();
-                        tx.send(MarketEvent::MarketFault {
-                            market: sub.market.clone(),
-                            category: "rest_order_book".into(),
-                            detail: format!("{}: {e}", sub.ccxt_symbol),
-                            received_at_ms: received,
-                        }).await.map_err(|e| fault(venue, "event_channel", e))?;
-                    }
                 }
-                tokio::time::sleep(delay).await;
             }
         }
     };
 }
-
 rest_poller!(poll_bingx, ccxt::Bingx, "bingx");
 rest_poller!(poll_bitfinex, ccxt::Bitfinex, "bitfinex");
 rest_poller!(poll_bitrue, ccxt::Bitrue, "bitrue");
@@ -173,16 +250,17 @@ async fn supervise<F, Fut>(
     venue: String,
     assets: AssetRegistry,
     selected_assets: BTreeSet<String>,
+    schedule: Arc<RestPollSchedule>,
     tx: mpsc::Sender<MarketEvent>,
     runner: F,
 ) where
-    F: Fn(AssetRegistry, BTreeSet<String>, mpsc::Sender<MarketEvent>) -> Fut + Copy + Send + 'static,
+    F: Fn(AssetRegistry, BTreeSet<String>, Arc<RestPollSchedule>, mpsc::Sender<MarketEvent>) -> Fut + Copy + Send + 'static,
     Fut: Future<Output = std::result::Result<(), AdapterFault>> + Send + 'static,
 {
     let mut delay = Duration::from_secs(2);
     loop {
         let started = Instant::now();
-        let run = AssertUnwindSafe(runner(assets.clone(), selected_assets.clone(), tx.clone())).catch_unwind();
+        let run = AssertUnwindSafe(runner(assets.clone(), selected_assets.clone(), schedule.clone(), tx.clone())).catch_unwind();
         tokio::pin!(run);
         let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
         heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -239,11 +317,18 @@ pub fn launch_ccxt_rest_feeds(
     all_venues: bool,
 ) -> Vec<JoinHandle<()>> {
     let mut handles = Vec::new();
+    let schedule = Arc::new(RestPollSchedule {
+        pair_order: selected_pair_order(selected_assets),
+        started_at: Instant::now(),
+        interval: Duration::from_millis(explorer_pair_poll_interval_ms()),
+    });
     macro_rules! launch {
         ($venue:literal, $runner:ident) => {{
-            eprintln!("FEED_PLAN venue={} mode=ccxt_rest_round_robin interval_ms={} market_source=live_ccxt_catalogue", $venue, poll_interval_ms($venue));
+            let mode = if schedule.pair_order.is_empty() { "ccxt_rest_round_robin" } else { "ccxt_rest_pair_batch" };
+            eprintln!("FEED_PLAN venue={} mode={} interval_ms={} market_source=live_ccxt_catalogue",
+                $venue, mode, if schedule.pair_order.is_empty() { poll_interval_ms($venue) } else { schedule.interval.as_millis() as u64 });
             handles.push(tokio::spawn(supervise(
-                $venue.to_string(), assets.clone(), selected_assets.clone(), tx.clone(), $runner
+                $venue.to_string(), assets.clone(), selected_assets.clone(), schedule.clone(), tx.clone(), $runner
             )));
         }};
     }
