@@ -261,6 +261,14 @@ fn journal_event(event: &MarketEvent, ingest_monotonic_ns: u64) -> Result<Journa
             *received_at_ms,
             None,
         ),
+        MarketEvent::PollMetric { venue, market, received_at_ms, .. } => (
+            "poll_metric",
+            Some(venue.clone()),
+            Some(market.clone()),
+            None,
+            *received_at_ms,
+            None,
+        ),
     };
     let n = EVENT_ID.fetch_add(1, Ordering::Relaxed);
     Ok(JournalEvent {
@@ -871,7 +879,7 @@ fn launch_opportunity_monitor(
                         books.mark_market(&market, BookHealth::Recovering);
                         eprintln!("Monitor market fault {} {} [{category}]: {detail}", market.venue, market.native_symbol);
                     }
-                    MarketEvent::Heartbeat { .. } => {}
+                    MarketEvent::Heartbeat { .. } | MarketEvent::PollMetric { .. } => {}
                 }
             }
             if !pending_books.is_empty() {
