@@ -2547,7 +2547,7 @@ async fn main() -> Result<()> {
         (
             launch_ccxt_feeds(&markets, &feed_assets, tx.clone()),
             launch_native_feeds(&markets, &feed_assets, tx.clone()),
-            launch_ccxt_pro_single_symbol_feeds(&markets, &feed_assets, tx.clone()),
+            launch_ccxt_pro_single_symbol_feeds(&markets, &feed_assets, tx.clone(), false),
         )
     } else {
         eprintln!("BOOK_FEEDS_DISABLED market-wide order books are off; candidate-only REST depth checks are active.");
