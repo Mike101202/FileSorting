@@ -68,10 +68,14 @@ fn selected_pair_order(selected_assets: &BTreeSet<String>) -> Vec<(String, Strin
 }
 
 fn explorer_pair_poll_interval_ms() -> u64 {
-    std::env::var("ARB_EXPLORER_PAIR_POLL_INTERVAL_MS")
+    let configured = std::env::var("ARB_FEED_DATA_DIR")
         .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|value| (250..=60_000).contains(value))
+        .map(|root| std::path::PathBuf::from(root).join("setup/explorer_poll_interval_ms.json"))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|value| serde_json::from_str::<u64>(&value).ok());
+    configured
+        .or_else(|| std::env::var("ARB_EXPLORER_PAIR_POLL_INTERVAL_MS").ok().and_then(|v| v.parse().ok()))
+        .filter(|value| (100..=1_500).contains(value))
         .unwrap_or(1_000)
 }
 
@@ -80,7 +84,33 @@ macro_rules! poll_market {
         let tx = $tx;
         let venue = $venue;
         let sub: &MarketSubscription = $sub;
-        match $exchange.fetch_order_book(&sub.ccxt_symbol, Some(100), Params::none()).await {
+        let request_started = Instant::now();
+        let result = $exchange.fetch_order_book(&sub.ccxt_symbol, Some(100), Params::none()).await;
+        let request_latency_ms = request_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let received_at_ms = Utc::now().timestamp_millis();
+        let (success, status_code, error_category) = match &result {
+            Ok(_) => (true, None, None),
+            Err(error) => {
+                let detail = error.to_string().to_ascii_lowercase();
+                let status = if detail.contains("418") { Some(418) } else if detail.contains("429") { Some(429) } else { None };
+                let category = if status == Some(418) || detail.contains("banned") { "ban_or_ip_restriction" }
+                    else if status == Some(429) || detail.contains("rate limit") || detail.contains("too many requests") { "rate_limited" }
+                    else if detail.contains("timeout") || detail.contains("timed out") { "timeout" }
+                    else { "api_error" };
+                (false, status, Some(category.to_string()))
+            }
+        };
+        tx.send(MarketEvent::PollMetric {
+            venue: venue.to_string(),
+            market: sub.ccxt_symbol.clone(),
+            interval_ms: explorer_pair_poll_interval_ms(),
+            request_latency_ms,
+            success,
+            status_code,
+            error_category,
+            received_at_ms,
+        }).await.map_err(|e| fault(venue, "event_channel", e))?;
+        match result {
             Ok(ob) => {
                 let mut bids: Vec<Level> = ob.bids.iter()
                     .filter_map(|[p, q]| level(*p, *q)).collect();
@@ -218,19 +248,28 @@ macro_rules! rest_poller {
             } else {
                 // All REST venue workers share the same epoch and pair ordering.
                 // A slow venue never queues old pair requests: missed ticks are skipped.
-                let start = tokio::time::Instant::from_std(schedule.started_at);
-                let mut ticker = tokio::time::interval_at(start + schedule.interval, schedule.interval);
-                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let mut interval_ms = explorer_pair_poll_interval_ms();
+                let mut next_tick = tokio::time::Instant::from_std(schedule.started_at)
+                    + Duration::from_millis(interval_ms);
+                let mut tick_number = 0u64;
                 loop {
-                    ticker.tick().await;
-                    let elapsed_ms = Instant::now().saturating_duration_since(schedule.started_at).as_millis();
-                    let interval_ms = schedule.interval.as_millis().max(1);
-                    let tick_number = elapsed_ms / interval_ms;
+                    tokio::time::sleep_until(next_tick).await;
+                    let current_interval_ms = explorer_pair_poll_interval_ms();
+                    if current_interval_ms != interval_ms {
+                        interval_ms = current_interval_ms;
+                        next_tick = tokio::time::Instant::now() + Duration::from_millis(interval_ms);
+                    }
+                    tick_number = tick_number.saturating_add(1);
                     let pair_index = tick_number.saturating_sub(1) as usize % schedule.pair_order.len();
                     if let Some(indices) = pair_subscriptions.get(&schedule.pair_order[pair_index]) {
                         for index in indices {
                             poll_market!(&mut exchange, &tx, venue, &subs[*index]);
                         }
+                    }
+                    let now = tokio::time::Instant::now();
+                    next_tick += Duration::from_millis(interval_ms);
+                    if next_tick <= now {
+                        next_tick = now + Duration::from_millis(interval_ms);
                     }
                 }
             }
