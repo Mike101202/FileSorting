@@ -65,6 +65,11 @@ impl NetworkStatus {
         };
         let min = successful.first().copied();
         let max = successful.last().copied();
+        let jitter = self.samples.iter().filter_map(|v| *v).collect::<Vec<_>>()
+            .windows(2).map(|pair| (pair[1] - pair[0]).abs()).collect::<Vec<_>>();
+        let jitter_ms = if jitter.is_empty() { None } else {
+            Some(jitter.iter().sum::<f64>() / jitter.len() as f64)
+        };
         let failures = self.samples.iter().filter(|v| v.is_none()).count();
         let loss = if self.samples.is_empty() { 0.0 } else {
             failures as f64 * 100.0 / self.samples.len() as f64
@@ -78,6 +83,7 @@ impl NetworkStatus {
             "average_rtt_ms": avg,
             "min_rtt_ms": min,
             "max_rtt_ms": max,
+            "jitter_ms": jitter_ms,
             "packet_loss_pct": loss,
             "samples": self.samples.len(),
             "consecutive_failures": self.consecutive_failures,
@@ -110,14 +116,22 @@ fn ping_once(target: &str) -> std::result::Result<f64, String> {
     Err("ping succeeded but RTT was not present in output".into())
 }
 
-fn start_network_monitor(status: Arc<Mutex<NetworkStatus>>) {
+fn start_network_monitor(status: Arc<Mutex<NetworkStatus>>, output_path: PathBuf) {
     thread::spawn(move || loop {
         let target = match status.lock() {
             Ok(state) => state.target.clone(),
             Err(_) => return,
         };
         let result = ping_once(&target);
-        if let Ok(mut state) = status.lock() { state.record(result); } else { return; }
+        let snapshot = if let Ok(mut state) = status.lock() {
+            state.record(result);
+            state.json()
+        } else { return; };
+        if let Some(parent) = output_path.parent() { let _ = fs::create_dir_all(parent); }
+        let temporary = output_path.with_extension("json.tmp");
+        if let Ok(bytes) = serde_json::to_vec(&snapshot) {
+            if fs::write(&temporary, bytes).is_ok() { let _ = fs::rename(&temporary, &output_path); }
+        }
         thread::sleep(Duration::from_secs(5));
     });
 }
@@ -412,7 +426,7 @@ fn main() -> Result<()> {
     let listener=TcpListener::bind(&address).with_context(||format!("bind control page at {address}"))?;
     let ping_target=env::var("ARB_PING_TARGET").unwrap_or_else(|_| "8.8.8.8".into());
     let network=Arc::new(Mutex::new(NetworkStatus::new(ping_target)));
-    start_network_monitor(Arc::clone(&network));
+    start_network_monitor(Arc::clone(&network), root.join("data/network_status.json"));
     let mut controller=Controller{root:root.clone(),engine:None,collector:None,explorer:None,configure:None,started_at:None,last_exit:None,network};
     // The configuration page is a companion service started by this one command.
     controller.configure=Some(spawn_logged(&root,"arb_configure",&[],"arb_configure.log",&[("ARB_CONFIG_ROOT",root.to_string_lossy().as_ref())])?);
