@@ -80,7 +80,7 @@ fn explorer_pair_poll_interval_ms() -> u64 {
 }
 
 macro_rules! poll_market {
-    ($exchange:expr, $tx:expr, $venue:expr, $sub:expr) => {{
+    ($exchange:expr, $tx:expr, $venue:expr, $sub:expr, $interval_ms:expr) => {{
         let tx = $tx;
         let venue = $venue;
         let sub: &MarketSubscription = $sub;
@@ -103,7 +103,7 @@ macro_rules! poll_market {
         tx.send(MarketEvent::PollMetric {
             venue: venue.to_string(),
             market: sub.ccxt_symbol.clone(),
-            interval_ms: explorer_pair_poll_interval_ms(),
+            interval_ms: $interval_ms,
             request_latency_ms,
             success,
             status_code,
@@ -249,7 +249,7 @@ macro_rules! rest_poller {
                 loop {
                     let sub = &subs[cursor % subs.len()];
                     cursor = cursor.wrapping_add(1);
-                    poll_market!(&mut exchange, &tx, venue, sub);
+                    poll_market!(&mut exchange, &tx, venue, sub, delay.as_millis().min(u64::MAX as u128) as u64);
                     tokio::time::sleep(delay).await;
                 }
             } else {
@@ -270,7 +270,7 @@ macro_rules! rest_poller {
                     let pair_index = tick_number.saturating_sub(1) as usize % schedule.pair_order.len();
                     if let Some(indices) = pair_subscriptions.get(&schedule.pair_order[pair_index]) {
                         for index in indices {
-                            poll_market!(&mut exchange, &tx, venue, &subs[*index]);
+                            poll_market!(&mut exchange, &tx, venue, &subs[*index], interval_ms);
                         }
                     }
                     let now = tokio::time::Instant::now();
