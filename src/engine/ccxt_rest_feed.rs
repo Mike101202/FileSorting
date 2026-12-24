@@ -107,13 +107,13 @@ macro_rules! poll_market {
             request_latency_ms,
             success,
             status_code,
-            error_category,
+            error_category: error_category.clone(),
             received_at_ms,
         }).await.map_err(|e| fault(venue, "event_channel", e))?;
         if !success {
-            match status_code {
-                Some(418) => tokio::time::sleep(Duration::from_secs(60)).await,
-                Some(429) => tokio::time::sleep(Duration::from_secs(5)).await,
+            match error_category.as_deref() {
+                Some("ban_or_ip_restriction") => tokio::time::sleep(Duration::from_secs(60)).await,
+                Some("rate_limited") => tokio::time::sleep(Duration::from_secs(5)).await,
                 _ => {}
             }
         }
