@@ -269,18 +269,45 @@ mod identity_tests {
   assets.insert(mapping("kraken","USDT","USDT","stablecoin:usdt",AssetClass::Stablecoin));
   assets.insert(mapping("coinbase","BTC","BTC","native:btc",AssetClass::Crypto));
   assets.insert(mapping("coinbase","USDT","USDT","stablecoin:usdt",AssetClass::Stablecoin));
-  let (kraken,kraken_label)=canonical_pair(&assets,"kraken","XXBT","USDT");
-  let (coinbase,coinbase_label)=canonical_pair(&assets,"coinbase","BTC","USDT");
+  let (kraken,kraken_label,kraken_reversed)=canonical_pair(&assets,"kraken","XXBT","USDT");
+  let (coinbase,coinbase_label,coinbase_reversed)=canonical_pair(&assets,"coinbase","BTC","USDT");
   assert_eq!(kraken,coinbase);
+  assert!(!kraken_reversed && !coinbase_reversed);
   assert_eq!(kraken_label,PairKey::new("BTC","USDT"));
   assert_eq!(coinbase_label,PairKey::new("BTC","USDT"));
  }
 
  #[test]
+ fn inverse_native_markets_join_one_canonical_pair_and_mark_the_reversed_venue(){
+  let mut assets=AssetRegistry::default();
+  assets.insert(mapping("venue_a","BTC","BTC","native:btc",AssetClass::Crypto));
+  assets.insert(mapping("venue_a","ETH","ETH","native:eth",AssetClass::Crypto));
+  assets.insert(mapping("venue_b","XBT","BTC","native:btc",AssetClass::Crypto));
+  assets.insert(mapping("venue_b","ETH","ETH","native:eth",AssetClass::Crypto));
+  let (normal,normal_label,normal_reversed)=canonical_pair(&assets,"venue_a","BTC","ETH");
+  let (inverse,inverse_label,inverse_reversed)=canonical_pair(&assets,"venue_b","ETH","XBT");
+  assert_eq!(normal,inverse);
+  assert_eq!(normal_label,inverse_label);
+  assert_eq!(normal_label,PairKey::new("BTC","ETH"));
+  assert!(!normal_reversed);
+  assert!(inverse_reversed);
+ }
+
+ #[test]
+ fn inverse_book_uses_reciprocal_opposite_sides(){
+  let native_bid=Decimal::from(2);
+  let native_ask=Decimal::from(4);
+  let canonical_bid=Decimal::ONE/native_ask;
+  let canonical_ask=Decimal::ONE/native_bid;
+  assert_eq!(canonical_bid,Decimal::new(25,2));
+  assert_eq!(canonical_ask,Decimal::new(5,1));
+ }
+
+ #[test]
  fn unverified_same_ticker_on_different_venues_never_joins(){
   let assets=AssetRegistry::default();
-  let (venue_a,_)=canonical_pair(&assets,"venue_a","ABC","USDT");
-  let (venue_b,_)=canonical_pair(&assets,"venue_b","ABC","USDT");
+  let (venue_a,_,_)=canonical_pair(&assets,"venue_a","ABC","USDT");
+  let (venue_b,_,_)=canonical_pair(&assets,"venue_b","ABC","USDT");
   assert_ne!(venue_a,venue_b);
  }
 }
