@@ -240,13 +240,14 @@ pub fn launch_ccxt_pro_single_symbol_feeds(
     markets: &MarketRegistry,
     assets: &AssetRegistry,
     tx: mpsc::Sender<MarketEvent>,
+    selected_coin_filter: bool,
 ) -> Vec<JoinHandle<()>> {
     let mut handles = Vec::new();
     macro_rules! launch {
         ($venue:literal, $runner:ident) => {{
             let all = markets.subscriptions_for_venue($venue, assets);
             let total = all.len();
-            let selected = selected_markets(all, $venue);
+            let selected = if selected_coin_filter { all } else { selected_markets(all, $venue) };
             for sub in selected.iter().cloned() {
                 handles.push(tokio::spawn(supervise($venue.into(), sub, tx.clone(), $runner)));
             }
