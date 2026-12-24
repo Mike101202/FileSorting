@@ -65,7 +65,7 @@ async function refresh(){try{let s=await(await fetch('/api/state')).json();let s
 async function act(url){let r=await fetch(url,{method:'POST'});document.getElementById('msg').textContent=r.ok?'Updated':'Request failed';refresh()}
 async function clearScoreboard(){if(!confirm('Clear cumulative Explorer scores and awarded opportunity history? This cannot be undone.'))return;let r=await fetch('/api/scoreboard/clear',{method:'POST'});document.getElementById('msg').textContent=r.ok?'Scoreboard cleared':'Could not clear scoreboard';refresh()}
 async function save(){if(document.getElementById('coins').selectedOptions.length>7){document.getElementById('msg').textContent='Select a maximum of seven coins';return}let body={interval_ms:Math.round(Number(document.getElementById('interval').value)*1000),minimum_gap_pct:String(document.getElementById('cutoff').value),max_book_age_ms:Math.round(Number(document.getElementById('max-age').value)*1000),venues:Array.from(document.getElementById('venues').selectedOptions).map(x=>x.value),coins:Array.from(document.getElementById('coins').selectedOptions).map(x=>x.value)};let r=await fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(r.ok){intervalDirty=false;cutoffDirty=false;maxAgeDirty=false;document.getElementById('msg').textContent='Selections applied'}else{document.getElementById('msg').textContent='Stop Explorer first; select no more than seven verified coins'}refresh()}
-async function savePolling(){const ms=Math.round(Number(document.getElementById('poll-interval').value)*1000);if(ms<100||ms>1500){document.getElementById('msg').textContent='Polling interval must be 0.1–1.5 seconds';return}const r=await fetch('/api/polling/interval',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({interval_ms:ms})});if(r.ok){pollIntervalDirty=false;document.getElementById('msg').textContent='Polling interval updated; REST workers apply it on the next tick'}else{document.getElementById('msg').textContent='Could not update polling interval'}refresh()}
+async function savePolling(){const ms=Math.round(Number(document.getElementById('poll-interval').value)*1000);if(ms<100||ms>1500||ms%100!==0){document.getElementById('msg').textContent='Polling interval must be 0.1–1.5 seconds in 0.1-second steps';return}const r=await fetch('/api/polling/interval',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({interval_ms:ms})});if(r.ok){pollIntervalDirty=false;document.getElementById('msg').textContent='Polling interval updated; REST workers apply it on the next tick'}else{document.getElementById('msg').textContent='Could not update polling interval'}refresh()}
 refresh();setInterval(refresh,1000);
 </script></body></html>"#;
 
@@ -89,7 +89,7 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
  "scoreboard":r.explorer.scoreboard().into_iter().map(|row|display_score(row,&r.pair_labels)).collect::<Vec<_>>()}))
 }
 async fn set_polling_interval(State(a):State<App>,Json(c):Json<PollingConfig>)->StatusCode{
- if !(100..=1_500).contains(&c.interval_ms){return StatusCode::BAD_REQUEST}
+ if !(100..=1_500).contains(&c.interval_ms) || c.interval_ms % 100 != 0 {return StatusCode::BAD_REQUEST}
  let mut r=a.inner.lock().await;
  let setup_dir=r.path.parent().unwrap_or(std::path::Path::new("data")).join("setup");
  if let Err(error)=std::fs::create_dir_all(&setup_dir).and_then(|_|std::fs::write(setup_dir.join("explorer_poll_interval_ms.json"),c.interval_ms.to_string())){
