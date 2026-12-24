@@ -176,7 +176,7 @@ async fn supervise<F, Fut>(
     tx: mpsc::Sender<MarketEvent>,
     runner: F,
 ) where
-    F: Fn(AssetRegistry, mpsc::Sender<MarketEvent>) -> Fut + Copy + Send + 'static,
+    F: Fn(AssetRegistry, BTreeSet<String>, mpsc::Sender<MarketEvent>) -> Fut + Copy + Send + 'static,
     Fut: Future<Output = std::result::Result<(), AdapterFault>> + Send + 'static,
 {
     let mut delay = Duration::from_secs(2);
