@@ -2644,7 +2644,7 @@ async fn main() -> Result<()> {
                 MarketEvent::Snapshot { .. } => snapshots_in_batch += 1,
                 MarketEvent::Delta { .. } => deltas_in_batch += 1,
                 MarketEvent::Fault { .. } | MarketEvent::MarketFault { .. } => faults_in_batch += 1,
-                MarketEvent::Heartbeat { .. } => {}
+                MarketEvent::Heartbeat { .. } | MarketEvent::PollMetric { .. } => {}
             }
         }
         counters.events.fetch_add(batch.len() as u64, Ordering::Relaxed);
@@ -2728,7 +2728,7 @@ async fn main() -> Result<()> {
                     feed_books.mark_market(&market, BookHealth::Recovering);
                     eprintln!("Feed market fault {} {} [{category}]: {detail}", market.venue, market.native_symbol);
                 }
-                MarketEvent::Heartbeat { .. } => {}
+                MarketEvent::Heartbeat { .. } | MarketEvent::PollMetric { .. } => {}
             }
         }
     }
