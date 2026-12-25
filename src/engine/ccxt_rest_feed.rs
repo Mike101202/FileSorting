@@ -80,7 +80,7 @@ fn explorer_pair_poll_interval_ms() -> u64 {
 }
 
 macro_rules! poll_market {
-    ($exchange:expr, $tx:expr, $venue:expr, $sub:expr, $interval_ms:expr) => {{
+    ($exchange:expr, $tx:expr, $venue:expr, $sub:expr, $interval_ms:expr, $last_request_started:expr) => {{
         let tx = $tx;
         let venue = $venue;
         let sub: &MarketSubscription = $sub;
