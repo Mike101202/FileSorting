@@ -181,12 +181,12 @@ async fn main() -> Result<()> {
         .unwrap_or(true);
     if rest_enabled {
         eprintln!("Broad REST discovery enabled by default: all active spot markets (including crypto/crypto pairs) on the REST venues are rotated through; this is historical research data, not execution-grade streaming. Set ARB_ENABLE_REST_DISCOVERY=0 to use the capped single-symbol WebSocket mode instead.");
-        tasks.extend(launch_ccxt_rest_feeds(&assets, &selected_coins, tx, true));
+        tasks.extend(launch_ccxt_rest_feeds(&assets, &explorer_filter, tx, true));
     } else {
         // Bitfinex is isolated on REST because its CCXT Pro checksum handler
         // panics on otherwise recoverable checksum mismatches.
-        tasks.extend(launch_ccxt_rest_feeds(&assets, &selected_coins, tx.clone(), false));
-        tasks.extend(launch_ccxt_pro_single_symbol_feeds(&active_markets, &assets, tx, !selected_coins.is_empty()));
+        tasks.extend(launch_ccxt_rest_feeds(&assets, &explorer_filter, tx.clone(), false));
+        tasks.extend(launch_ccxt_pro_single_symbol_feeds(&active_markets, &assets, tx, false));
     }
     let run_for_secs = std::env::var("ARB_RUN_FOR_SECS")
         .ok()
