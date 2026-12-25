@@ -398,6 +398,11 @@ async fn main() -> Result<()> {
            // Publish only after all rolling files for this cycle have been rewritten.
            advance_book_stream_generation(&output_root)?;
 
+           let retired_books = store.prune_stale(chrono::Utc::now().timestamp_millis(), 300_000);
+           if retired_books > 0 {
+               eprintln!("BOOK_STORE_PRUNED stale_books={retired_books}");
+           }
+
            // Catalogue-derived starting budget, compared with measured 60-second
            // volume. A 50% burst allowance protects the collector from short spikes.
            let market_count = markets.len().max(1) as u64;
