@@ -95,4 +95,30 @@ mod tests {
 
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn bounded_tail_reads_resume_without_skipping_records() {
+        let path = std::env::temp_dir().join(format!(
+            "arb-jsonl-tail-batch-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let mut bytes = Vec::new();
+        for value in 0..300u64 {
+            serde_json::to_writer(&mut bytes, &Row { value }).unwrap();
+            bytes.push(b'\\n');
+        }
+        std::fs::write(&path, bytes).unwrap();
+        let mut tail = JsonlTail::open(&path).unwrap();
+        let first: Vec<Row> = tail.read_new_limit(128).unwrap();
+        let second: Vec<Row> = tail.read_new_limit(128).unwrap();
+        let third: Vec<Row> = tail.read_new_limit(128).unwrap();
+        assert_eq!(first.len(), 128);
+        assert_eq!(second.len(), 128);
+        assert_eq!(third.len(), 44);
+        assert_eq!(first[0].value, 0);
+        assert_eq!(second[0].value, 128);
+        assert_eq!(third[0].value, 256);
+        std::fs::remove_file(path).unwrap();
+    }
+
 }
