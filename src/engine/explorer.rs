@@ -84,7 +84,7 @@ pub struct Explorer {
 }
 impl Explorer {
     pub fn new(config: ExplorerConfig) -> Self {
-        Self { config, max_book_age_ms: 2_000, running: false, interval_started_ms: None,
+        Self { config, max_book_age_ms: 20_000, running: false, interval_started_ms: None,
             latest: BTreeMap::new(), interval_winners: BTreeMap::new(),
             scoreboard: BTreeMap::new(), awarded_opportunities: Vec::new() }
     }
