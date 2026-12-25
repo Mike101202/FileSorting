@@ -11,6 +11,9 @@ use std::{
 };
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
+/// Keep enough depth for multi-level sizing without retaining exchange-wide raw depth.
+const MAX_RETAINED_BOOK_LEVELS: usize = 100;
+
 // CCXT creates a REST market-catalogue request for each exchange instance.
 // A process-wide gate prevents dozens of feed tasks bootstrapping together.
 static MARKET_BOOTSTRAP_GATE: OnceLock<Arc<Semaphore>> = OnceLock::new();
@@ -125,6 +128,8 @@ impl BookStore {
             return Err("snapshot incomplete or checksum invalid".into());
         }
         book.health = BookHealth::Online;
+        book.bids.truncate(MAX_RETAINED_BOOK_LEVELS);
+        book.asks.truncate(MAX_RETAINED_BOOK_LEVELS);
         if let Err(error) = book.validate(i64::MAX, book.received_at_ms) {
             if let Some(previous) = self.books.get_mut(&key) {
                 previous.health = BookHealth::Recovering;
@@ -197,6 +202,8 @@ impl BookStore {
             }
             return Err(format!("delta rejected; fresh snapshot required: {e}"));
         }
+        next.bids.truncate(MAX_RETAINED_BOOK_LEVELS);
+        next.asks.truncate(MAX_RETAINED_BOOK_LEVELS);
         self.books.insert(market.clone(), next);
         if let Some(m) = self.meta.get_mut(market) {
             m.exchange_ts_ms = exchange_ts_ms;
@@ -210,6 +217,18 @@ impl BookStore {
     }
     pub fn all(&self) -> Vec<Book> {
         self.books.values().cloned().collect()
+    }
+    /// Retire books that can no longer contribute to a live comparison.
+    /// Metadata is removed in lockstep so neither map grows with dead markets.
+    pub fn prune_stale(&mut self, now_ms: i64, max_age_ms: i64) -> usize {
+        let before = self.books.len();
+        self.books.retain(|_, book| {
+            let age = now_ms.saturating_sub(book.received_at_ms);
+            age >= 0 && age <= max_age_ms
+        });
+        let retained_books = &self.books;
+        self.meta.retain(|key, _| retained_books.contains_key(key));
+        before.saturating_sub(self.books.len())
     }
     pub fn count_venue(&self, venue: &str) -> usize {
         self.books.keys().filter(|k| k.venue == venue).count()
@@ -332,6 +351,27 @@ mod tests {
             health: BookHealth::Online,
         }
     }
+    #[test]
+    fn snapshots_are_depth_bounded_and_stale_books_are_pruned() {
+        let mut store = BookStore::default();
+        let mut book = sample();
+        book.bids = (0..150).map(|i| Level {
+            price: Decimal::from(200 - i),
+            amount: Decimal::ONE,
+        }).collect();
+        book.asks = (0..150).map(|i| Level {
+            price: Decimal::from(201 + i),
+            amount: Decimal::ONE,
+        }).collect();
+        let key = book.market.clone();
+        store.snapshot(book, None, true, true).unwrap();
+        assert_eq!(store.get(&key).unwrap().bids.len(), MAX_RETAINED_BOOK_LEVELS);
+        assert_eq!(store.get(&key).unwrap().asks.len(), MAX_RETAINED_BOOK_LEVELS);
+        assert_eq!(store.prune_stale(10_000, 1_000), 1);
+        assert!(store.get(&key).is_none());
+        assert_eq!(store.prune_stale(10_000, 1_000), 0);
+    }
+
     #[test]
     fn regressive_snapshot_quarantines_book_until_recovery_snapshot() {
         let mut store = BookStore::default();

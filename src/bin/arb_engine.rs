@@ -882,6 +882,10 @@ fn launch_opportunity_monitor(
                     MarketEvent::Heartbeat { .. } | MarketEvent::PollMetric { .. } => {}
                 }
             }
+            // Execution-side books are short-lived; do not retain every market
+            // ever seen in the full discovery stream.
+            let book_retention_ms = risk_config.max_book_age_ms.max(2_000).saturating_mul(3);
+            books.prune_stale(Utc::now().timestamp_millis(), book_retention_ms);
             if !pending_books.is_empty() {
                 let inventory_stale = inventory_valid_until_ms
                     .is_some_and(|until| Utc::now().timestamp_millis() > until);
@@ -1081,6 +1085,7 @@ fn launch_ripple_monitor(
                     MarketEvent::Heartbeat { .. } | MarketEvent::PollMetric { .. } => {}
                 }
             }
+            books.prune_stale(Utc::now().timestamp_millis(), 60_000);
         }
     });
     Ok(handle)
@@ -2539,7 +2544,7 @@ async fn main() -> Result<()> {
     // Legacy full-book feeds are retained for controlled testing, but are
     // not started by default. Set ARB_ENABLE_BOOK_FEEDS=1 to opt in.
     let book_feeds_enabled = env::var("ARB_ENABLE_BOOK_FEEDS").as_deref() == Ok("1");
-    let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
+    let (tx, mut rx) = mpsc::channel::<MarketEvent>(5_000);
     let _collector_book_reader = if !book_feeds_enabled {
         let collector_books = root.join("data/live_books.jsonl");
         if collector_books.is_file() {
@@ -2627,8 +2632,6 @@ async fn main() -> Result<()> {
         }
     });
 
-    let mut feed_books = BookStore::default();
-
     let mut last_journal_prune = std::time::Instant::now();
     while let Some(first) = rx.recv().await {
         // The market journal is a continuous 60-second rolling window.
@@ -2675,70 +2678,6 @@ async fn main() -> Result<()> {
             last_journal_prune = std::time::Instant::now();
         }
         journal_update_tx.send_modify(|version| *version = version.wrapping_add(1));
-        for (event, _) in batch {
-            match event {
-                MarketEvent::Snapshot {
-                    book,
-                    exchange_ts_ms,
-                    complete,
-                    checksum_valid,
-                    ..
-                } => {
-                    let venue = book.market.venue.clone();
-                    if let Err(error) =
-                        feed_books.snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid)
-                    {
-                        feed_books.mark_venue(&venue, BookHealth::Recovering);
-                        eprintln!(
-                            "Feed rejected snapshot {venue} {}: {error}",
-                            book.market.native_symbol
-                        );
-                    }
-                }
-                MarketEvent::Delta {
-                    market,
-                    exchange_ts_ms,
-                    received_at_ms,
-                    sequence,
-                    previous_sequence,
-                    bids,
-                    asks,
-                    checksum_valid,
-                    ..
-                } => {
-                    if let Err(error) = feed_books.delta(
-                        &market,
-                        received_at_ms,
-                        exchange_ts_ms,
-                        sequence,
-                        previous_sequence,
-                        &bids,
-                        &asks,
-                        checksum_valid,
-                    ) {
-                        feed_books.mark_venue(&market.venue, BookHealth::Recovering);
-                        eprintln!(
-                            "Feed book resync required {} {}: {error}",
-                            market.venue, market.native_symbol
-                        );
-                    }
-                }
-                MarketEvent::Fault {
-                    venue,
-                    category,
-                    detail,
-                    ..
-                } => {
-                    feed_books.mark_venue(&venue, BookHealth::Degraded);
-                    eprintln!("Feed venue fault {venue} [{category}]: {detail}");
-                }
-                MarketEvent::MarketFault { market, category, detail, .. } => {
-                    feed_books.mark_market(&market, BookHealth::Recovering);
-                    eprintln!("Feed market fault {} {} [{category}]: {detail}", market.venue, market.native_symbol);
-                }
-                MarketEvent::Heartbeat { .. } | MarketEvent::PollMetric { .. } => {}
-            }
-        }
     }
 
     Ok(())
