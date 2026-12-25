@@ -93,6 +93,20 @@ struct FeedStatus {
 
 
 
+/// REST polling is a constrained discovery path, not the collector's
+/// subscription universe. Use the saved Explorer coin selection to prioritise
+/// only the selected unordered crypto pairs; WebSocket/native feeds remain broad.
+fn load_explorer_rest_selection(output_root: &PathBuf) -> BTreeSet<String> {
+    let path = output_root.join("setup/explorer_config.json");
+    let Ok(bytes) = std::fs::read(path) else { return BTreeSet::new(); };
+    let Ok(config) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return BTreeSet::new(); };
+    config.get("coins").and_then(serde_json::Value::as_array)
+        .into_iter().flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
 fn retain_jsonl_window(file: &mut std::fs::File, key: &str, cutoff_ms: i64) -> Result<u64> {
  file.flush()?; let mut reader=file.try_clone()?; reader.seek(SeekFrom::Start(0))?;
  let mut input=Vec::new(); reader.read_to_end(&mut input)?; let before=input.len() as u64;
@@ -161,18 +175,20 @@ async fn main() -> Result<()> {
         .unwrap_or("normalized_market_data/exchange_asset_registry.jsonl");
     let markets = MarketRegistry::load_jsonl(market_path)?;
     let assets = AssetRegistry::load_jsonl(asset_path)?;
-    // Explorer screening selections must not constrain market collection.
-    // Keep collecting the full market universe selected by the companion setup;
-    // the Explorer applies its own venue/coin filters at comparison time.
-    let explorer_filter = BTreeSet::new();
+    // Keep the WebSocket/native collector universe broad. REST is sequential
+    // and cannot rotate the entire catalogue quickly, so prioritise the saved
+    // Explorer unordered coin pairs without changing the WS subscriptions.
+    let explorer_filter = load_explorer_rest_selection(&output_root);
+    eprintln!("REST_EXPLORER_SELECTION selected_assets={} selected_unordered_pairs={}",
+        explorer_filter.len(), explorer_filter.len().saturating_mul(explorer_filter.len().saturating_sub(1)) / 2);
     let active_markets = markets.filtered_for_selected_coins(&assets, &explorer_filter);
     eprintln!("MARKET_FEED_UNIVERSE catalogue_markets={} subscribed_markets={}",
         markets.len(), active_markets.len());
     let channel_capacity = std::env::var("ARB_EVENT_CHANNEL_CAPACITY")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
-        .filter(|v| (1_000..=500_000).contains(v))
-        .unwrap_or(50_000);
+        .filter(|v| (1_000..=100_000).contains(v))
+        .unwrap_or(5_000);
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(channel_capacity);
     let mut tasks = launch_ccxt_feeds(&active_markets, &assets, tx.clone());
     tasks.extend(launch_native_feeds(&active_markets, &assets, tx.clone()));
