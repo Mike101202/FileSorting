@@ -11,6 +11,9 @@ use std::{
 };
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 
+/// Keep enough depth for multi-level sizing without retaining exchange-wide raw depth.
+const MAX_RETAINED_BOOK_LEVELS: usize = 100;
+
 // CCXT creates a REST market-catalogue request for each exchange instance.
 // A process-wide gate prevents dozens of feed tasks bootstrapping together.
 static MARKET_BOOTSTRAP_GATE: OnceLock<Arc<Semaphore>> = OnceLock::new();
@@ -125,6 +128,8 @@ impl BookStore {
             return Err("snapshot incomplete or checksum invalid".into());
         }
         book.health = BookHealth::Online;
+        book.bids.truncate(MAX_RETAINED_BOOK_LEVELS);
+        book.asks.truncate(MAX_RETAINED_BOOK_LEVELS);
         if let Err(error) = book.validate(i64::MAX, book.received_at_ms) {
             if let Some(previous) = self.books.get_mut(&key) {
                 previous.health = BookHealth::Recovering;
@@ -197,6 +202,8 @@ impl BookStore {
             }
             return Err(format!("delta rejected; fresh snapshot required: {e}"));
         }
+        next.bids.truncate(MAX_RETAINED_BOOK_LEVELS);
+        next.asks.truncate(MAX_RETAINED_BOOK_LEVELS);
         self.books.insert(market.clone(), next);
         if let Some(m) = self.meta.get_mut(market) {
             m.exchange_ts_ms = exchange_ts_ms;
@@ -210,6 +217,17 @@ impl BookStore {
     }
     pub fn all(&self) -> Vec<Book> {
         self.books.values().cloned().collect()
+    }
+    /// Retire books that can no longer contribute to a live comparison.
+    /// Metadata is removed in lockstep so neither map grows with dead markets.
+    pub fn prune_stale(&mut self, now_ms: i64, max_age_ms: i64) -> usize {
+        let before = self.books.len();
+        self.books.retain(|_, book| {
+            let age = now_ms.saturating_sub(book.received_at_ms);
+            age >= 0 && age <= max_age_ms
+        });
+        self.meta.retain(|key, _| self.books.contains_key(key));
+        before.saturating_sub(self.books.len())
     }
     pub fn count_venue(&self, venue: &str) -> usize {
         self.books.keys().filter(|k| k.venue == venue).count()
