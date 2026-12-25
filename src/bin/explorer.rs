@@ -166,7 +166,7 @@ async fn clear_scoreboard(State(a):State<App>)->StatusCode{
 }
 async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
  if c.interval_ms<1000||c.minimum_gap_pct<Decimal::ZERO||!(100..=300_000).contains(&c.max_book_age_ms){return StatusCode::BAD_REQUEST}
- let mut r=a.inner.lock().await;if r.explorer.is_running(){return StatusCode::CONFLICT}
+ let mut r=a.inner.lock().await;if r.explorer.is_running()||r.discovery_started_ms.is_some(){return StatusCode::CONFLICT}
  let venues:BTreeSet<String>=c.venues.iter().map(|v|canonical_venue_id(v)).collect();
  let coins:BTreeSet<String>=c.coins.into_iter().collect();
  if venues.is_empty() || coins.len()<2 || coins.len()>7 || coins.iter().any(|coin|!r.available_coins.contains_key(coin)) || venues.iter().any(|venue|!r.available_venues.contains(venue)){eprintln!("Explorer config rejected: venues={}, assets={}, invalid_assets={:?}, invalid_venues={:?}",venues.len(),coins.len(),coins.iter().filter(|coin|!r.available_coins.contains_key(*coin)).collect::<Vec<_>>(),venues.iter().filter(|venue|!r.available_venues.contains(*venue)).collect::<Vec<_>>());return StatusCode::BAD_REQUEST}
