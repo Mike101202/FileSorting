@@ -296,8 +296,8 @@ async fn consume(app:App)->Result<()>{
  explorer.set_max_book_age_ms(max_book_age_ms);
  if scoreboard_path.exists(){let rows:Vec<PairScore>=serde_json::from_slice(&std::fs::read(&scoreboard_path)?)?;explorer.restore_scoreboard(rows);}
  if opportunities_path.exists(){let rows:Vec<PairOpportunity>=serde_json::from_slice(&std::fs::read(&opportunities_path)?)?;explorer.restore_awarded_opportunities(rows);}
- // The Explorer service starts with the last saved screening configuration.
- explorer.start(chrono::Utc::now().timestamp_millis());
+ // Keep Explorer stopped on service startup so the operator can change
+ // screening targets and thresholds before explicitly starting comparisons.
  let rt=Runtime{explorer,venues,pairs:selected_pairs,coins,available_coins,interval_ms,poll_interval_ms,cutoff,max_book_age_ms,scoreboard_path,opportunities_path,available_venues,available_pairs,pair_labels,assets,latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,network_path,partial:Vec::new()};
  let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let health_bg=app.clone();tokio::spawn(async move{if let Err(e)=consume_health(health_bg).await{eprintln!("Explorer feed-health input stopped: {e}")}});
