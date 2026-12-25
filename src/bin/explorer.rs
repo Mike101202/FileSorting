@@ -82,8 +82,19 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
    let age=last.map(|t|now.saturating_sub(t).max(0));
    serde_json::json!({"venue":venue,"last_book_age_ms":age,"healthy":age.is_some_and(|v|v<=r.max_book_age_ms),"faults":row.get("faults").and_then(|v|v.as_u64()).unwrap_or(0),"last_fault":row.get("last_fault").cloned().unwrap_or(serde_json::Value::Null),"snapshots":row.get("snapshots").and_then(|v|v.as_u64()).unwrap_or(0),"deltas":row.get("deltas").and_then(|v|v.as_u64()).unwrap_or(0),"rest_poll_requests":row.get("rest_poll_requests").and_then(|v|v.as_u64()).unwrap_or(0),"rest_poll_successes":row.get("rest_poll_successes").and_then(|v|v.as_u64()).unwrap_or(0),"rest_poll_failures":row.get("rest_poll_failures").and_then(|v|v.as_u64()).unwrap_or(0),"rest_rate_limited":row.get("rest_rate_limited").and_then(|v|v.as_u64()).unwrap_or(0),"rest_ban_responses":row.get("rest_ban_responses").and_then(|v|v.as_u64()).unwrap_or(0),"last_request_latency_ms":row.get("last_request_latency_ms").and_then(|v|v.as_u64()),"mean_request_latency_ms":row.get("mean_request_latency_ms").and_then(|v|v.as_f64()),"last_poll_interval_ms":row.get("last_poll_interval_ms").and_then(|v|v.as_u64()),"actual_request_gap_ms":row.get("actual_request_gap_ms").and_then(|v|v.as_u64()),"last_poll_market":row.get("last_poll_market").cloned().unwrap_or(serde_json::Value::Null),"last_poll_error":row.get("last_poll_error").cloned().unwrap_or(serde_json::Value::Null),"rest_requests_per_second":row.get("rest_requests_per_second").and_then(|v|v.as_f64()),"polling_by_interval":row.get("polling_by_interval").cloned().unwrap_or(serde_json::Value::Null),"seconds_since_heartbeat":row.get("seconds_since_heartbeat").cloned().unwrap_or(serde_json::Value::Null)})
  }).collect();
+ let selected_pair_book_count = r.latest_books.values().filter(|o|
+     r.pairs.contains(&o.pair) && r.venues.contains(&o.venue)
+     && now.saturating_sub(o.received_at_ms) <= r.max_book_age_ms).count();
+ let mut pair_venues = BTreeMap::<PairKey, BTreeSet<String>>::new();
+ for o in r.latest_books.values() {
+     if r.pairs.contains(&o.pair) && r.venues.contains(&o.venue)
+         && now.saturating_sub(o.received_at_ms) <= r.max_book_age_ms {
+         pair_venues.entry(o.pair.clone()).or_default().insert(o.venue.clone());
+     }
+ }
+ let selected_pairs_with_multiple_venues = pair_venues.values().filter(|v| v.len() >= 2).count();
  Json(serde_json::json!({"running":r.explorer.is_running(),"interval_ms":r.interval_ms,"poll_interval_ms":r.poll_interval_ms,"minimum_gap_pct":r.cutoff,"max_book_age_ms":r.max_book_age_ms,
- "interval_elapsed_ms":elapsed,"interval_progress_pct":progress,"network":network,"feed_health":feed_health,
+ "interval_elapsed_ms":elapsed,"interval_progress_pct":progress,"network":network,"feed_health":feed_health,"selected_pair_count":r.pairs.len(),"selected_pair_book_count":selected_pair_book_count,"selected_pairs_with_multiple_venues":selected_pairs_with_multiple_venues,
  "selected_venues":r.venues,"selected_coins":r.coins,"available_coins":r.available_coins.iter().map(|(id,label)|serde_json::json!({"id":id,"label":label})).collect::<Vec<_>>(),
  "available_venues":r.available_venues,"available_pairs":r.available_pairs.iter().map(|p|pair_text(&display_pair(p,&r.pair_labels))).collect::<BTreeSet<_>>(),"latest_gap":r.latest_gap,
  "awarded_opportunities":r.explorer.awarded_opportunities().iter().cloned().map(|row|display_opportunity(row,&r.pair_labels)).collect::<Vec<_>>(),
