@@ -169,9 +169,9 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
  let mut r=a.inner.lock().await;if r.explorer.is_running(){return StatusCode::CONFLICT}
  let venues:BTreeSet<String>=c.venues.iter().map(|v|canonical_venue_id(v)).collect();
  let coins:BTreeSet<String>=c.coins.into_iter().collect();
- if venues.is_empty() || coins.len()<2 || coins.len()>7 || coins.iter().any(|coin|!r.available_coins.contains_key(coin)) || venues.iter().any(|venue|!r.available_venues.contains(venue)){return StatusCode::BAD_REQUEST}
+ if venues.is_empty() || coins.len()<2 || coins.len()>7 || coins.iter().any(|coin|!r.available_coins.contains_key(coin)) || venues.iter().any(|venue|!r.available_venues.contains(venue)){eprintln!("Explorer config rejected: venues={}, assets={}, invalid_assets={:?}, invalid_venues={:?}",venues.len(),coins.len(),coins.iter().filter(|coin|!r.available_coins.contains_key(*coin)).collect::<Vec<_>>(),venues.iter().filter(|venue|!r.available_venues.contains(*venue)).collect::<Vec<_>>());return StatusCode::BAD_REQUEST}
  let coin_list:Vec<String>=coins.iter().cloned().collect();
- // Use actual exchange-listed market relationships from selected_markets.jsonl.
+ // Discover pair membership from live books; the static catalogue is only the selector source.
  let pairs=BTreeSet::new(); // Live discovery populates this after Explorer starts.
  let setup_dir=r.path.parent().unwrap_or(std::path::Path::new("data")).join("setup");
  let config_path=setup_dir.join("explorer_config.json");
@@ -342,8 +342,7 @@ async fn consume(app:App)->Result<()>{
  let mut coins:BTreeSet<String>=saved_config.as_ref().map(|c|c.coins.iter().cloned().collect()).unwrap_or(legacy_coins);
  coins.retain(|id|available_coins.contains_key(id));
  if coins.len()>7 {coins.clear();}
- // Select only real catalogue markets involving chosen target assets.
- // Listed quote currencies are discovered automatically.
+ // Pair database starts empty and is populated during the live discovery window.
  let selected_pairs=BTreeSet::new();
  let database_path=root.join("explorer_pairs.json");
  let poll_interval_path=setup_dir.join("explorer_poll_interval_ms.json");
