@@ -73,7 +73,7 @@ pub enum MarketEvent {
     PollMetric {
         venue: String,
         market: String,
-        /// Configured pair scheduling interval, not a measured request cadence.
+        /// Configured scheduler interval, not a measured request cadence.
         interval_ms: u64,
         /// Elapsed time between consecutive request starts in this venue worker.
         actual_request_gap_ms: Option<u64>,
