@@ -85,7 +85,7 @@ macro_rules! poll_market {
         let venue = $venue;
         let sub: &MarketSubscription = $sub;
         let request_started = Instant::now();
-        let actual_request_gap_ms = $last_request_started
+        let actual_request_gap_ms = (*$last_request_started)
             .map(|previous: Instant| previous.elapsed().as_millis().min(u64::MAX as u128) as u64);
         *$last_request_started = Some(request_started);
         let result = $exchange.fetch_order_book(&sub.ccxt_symbol, Some(100), Params::none()).await;
