@@ -120,7 +120,7 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
  let mut r=a.inner.lock().await;if r.explorer.is_running(){return StatusCode::CONFLICT}
  let venues:BTreeSet<String>=c.venues.into_iter().map(|v|v.to_ascii_lowercase()).collect();
  let coins:BTreeSet<String>=c.coins.into_iter().collect();
- if coins.len()>7 || (!coins.is_empty() && coins.len()<2) || coins.iter().any(|coin|!r.available_coins.contains_key(coin)){return StatusCode::BAD_REQUEST}
+ if venues.is_empty() || coins.len()<2 || coins.len()>7 || coins.iter().any(|coin|!r.available_coins.contains_key(coin)) || venues.iter().any(|venue|!r.available_venues.contains(venue)){return StatusCode::BAD_REQUEST}
  let coin_list:Vec<String>=coins.iter().cloned().collect();
  let mut pairs=BTreeSet::new();
  for i in 0..coin_list.len(){for j in (i+1)..coin_list.len(){pairs.insert(PairKey::new(&coin_list[i],&coin_list[j]));}}
@@ -279,10 +279,10 @@ async fn consume(app:App)->Result<()>{
  let legacy_coins_path=setup_dir.join("explorer_selected_coins.json");
  let saved_config=if config_path.is_file(){Some(serde_json::from_slice::<Config>(&std::fs::read(&config_path)?).context("parse saved Explorer configuration")?)}else{None};
  let legacy_coins:BTreeSet<String>=if legacy_coins_path.is_file(){serde_json::from_slice(&std::fs::read(&legacy_coins_path)?).context("parse saved Explorer coin selection")?}else{BTreeSet::new()};
- let mut interval_ms=saved_config.as_ref().map(|c|c.interval_ms).filter(|v|*v>=1000).unwrap_or(60_000);
- let mut cutoff=saved_config.as_ref().map(|c|c.minimum_gap_pct).filter(|v|*v>=Decimal::ZERO).unwrap_or(default_cutoff);
- let mut max_book_age_ms=saved_config.as_ref().map(|c|c.max_book_age_ms).filter(|v|(100..=300_000).contains(v)).unwrap_or(2_000);
- let mut venues:BTreeSet<String>=saved_config.as_ref().map(|c|c.venues.iter().map(|v|v.to_ascii_lowercase()).filter(|v|available_venues.contains(v)).collect()).unwrap_or_default();
+ let interval_ms=saved_config.as_ref().map(|c|c.interval_ms).filter(|v|*v>=1000).unwrap_or(60_000);
+ let cutoff=saved_config.as_ref().map(|c|c.minimum_gap_pct).filter(|v|*v>=Decimal::ZERO).unwrap_or(default_cutoff);
+ let max_book_age_ms=saved_config.as_ref().map(|c|c.max_book_age_ms).filter(|v|(100..=300_000).contains(v)).unwrap_or(2_000);
+ let venues:BTreeSet<String>=saved_config.as_ref().map(|c|c.venues.iter().map(|v|v.to_ascii_lowercase()).filter(|v|available_venues.contains(v)).collect()).unwrap_or_default();
  let mut coins:BTreeSet<String>=saved_config.as_ref().map(|c|c.coins.iter().cloned().collect()).unwrap_or(legacy_coins);
  coins.retain(|id|available_coins.contains_key(id));
  if coins.len()>7 {coins.clear();}
