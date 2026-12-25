@@ -159,17 +159,13 @@ cd FileSorting
 git checkout main
 ```
 
-Build all Rust binaries:
+Start the unified supervisor (the script first builds every supervised binary from the checked-out source, then runs the controller):
 
 ```sh
-cargo build --release --locked --bins
+bash scripts/start.sh
 ```
 
-Start the unified supervisor:
-
-```sh
-cargo run --release --locked --bin arb_control
-```
+This is the recommended startup command after every pull. Do not start with `cargo run --release --locked --bin arb_control` alone: Cargo builds only the requested binary, while the controller launches the other services as separate sibling executables.
 
 Open:
 
