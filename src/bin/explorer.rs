@@ -196,30 +196,35 @@ fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
  }
 }
 async fn consume_health(app:App)->Result<()>{
+ // The collector rewrites status.jsonl as a rolling window. Re-read the small,
+ // bounded health file rather than tailing one file descriptor: this also handles
+ // Explorer starting before the collector creates the file and atomic file swaps.
  let path=app.inner.lock().await.health_path.clone();
- if let Ok(contents)=tokio::fs::read_to_string(&path).await {
-  let mut latest=BTreeMap::<String,serde_json::Value>::new();
-  for line in contents.lines(){if let Ok(row)=serde_json::from_str::<serde_json::Value>(line){
-   if let Some(venue)=row.get("venue").and_then(|v|v.as_str()){latest.insert(venue.to_ascii_lowercase(),row);}
-  }}
-  let mut r=app.inner.lock().await;r.feed_health.extend(latest);
- }
- let mut f=tokio::fs::OpenOptions::new().read(true).open(&path).await.with_context(||format!("open {}",path.display()))?;
- f.seek(std::io::SeekFrom::End(0)).await?;
- let mut tick=tokio::time::interval(Duration::from_millis(500));let mut buf=vec![0;65536];let mut partial=Vec::new();
- loop{tick.tick().await;
-  let len=f.metadata().await?.len();let pos=f.seek(std::io::SeekFrom::Current(0)).await?;
-  if len<pos{f.seek(std::io::SeekFrom::Start(0)).await?;partial.clear();}
-  let n=f.read(&mut buf).await?;if n==0{continue;}partial.extend_from_slice(&buf[..n]);
-  while let Some(i)=partial.iter().position(|b|*b==b'\n'){
-   let line:Vec<u8>=partial.drain(..=i).collect();
-   if let Ok(row)=serde_json::from_slice::<serde_json::Value>(&line){
-    if let Some(venue)=row.get("venue").and_then(|v|v.as_str()){
-     app.inner.lock().await.feed_health.insert(venue.to_ascii_lowercase(),row);
+ let mut tick=tokio::time::interval(Duration::from_millis(500));
+ tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+ loop{
+  tick.tick().await;
+  match tokio::fs::read_to_string(&path).await{
+   Ok(contents)=>{
+    let mut latest=BTreeMap::<String,serde_json::Value>::new();
+    for line in contents.lines(){
+     if let Ok(row)=serde_json::from_str::<serde_json::Value>(line){
+      if let Some(venue)=row.get("venue").and_then(|v|v.as_str()){
+       latest.insert(venue.to_ascii_lowercase(),row);
+      }
+     }
+    }
+    if !latest.is_empty(){
+     app.inner.lock().await.feed_health.extend(latest);
     }
    }
+   Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{
+    // Collector may start after Explorer. Keep waiting for its health file.
+   }
+   Err(error)=>{
+    eprintln!("Could not read Explorer feed-health file {}: {error}",path.display());
+   }
   }
-  if partial.len()>1024*1024&&!partial.contains(&b'\n'){partial.clear();}
  }
 }
 async fn consume(app:App)->Result<()>{
