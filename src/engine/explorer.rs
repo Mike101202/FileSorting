@@ -321,6 +321,7 @@ mod tests {
         let mut e = Explorer::new(ExplorerConfig {
             interval_ms: 1_000,
             minimum_gap_pct: Decimal::ZERO,
+            max_book_age_ms: 2_000,
             ..Default::default()
         });
         e.start(0);
