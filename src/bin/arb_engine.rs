@@ -797,7 +797,8 @@ fn launch_opportunity_monitor(
                 Err(error) => {
                     eprintln!("Opportunity monitor journal read failed: {error}");
                     break;
-
+                }
+            };
             let record_count = records.len();
             let mut pending_books: BTreeMap<MarketKey, Book> = BTreeMap::new();
             for record in records {
@@ -1004,7 +1005,8 @@ fn launch_ripple_monitor(
                 Err(error) => {
                     eprintln!("Ripple monitor journal read failed: {error}");
                     break;
-
+                }
+            };
             let record_count = records.len();
             for record in records {
                 let received_at_ms = record.received_ts_ms;
