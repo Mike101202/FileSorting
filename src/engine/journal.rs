@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs::{File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
-    path::Path,
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -24,17 +24,19 @@ pub struct JournalEvent {
 
 pub struct EventJournal {
     file: File,
+    path: PathBuf,
 }
 impl EventJournal {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         if let Some(parent) = path.as_ref().parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let path = path.as_ref().to_path_buf();
         let mut file = OpenOptions::new()
             .create(true)
-            .append(true)
             .read(true)
-            .open(path)?;
+            .write(true)
+            .open(&path)?;
         // A process crash can leave one incomplete trailing JSONL record. Drop
         // only that partial tail before appending; all newline-terminated events
         // remain immutable and replayable.
@@ -59,7 +61,7 @@ impl EventJournal {
                 file.set_len(truncate_to)?;
             }
         }
-        Ok(Self { file })
+        Ok(Self { file, path })
     }
     /// Current on-disk size of this live journal.
     pub fn file_size(&self) -> Result<u64> {
@@ -75,29 +77,39 @@ impl EventJournal {
 
     /// Retain only records whose receive timestamp falls within the live window.
     pub fn retain_since(&mut self, cutoff_ms: i64) -> Result<u64> {
+        // Compact one record at a time. Avoid allocating both the complete rolling
+        // journal and a second retained copy on every retention pass.
         self.file.flush()?;
-        self.file.seek(SeekFrom::Start(0))?;
-        let mut input = Vec::new();
-        self.file.read_to_end(&mut input)?;
-        let original_len = input.len() as u64;
-        let mut retained = Vec::with_capacity(input.len());
-        for line in input.split(|byte| *byte == b'\n') {
-            if line.is_empty() { continue; }
-            let recent = serde_json::from_slice::<JournalEvent>(line)
+        let original_len = self.file.metadata()?.len();
+        let reader_file = File::open(&self.path)?;
+        let mut reader = BufReader::new(reader_file);
+        let mut line = Vec::new();
+        let mut write_pos = 0u64;
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            if line.last() != Some(&b'\n') {
+                break;
+            }
+            if line.len() <= 1 {
+                continue;
+            }
+            let recent = serde_json::from_slice::<JournalEvent>(&line)
                 .ok()
                 .is_some_and(|event| event.received_ts_ms >= cutoff_ms);
             if recent {
-                retained.extend_from_slice(line);
-                retained.push(b'\n');
+                self.file.seek(SeekFrom::Start(write_pos))?;
+                self.file.write_all(&line)?;
+                write_pos = write_pos.saturating_add(line.len() as u64);
             }
         }
-        self.file.set_len(0)?;
-        self.file.seek(SeekFrom::Start(0))?;
-        self.file.write_all(&retained)?;
+        self.file.set_len(write_pos)?;
+        self.file.seek(SeekFrom::End(0))?;
         self.file.flush()?;
-        Ok(original_len.saturating_sub(retained.len() as u64))
+        Ok(original_len.saturating_sub(write_pos))
     }
-
     pub fn append(&mut self, event: &JournalEvent) -> Result<()> {
         self.append_batch(std::slice::from_ref(event))
     }
@@ -110,6 +122,7 @@ impl EventJournal {
         if !buffer.is_empty() {
             // Retention is timestamp-based in the owning collector/engine loop.
             // Do not clear a whole journal at an arbitrary fixed byte threshold.
+            self.file.seek(SeekFrom::End(0))?;
             self.file.write_all(&buffer)?;
             self.file.flush()?;
         }
