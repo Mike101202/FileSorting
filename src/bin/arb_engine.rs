@@ -882,6 +882,10 @@ fn launch_opportunity_monitor(
                     MarketEvent::Heartbeat { .. } | MarketEvent::PollMetric { .. } => {}
                 }
             }
+            // Execution-side books are short-lived; do not retain every market
+            // ever seen in the full discovery stream.
+            let book_retention_ms = risk_config.max_book_age_ms.max(2_000).saturating_mul(3);
+            books.prune_stale(Utc::now().timestamp_millis(), book_retention_ms);
             if !pending_books.is_empty() {
                 let inventory_stale = inventory_valid_until_ms
                     .is_some_and(|until| Utc::now().timestamp_millis() > until);
