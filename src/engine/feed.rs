@@ -226,7 +226,8 @@ impl BookStore {
             let age = now_ms.saturating_sub(book.received_at_ms);
             age >= 0 && age <= max_age_ms
         });
-        self.meta.retain(|key, _| self.books.contains_key(key));
+        let retained_books = &self.books;
+        self.meta.retain(|key, _| retained_books.contains_key(key));
         before.saturating_sub(self.books.len())
     }
     pub fn count_venue(&self, venue: &str) -> usize {
@@ -350,6 +351,27 @@ mod tests {
             health: BookHealth::Online,
         }
     }
+    #[test]
+    fn snapshots_are_depth_bounded_and_stale_books_are_pruned() {
+        let mut store = BookStore::default();
+        let mut book = sample();
+        book.bids = (0..150).map(|i| Level {
+            price: Decimal::from(200 - i),
+            amount: Decimal::ONE,
+        }).collect();
+        book.asks = (0..150).map(|i| Level {
+            price: Decimal::from(201 + i),
+            amount: Decimal::ONE,
+        }).collect();
+        let key = book.market.clone();
+        store.snapshot(book, None, true, true).unwrap();
+        assert_eq!(store.get(&key).unwrap().bids.len(), MAX_RETAINED_BOOK_LEVELS);
+        assert_eq!(store.get(&key).unwrap().asks.len(), MAX_RETAINED_BOOK_LEVELS);
+        assert_eq!(store.prune_stale(10_000, 1_000), 1);
+        assert!(store.get(&key).is_none());
+        assert_eq!(store.prune_stale(10_000, 1_000), 0);
+    }
+
     #[test]
     fn regressive_snapshot_quarantines_book_until_recovery_snapshot() {
         let mut store = BookStore::default();
