@@ -28,7 +28,7 @@ use arb14_exchange_sweep::engine::{
     ccxt_ticker_feed::launch_ccxt_ticker_feeds,
     discovery::{PairKey, PriceIndex, PriceDifference, TickerQuote},
     candidate_depth::verify as verify_candidate_depth,
-    direct::{books_for_pair, scan_direct, scan_pair_direct_candidates, DirectOpportunity},
+    direct::{scan_direct, scan_pair_direct_candidates, DirectOpportunity},
     execution::{MarketRules, Side},
     paper::{apply_pair, PaperLiquidityLedger},
     feed::{BookStore, MarketEvent},
