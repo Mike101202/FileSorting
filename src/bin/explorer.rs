@@ -18,6 +18,14 @@ struct Runtime {
 #[derive(Deserialize)] struct PollingConfig { interval_ms:u64 }
 #[derive(Deserialize)] struct MaxBookAgeConfig { max_book_age_ms:i64 }
 
+fn canonical_venue_id(venue:&str)->String{
+ let id=venue.trim().to_ascii_lowercase();
+ match id.as_str(){
+  "btc markets"|"btc-markets"|"btc_markets"=>"btcmarkets".to_string(),
+  "gate.io"|"gate_io"=>"gate".to_string(),
+  _=>id,
+ }
+}
 fn canonical_pair(assets:&AssetRegistry,venue:&str,base:&str,quote:&str)->(PairKey,PairKey,bool){
  let identity=|code:&str|assets.canonical_market_asset(venue,code)
   .unwrap_or_else(||format!("unverified:{}:{}",venue.to_ascii_lowercase(),code.to_ascii_uppercase()));
@@ -158,7 +166,7 @@ async fn clear_scoreboard(State(a):State<App>)->StatusCode{
 async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
  if c.interval_ms<1000||c.minimum_gap_pct<Decimal::ZERO||!(100..=300_000).contains(&c.max_book_age_ms){return StatusCode::BAD_REQUEST}
  let mut r=a.inner.lock().await;if r.explorer.is_running(){return StatusCode::CONFLICT}
- let venues:BTreeSet<String>=c.venues.into_iter().map(|v|v.to_ascii_lowercase()).collect();
+ let venues:BTreeSet<String>=c.venues.iter().map(|v|canonical_venue_id(v)).collect();
  let coins:BTreeSet<String>=c.coins.into_iter().collect();
  if venues.is_empty() || coins.len()<2 || coins.len()>7 || coins.iter().any(|coin|!r.available_coins.contains_key(coin)) || venues.iter().any(|venue|!r.available_venues.contains(venue)){return StatusCode::BAD_REQUEST}
  let coin_list:Vec<String>=coins.iter().cloned().collect();
@@ -314,7 +322,7 @@ async fn consume(app:App)->Result<()>{
     if let Some(id)=assets.canonical_crypto(&venue,quote){
      available_coins.insert(id.to_string(),assets.canonical_label(&venue,quote).unwrap_or(quote).to_string());
     }
-    available_venues.insert(venue);
+    available_venues.insert(canonical_venue_id(&venue));
     available_pairs.insert(pair.clone());
     pair_labels.insert(pair,label);
    }
@@ -328,7 +336,7 @@ async fn consume(app:App)->Result<()>{
  let interval_ms=saved_config.as_ref().map(|c|c.interval_ms).filter(|v|*v>=1000).unwrap_or(60_000);
  let cutoff=saved_config.as_ref().map(|c|c.minimum_gap_pct).filter(|v|*v>=Decimal::ZERO).unwrap_or(default_cutoff);
  let max_book_age_ms=saved_config.as_ref().map(|c|c.max_book_age_ms).filter(|v|(100..=300_000).contains(v)).unwrap_or(20_000);
- let venues:BTreeSet<String>=saved_config.as_ref().map(|c|c.venues.iter().map(|v|v.to_ascii_lowercase()).filter(|v|available_venues.contains(v)).collect()).unwrap_or_default();
+ let venues:BTreeSet<String>=saved_config.as_ref().map(|c|c.venues.iter().map(|v|canonical_venue_id(v)).filter(|v|available_venues.contains(v)).collect()).unwrap_or_default();
  let mut coins:BTreeSet<String>=saved_config.as_ref().map(|c|c.coins.iter().cloned().collect()).unwrap_or(legacy_coins);
  coins.retain(|id|available_coins.contains_key(id));
  if coins.len()>7 {coins.clear();}
