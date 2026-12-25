@@ -13,9 +13,9 @@ use arb14_exchange_sweep::engine::{
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::OpenOptions,
-    io::{Read, Seek, SeekFrom, Write},
-    path::PathBuf,
+    fs::{File, OpenOptions},
+    io::{BufRead, BufReader, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -107,16 +107,33 @@ fn load_explorer_rest_selection(output_root: &PathBuf) -> BTreeSet<String> {
         .collect()
 }
 
-fn retain_jsonl_window(file: &mut std::fs::File, key: &str, cutoff_ms: i64) -> Result<u64> {
- file.flush()?; let mut reader=file.try_clone()?; reader.seek(SeekFrom::Start(0))?;
- let mut input=Vec::new(); reader.read_to_end(&mut input)?; let before=input.len() as u64;
- let mut retained=Vec::with_capacity(input.len());
- for line in input.split(|byte| *byte==b'\n') { if line.is_empty(){continue;}
-  let recent=serde_json::from_slice::<serde_json::Value>(line).ok().and_then(|row|row.get(key).and_then(serde_json::Value::as_i64)).is_some_and(|t|t>=cutoff_ms);
-  if recent {retained.extend_from_slice(line);retained.push(b'\n');}
- }
- file.set_len(0)?;file.seek(SeekFrom::Start(0))?;file.write_all(&retained)?;file.flush()?;
- Ok(before.saturating_sub(retained.len() as u64))
+fn retain_jsonl_window(file: &mut File, path: &Path, key: &str, cutoff_ms: i64) -> Result<u64> {
+    // Compact one JSONL record at a time instead of allocating the full input
+    // file and a second retained copy on every rolling-window pass.
+    file.flush()?;
+    let before = file.metadata()?.len();
+    let mut reader = BufReader::new(File::open(path)?);
+    let mut line = Vec::new();
+    let mut write_pos = 0u64;
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 { break; }
+        if line.last() != Some(&b'\n') { break; }
+        if line.len() <= 1 { continue; }
+        let recent = serde_json::from_slice::<serde_json::Value>(&line)
+            .ok()
+            .and_then(|row| row.get(key).and_then(serde_json::Value::as_i64))
+            .is_some_and(|timestamp| timestamp >= cutoff_ms);
+        if recent {
+            file.seek(SeekFrom::Start(write_pos))?;
+            file.write_all(&line)?;
+            write_pos = write_pos.saturating_add(line.len() as u64);
+        }
+    }
+    file.set_len(write_pos)?;
+    file.seek(SeekFrom::End(0))?;
+    file.flush()?;
+    Ok(before.saturating_sub(write_pos))
 }
 
 // Publish a generation change after the rolling-window rewrite completes. The
@@ -146,6 +163,7 @@ fn flush_pending(
         pending_events.clear();
     }
     if !pending_books.is_empty() {
+        books.seek(SeekFrom::End(0))?;
         books.write_all(pending_books)?;
         pending_books.clear();
     }
@@ -211,16 +229,18 @@ async fn main() -> Result<()> {
         .filter(|seconds| *seconds > 0);
     let mut store = BookStore::default();
     let mut journal = EventJournal::open(output_root.join("live_events.jsonl"))?;
+    let books_path = output_root.join("live_books.jsonl");
+    let health_path = health_dir.join("status.jsonl");
     let mut books = OpenOptions::new()
         .create(true)
         .read(true)
-        .append(true)
-        .open(output_root.join("live_books.jsonl"))?;
+        .write(true)
+        .open(&books_path)?;
     let mut health = OpenOptions::new()
         .create(true)
         .read(true)
-        .append(true)
-        .open(health_dir.join("status.jsonl"))?;
+        .write(true)
+        .open(&health_path)?;
     let mut status: BTreeMap<String, FeedStatus> = BTreeMap::new();
     let polling_summary_path = health_dir.join("polling_summary.json");
     if let Ok(saved) = std::fs::read(&polling_summary_path) {
@@ -389,11 +409,11 @@ async fn main() -> Result<()> {
           flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
           
            let cutoff = chrono::Utc::now().timestamp_millis().saturating_sub(60_000);
-           let _removed_books = retain_jsonl_window(&mut books, "received_at_ms", cutoff)?;
+           let _removed_books = retain_jsonl_window(&mut books, &books_path, "received_at_ms", cutoff)?;
            // Signal the engine bridge after the rewrite. File length alone is
            // insufficient: the rolling file may regrow past the reader offset
            // before the reader gets a chance to observe the truncation.
-           let _removed_health = retain_jsonl_window(&mut health, "captured_at_ms", cutoff)?;
+           let _removed_health = retain_jsonl_window(&mut health, &health_path, "captured_at_ms", cutoff)?;
            let _removed_events = journal.retain_since(cutoff)?;
            // Publish only after all rolling files for this cycle have been rewritten.
            advance_book_stream_generation(&output_root)?;
