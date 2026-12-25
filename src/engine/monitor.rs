@@ -25,9 +25,15 @@ impl JsonlTail {
         Ok(Self { file, offset })
     }
     pub fn read_new<T: DeserializeOwned>(&mut self) -> Result<Vec<T>> {
-        // Read and decode complete records incrementally. The previous version
-        // copied the entire unread byte range before deserializing it, doubling
-        // transient memory when a monitor had fallen behind a busy snapshot feed.
+        self.read_new_limit(usize::MAX)
+    }
+
+    /// Read at most `max_records` complete records so live consumers can bound
+    /// their temporary decoded-event batches when they fall behind the writer.
+    pub fn read_new_limit<T: DeserializeOwned>(&mut self, max_records: usize) -> Result<Vec<T>> {
+        // Decode complete records incrementally and stop at a bounded batch size.
+        // This prevents a delayed live monitor from materialising the entire
+        // unread rolling journal as a Vec of full-depth market events.
         let current_len = self.file.metadata()?.len();
         if current_len < self.offset {
             self.offset = 0;
@@ -37,7 +43,7 @@ impl JsonlTail {
         let mut out = Vec::new();
         let mut line = Vec::new();
         let mut consumed = 0u64;
-        loop {
+        while out.len() < max_records {
             line.clear();
             if reader.read_until(b'\n', &mut line)? == 0 {
                 break;
@@ -68,7 +74,7 @@ mod tests {
     use super::*;
     use serde::Deserialize;
 
-    #[derive(Debug, Deserialize, PartialEq)]
+    #[derive(Debug, Deserialize, serde::Serialize, PartialEq)]
     struct Row { value: u64 }
 
     #[test]
@@ -89,4 +95,30 @@ mod tests {
 
         std::fs::remove_file(path).unwrap();
     }
+    #[test]
+    fn bounded_tail_reads_resume_without_skipping_records() {
+        let path = std::env::temp_dir().join(format!(
+            "arb-jsonl-tail-batch-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let mut bytes = Vec::new();
+        for value in 0..300u64 {
+            serde_json::to_writer(&mut bytes, &Row { value }).unwrap();
+            bytes.push(b'\n');
+        }
+        std::fs::write(&path, bytes).unwrap();
+        let mut tail = JsonlTail::open(&path).unwrap();
+        let first: Vec<Row> = tail.read_new_limit(128).unwrap();
+        let second: Vec<Row> = tail.read_new_limit(128).unwrap();
+        let third: Vec<Row> = tail.read_new_limit(128).unwrap();
+        assert_eq!(first.len(), 128);
+        assert_eq!(second.len(), 128);
+        assert_eq!(third.len(), 44);
+        assert_eq!(first[0].value, 0);
+        assert_eq!(second[0].value, 128);
+        assert_eq!(third[0].value, 256);
+        std::fs::remove_file(path).unwrap();
+    }
+
 }

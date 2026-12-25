@@ -791,13 +791,15 @@ fn launch_opportunity_monitor(
             if journal_updates.changed().await.is_err() {
                 break;
             }
-            let records = match tail.read_new::<JournalEvent>() {
+            loop {
+            let records = match tail.read_new_limit::<JournalEvent>(128) {
                 Ok(records) => records,
                 Err(error) => {
                     eprintln!("Opportunity monitor journal read failed: {error}");
-                    continue;
+                    break;
                 }
             };
+            let record_count = records.len();
             let mut pending_books: BTreeMap<MarketKey, Book> = BTreeMap::new();
             for record in records {
                 let received_at_ms = record.received_ts_ms;
@@ -970,6 +972,8 @@ fn launch_opportunity_monitor(
                     eprintln!("Opportunity expiry write failed: {error}");
                 }
             }
+            if record_count < 128 { break; }
+        }
         }
     });
     Ok(handle)
@@ -995,13 +999,15 @@ fn launch_ripple_monitor(
             if journal_updates.changed().await.is_err() {
                 break;
             }
-            let records = match tail.read_new::<JournalEvent>() {
+            loop {
+            let records = match tail.read_new_limit::<JournalEvent>(128) {
                 Ok(records) => records,
                 Err(error) => {
                     eprintln!("Ripple monitor journal read failed: {error}");
-                    continue;
+                    break;
                 }
             };
+            let record_count = records.len();
             for record in records {
                 let received_at_ms = record.received_ts_ms;
                 let event: MarketEvent = match serde_json::from_value(record.payload) {
@@ -1044,6 +1050,8 @@ fn launch_ripple_monitor(
                     | MarketEvent::PollMetric { .. } => {}
                 }
             }
+            if record_count < 128 { break; }
+        }
         }
     });
     Ok(handle)
