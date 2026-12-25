@@ -985,7 +985,10 @@ fn launch_ripple_monitor(
 ) -> Result<tokio::task::JoinHandle<()>> {
     let mut tail = JsonlTail::open_from_end(&journal_path)?;
     let handle = tokio::spawn(async move {
-        let mut books = BookStore::default();
+        // The live journal bridge writes validated full-book snapshots, not
+        // incremental exchange deltas. Ripple detection consumes each complete
+        // snapshot directly, so maintaining a second copy of every market book
+        // here only duplicates the opportunity monitor's memory footprint.
         let mut detector = RippleEngine::default();
         let mut study = RippleStudy::default();
         loop {
@@ -1012,17 +1015,8 @@ fn launch_ripple_monitor(
                     }
                 };
                 match event {
-                    MarketEvent::Snapshot {
-                        book,
-                        exchange_ts_ms,
-                        complete,
-                        checksum_valid,
-                        ..
-                    } => {
-                        if books
-                            .snapshot(book.clone(), exchange_ts_ms, complete, checksum_valid)
-                            .is_ok()
-                        {
+                    MarketEvent::Snapshot { book, .. } => {
+                        if book.health == BookHealth::Online {
                             if let Err(error) = process_ripple(
                                 &book,
                                 &assets,
@@ -1037,55 +1031,19 @@ fn launch_ripple_monitor(
                             }
                         }
                     }
-                    MarketEvent::Delta {
-                        market,
-                        exchange_ts_ms,
-                        sequence,
-                        previous_sequence,
-                        bids,
-                        asks,
-                        checksum_valid,
-                        ..
-                    } => {
-                        if books
-                            .delta(
-                                &market,
-                                received_at_ms,
-                                exchange_ts_ms,
-                                sequence,
-                                previous_sequence,
-                                &bids,
-                                &asks,
-                                checksum_valid,
-                            )
-                            .is_ok()
-                        {
-                            if let Some(book) = books.get(&market).cloned() {
-                                if let Err(error) = process_ripple(
-                                    &book,
-                                    &assets,
-                                    &fees,
-                                    &mut detector,
-                                    &mut study,
-                                    &shock_path,
-                                    &response_path,
-                                    received_at_ms,
-                                ) {
-                                    eprintln!("Ripple monitor processing error: {error}");
-                                }
-                            }
-                        }
+                    // The live collector-to-engine bridge serializes complete
+                    // books as snapshots. A delta here cannot be safely applied
+                    // without retaining another full-market BookStore; ignore it
+                    // rather than recreating that unbounded duplicate state.
+                    MarketEvent::Delta { market, .. } => {
+                        eprintln!("Ripple monitor skipped unexpected delta without snapshot context: {} {}", market.venue, market.native_symbol);
                     }
-                    MarketEvent::Fault { venue, .. } => {
-                        books.mark_venue(&venue, BookHealth::Degraded)
-                    }
-                    MarketEvent::MarketFault { market, .. } => {
-                        books.mark_market(&market, BookHealth::Recovering)
-                    }
-                    MarketEvent::Heartbeat { .. } | MarketEvent::PollMetric { .. } => {}
+                    MarketEvent::Fault { .. }
+                    | MarketEvent::MarketFault { .. }
+                    | MarketEvent::Heartbeat { .. }
+                    | MarketEvent::PollMetric { .. } => {}
                 }
             }
-            books.prune_stale(Utc::now().timestamp_millis(), 60_000);
         }
     });
     Ok(handle)
@@ -1567,24 +1525,29 @@ fn append_direct_opportunities(
         .unwrap_or_default();
     // A fee fault blocks that venue/market conservatively across accounts until
     // an explicit operator reset is implemented.
-    let all: Vec<Book> = store
-        .all()
-        .into_iter()
-        .filter(|book| {
-            !blocked.contains(&(
-                book.market.venue.to_ascii_lowercase(),
-                book.market.native_symbol.to_ascii_uppercase(),
-            ))
-        })
-        .collect();
-
     // Cross-exchange comparisons require verified canonical identities. Same-venue
     // cycles below may still be analysed using exchange-local asset codes.
     if run_direct_scan {
         if let (Some(base_id), Some(quote_id)) = (base_id, quote_id) {
-            // Only compare books whose base and quote have verified canonical identities.
-            // This prevents a coincidentally matching ticker from being treated as one asset.
-            let mut relevant = books_for_pair(&all, assets, &base_id, &quote_id);
+            // Filter by canonical pair while borrowing from the store. The previous
+            // implementation cloned every retained market book for every changed
+            // book, then discarded almost all of those clones in books_for_pair().
+            // With a broad catalogue this caused O(markets × updates) allocation
+            // churn and drove the engine's resident memory and CPU sharply upward.
+            // Clone only the books belonging to the pair currently being scanned.
+            let mut relevant: Vec<Book> = store.iter()
+                .filter(|book| {
+                    !blocked.contains(&(
+                        book.market.venue.to_ascii_lowercase(),
+                        book.market.native_symbol.to_ascii_uppercase(),
+                    ))
+                    && assets.canonical_crypto(&book.market.venue, &book.market.base)
+                        == Some(base_id.as_str())
+                    && assets.canonical_crypto(&book.market.venue, &book.market.quote)
+                        == Some(quote_id.as_str())
+                })
+                .cloned()
+                .collect();
             if control.mode == ExecutionMode::Paper && paper_recovery_ok {
                 for book in &mut relevant {
                     paper_liquidity.apply_book(book);
