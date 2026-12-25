@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
 use std::{
     fs::File,
-    io::{Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Seek, SeekFrom},
     path::Path,
 };
 
@@ -25,37 +25,37 @@ impl JsonlTail {
         Ok(Self { file, offset })
     }
     pub fn read_new<T: DeserializeOwned>(&mut self) -> Result<Vec<T>> {
-        // EventJournal::clear() truncates this same file in place between
-        // Explorer intervals. If the file has shrunk, the saved tail offset
-        // belongs to the previous interval; restart at byte zero rather than
-        // seeking into the middle of a new JSONL record.
+        // Read and decode complete records incrementally. The previous version
+        // copied the entire unread byte range before deserializing it, doubling
+        // transient memory when a monitor had fallen behind a busy snapshot feed.
         let current_len = self.file.metadata()?.len();
         if current_len < self.offset {
             self.offset = 0;
         }
         self.file.seek(SeekFrom::Start(self.offset))?;
-        let mut bytes = Vec::new();
-        self.file.read_to_end(&mut bytes)?;
-        let complete = bytes
-            .iter()
-            .rposition(|b| *b == b'\n')
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        if complete == 0 {
-            return Ok(Vec::new());
-        }
-        let text = std::str::from_utf8(&bytes[..complete])?;
+        let mut reader = BufReader::new(&mut self.file);
         let mut out = Vec::new();
-        for (i, line) in text.lines().enumerate() {
-            if line.trim().is_empty() {
+        let mut line = Vec::new();
+        let mut consumed = 0u64;
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                break;
+            }
+            if line.last() != Some(&b'\n') {
+                break;
+            }
+            consumed = consumed.saturating_add(line.len() as u64);
+            if line.len() <= 1 {
                 continue;
             }
             out.push(
-                serde_json::from_str(line)
-                    .with_context(|| format!("decode appended JSONL record {}", i + 1))?,
+                serde_json::from_slice(&line[..line.len() - 1])
+                    .with_context(|| format!("decode appended JSONL record {}", out.len() + 1))?,
             );
         }
-        self.offset += complete as u64;
+        drop(reader);
+        self.offset = self.offset.saturating_add(consumed);
         Ok(out)
     }
     pub fn offset(&self) -> u64 {
