@@ -16,6 +16,7 @@ struct Runtime {
 #[derive(Clone, serde::Serialize)] struct GapView { pair:String, buy_venue:String, sell_venue:String, bid:Decimal, ask:Decimal, gap_pct:Decimal, received_at_ms:i64, buy_market:arb14_exchange_sweep::engine::explorer::NativeMarket, sell_market:arb14_exchange_sweep::engine::explorer::NativeMarket }
 #[derive(Clone, Deserialize, serde::Serialize)] struct Config { interval_ms:i64, minimum_gap_pct:Decimal, max_book_age_ms:i64, venues:Vec<String>, coins:Vec<String> }
 #[derive(Deserialize)] struct PollingConfig { interval_ms:u64 }
+#[derive(Deserialize)] struct MaxBookAgeConfig { max_book_age_ms:i64 }
 
 fn canonical_pair(assets:&AssetRegistry,venue:&str,base:&str,quote:&str)->(PairKey,PairKey,bool){
  let identity=|code:&str|assets.canonical_market_asset(venue,code)
@@ -53,7 +54,7 @@ fn display_opportunity(row:PairOpportunity,labels:&BTreeMap<PairKey,PairKey>)->P
 const PAGE:&str=r#"<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Explorer</title><style>
 body{font:15px system-ui;background:#101820;color:#edf2f7;margin:0}main{max-width:1100px;margin:auto;padding:20px}.panel{background:#1b2935;padding:16px;border-radius:9px;margin:14px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}input,select{box-sizing:border-box;width:100%;padding:8px;background:#101820;color:white;border:1px solid #536575;border-radius:5px}select[multiple]{height:190px}button{padding:10px 20px;border:0;border-radius:5px;margin:8px 8px 8px 0;font-weight:bold}.go{background:#36b37e}.halt{background:#d65b5b;color:white}.apply{background:#477fbd;color:white}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid #344554}.muted{color:#aab7c4}.up{color:#54d69b}.down{color:#ff9b9b}</style></head><body><main><h1>Arbitrage Explorer</h1><p class="muted">Cross-exchange best bid / best ask screening. No orders are placed.</p>
 <section class="panel"><b>Status: <span id="status">STOPPED</span></b><br><button class="go" onclick="startExplorer()">Start</button><button class="halt" onclick="act('/api/stop')">Stop</button><button class="apply" onclick="clearScoreboard()">Clear scoreboard</button>
-<div class="grid"><div>Scoreboard interval seconds<input id="interval" type="number" min="1" value="60"></div><div>Minimum gap (%)<input id="cutoff" type="number" min="0" step="0.001" value="0.20"></div><div>Maximum book age (seconds)<input id="max-age" type="number" min="0.1" max="300" step="0.1" value="2.0"><small class="muted">Testing range: up to 300 seconds</small></div><div>Exchanges<select id="venues" multiple></select></div><div>Coins (maximum 7)<select id="coins" multiple></select></div><div>REST pair polling interval (seconds)<input id="poll-interval" type="number" min="0.1" max="1.5" step="0.1" value="1.0"><small class="muted">Live adjustment: 0.1–1.5 seconds; each exchange remains sequential.</small></div></div><button class="apply" onclick="save()">Save and apply Explorer settings</button><button class="apply" onclick="savePolling()">Apply polling interval</button><span id="msg" class="muted"></span></section>
+<div class="grid"><div>Scoreboard interval seconds<input id="interval" type="number" min="1" value="60"></div><div>Minimum gap (%)<input id="cutoff" type="number" min="0" step="0.001" value="0.20"></div><div>Maximum book age (seconds)<input id="max-age" type="number" min="0.1" max="300" step="0.1" value="20.0"><button class="apply" onclick="saveMaxAge()">Apply age immediately</button><small class="muted">Live setting: 0.1–300 seconds. Applies to incoming books, comparisons and LIVE/STALE status.</small></div><div>Exchanges<select id="venues" multiple></select></div><div>Coins (maximum 7)<select id="coins" multiple></select></div><div>REST pair polling interval (seconds)<input id="poll-interval" type="number" min="0.1" max="1.5" step="0.1" value="1.0"><small class="muted">Live adjustment: 0.1–1.5 seconds; each exchange remains sequential.</small></div></div><button class="apply" onclick="save()">Save and apply Explorer settings</button><button class="apply" onclick="savePolling()">Apply polling interval</button><span id="msg" class="muted"></span></section>
 <section class="panel"><h2>Interval progress</h2><div id="progress-label" class="muted">Stopped</div><div style="height:10px;background:#101820;border-radius:5px;overflow:hidden"><div id="progress" style="height:10px;width:0%;background:#36b37e"></div></div></section><section class="panel"><h2>Exchange polling diagnostics</h2><div id="network" class="muted">Existing ping monitor: waiting for sample.</div><div id="feeds" class="muted">Waiting for market data.</div><p class="muted">REST request latency, success/failure counts, rate-limit/ban responses, actual poll interval and order-book age. WebSocket venues show feed message counts and book age; REST request metrics apply to REST-polled venues.</p></section><section class="panel"><h2>Latest qualifying opportunity</h2><div id="latest" class="muted">Waiting for market data.</div></section><section class="panel"><h2>Qualifying opportunities awarded</h2><div id="opportunities" class="muted">No completed intervals yet.</div></section><section class="panel"><h2>Cumulative scoreboard</h2><div style="overflow:auto"><table><thead><tr><th>Pair</th><th>Exchange</th><th>Positive</th><th>Negative</th><th>Net</th><th>Bid awards</th><th>Ask awards</th></tr></thead><tbody id="scores"></tbody></table></div></section><p class="muted">Select 2–7 verified coins and one or more exchanges. These filters apply only to Explorer comparisons; market collection continues across the full market universe selected in Companion Setup. Save settings while stopped, then start Explorer. Stop preserves cumulative scores.</p></main>
 <script>
 let init=false, intervalDirty=false, cutoffDirty=false, maxAgeDirty=false, pollIntervalDirty=false;
@@ -66,6 +67,7 @@ async function act(url){let r=await fetch(url,{method:'POST'});document.getEleme
 async function clearScoreboard(){if(!confirm('Clear cumulative Explorer scores and awarded opportunity history? This cannot be undone.'))return;let r=await fetch('/api/scoreboard/clear',{method:'POST'});document.getElementById('msg').textContent=r.ok?'Scoreboard cleared':'Could not clear scoreboard';refresh()}
 async function save(){const venues=Array.from(document.getElementById('venues').selectedOptions).map(x=>x.value);const coins=Array.from(document.getElementById('coins').selectedOptions).map(x=>x.value);if(!venues.length){document.getElementById('msg').textContent='Select at least one exchange';return false}if(coins.length<2||coins.length>7){document.getElementById('msg').textContent='Select between two and seven coins';return false}const interval=Number(document.getElementById('interval').value),cutoff=Number(document.getElementById('cutoff').value),age=Number(document.getElementById('max-age').value);if(!Number.isFinite(interval)||interval<1||!Number.isFinite(cutoff)||cutoff<0||!Number.isFinite(age)||age<0.1||age>300){document.getElementById('msg').textContent='Check interval, gap and book-age values';return false}let body={interval_ms:Math.round(interval*1000),minimum_gap_pct:String(cutoff),max_book_age_ms:Math.round(age*1000),venues,coins};let r=await fetch('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(r.ok){intervalDirty=false;cutoffDirty=false;maxAgeDirty=false;document.getElementById('msg').textContent='Explorer settings saved and applied';return true}else{document.getElementById('msg').textContent=r.status===409?'Stop Explorer before applying changes':'Could not save Explorer settings (HTTP '+r.status+')';return false}}
 async function startExplorer(){if(document.getElementById('status').textContent==='RUNNING'){document.getElementById('msg').textContent='Explorer is already running';return}if(!await save())return;const r=await fetch('/api/start',{method:'POST'});document.getElementById('msg').textContent=r.ok?'Explorer started with saved settings':'Could not start Explorer';refresh()}
+async function saveMaxAge(){const ms=Math.round(Number(document.getElementById('max-age').value)*1000);if(!Number.isFinite(ms)||ms<100||ms>300000){document.getElementById('msg').textContent='Maximum book age must be 0.1–300 seconds';return}const r=await fetch('/api/config/max-book-age',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({max_book_age_ms:ms})});if(r.ok){maxAgeDirty=false;document.getElementById('msg').textContent='Maximum book age applied and saved immediately';refresh()}else{document.getElementById('msg').textContent='Could not apply maximum book age (HTTP '+r.status+')'}}
 async function savePolling(){const ms=Math.round(Number(document.getElementById('poll-interval').value)*1000);if(ms<100||ms>1500||ms%100!==0){document.getElementById('msg').textContent='Polling interval must be 0.1–1.5 seconds in 0.1-second steps';return}const r=await fetch('/api/polling/interval',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({interval_ms:ms})});if(r.ok){pollIntervalDirty=false;document.getElementById('msg').textContent='Polling interval updated; REST workers apply it on the next tick'}else{document.getElementById('msg').textContent='Could not update polling interval'}refresh()}
 refresh();setInterval(refresh,1000);
 </script></body></html>"#;
@@ -100,6 +102,27 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
  "awarded_opportunities":r.explorer.awarded_opportunities().iter().cloned().map(|row|display_opportunity(row,&r.pair_labels)).collect::<Vec<_>>(),
  "scoreboard":r.explorer.scoreboard().into_iter().map(|row|display_score(row,&r.pair_labels)).collect::<Vec<_>>()}))
 }
+async fn set_max_book_age(State(a):State<App>,Json(c):Json<MaxBookAgeConfig>)->StatusCode{
+ if !(100..=300_000).contains(&c.max_book_age_ms){return StatusCode::BAD_REQUEST}
+ let mut r=a.inner.lock().await;
+ let setup_dir=r.path.parent().unwrap_or(std::path::Path::new("data")).join("setup");
+ let config_path=setup_dir.join("explorer_config.json");
+ let persisted=Config{interval_ms:r.interval_ms,minimum_gap_pct:r.cutoff,max_book_age_ms:c.max_book_age_ms,venues:r.venues.iter().cloned().collect(),coins:r.coins.iter().cloned().collect()};
+ let tmp=config_path.with_extension("json.tmp");
+ let saved=std::fs::create_dir_all(&setup_dir)
+  .and_then(|_|serde_json::to_vec_pretty(&persisted).map_err(|error|std::io::Error::new(std::io::ErrorKind::Other,error)))
+  .and_then(|bytes|std::fs::write(&tmp,bytes))
+  .and_then(|_|std::fs::rename(&tmp,&config_path));
+ if let Err(error)=saved{eprintln!("Could not save live Explorer maximum book age: {error}");let _=std::fs::remove_file(&tmp);return StatusCode::INTERNAL_SERVER_ERROR}
+ r.max_book_age_ms=c.max_book_age_ms;
+ r.explorer.set_max_book_age_ms(c.max_book_age_ms);
+ let now=chrono::Utc::now().timestamp_millis();
+ r.latest_books.retain(|_,o|now.saturating_sub(o.received_at_ms)<=c.max_book_age_ms);
+ r.latest_gap=None;
+ let pairs:Vec<PairKey>=r.pairs.iter().cloned().collect();
+ for pair in pairs{refresh_gap(&mut r,&pair,now);}
+ StatusCode::NO_CONTENT
+}
 async fn set_polling_interval(State(a):State<App>,Json(c):Json<PollingConfig>)->StatusCode{
  if !(100..=1_500).contains(&c.interval_ms) || c.interval_ms % 100 != 0 {return StatusCode::BAD_REQUEST}
  let mut r=a.inner.lock().await;
@@ -111,8 +134,8 @@ async fn set_polling_interval(State(a):State<App>,Json(c):Json<PollingConfig>)->
  r.poll_interval_ms=c.interval_ms;
  StatusCode::NO_CONTENT
 }
-async fn start(State(a):State<App>)->StatusCode{a.inner.lock().await.explorer.start(chrono::Utc::now().timestamp_millis());StatusCode::NO_CONTENT}
-async fn stop(State(a):State<App>)->StatusCode{a.inner.lock().await.explorer.stop();StatusCode::NO_CONTENT}
+async fn start(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.latest_books.clear();r.latest_gap=None;r.explorer.start(chrono::Utc::now().timestamp_millis());StatusCode::NO_CONTENT}
+async fn stop(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.explorer.stop();r.latest_books.clear();r.latest_gap=None;StatusCode::NO_CONTENT}
 async fn clear_scoreboard(State(a):State<App>)->StatusCode{
  let mut r=a.inner.lock().await;
  let tmp=r.scoreboard_path.with_extension("json.tmp");
@@ -154,7 +177,7 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
  }
  let previous_scores=r.explorer.scoreboard();
  let previous_opportunities=r.explorer.awarded_opportunities().to_vec();
- r.interval_ms=c.interval_ms;r.cutoff=c.minimum_gap_pct;r.max_book_age_ms=c.max_book_age_ms;r.venues=venues.clone();r.coins=coins.clone();r.pairs=pairs.clone();
+ r.interval_ms=c.interval_ms;r.cutoff=c.minimum_gap_pct;r.max_book_age_ms=c.max_book_age_ms;r.venues=venues.clone();r.coins=coins.clone();r.pairs=pairs.clone();r.latest_books.clear();r.latest_gap=None;
  let mut next=Explorer::new(ExplorerConfig{interval_ms:r.interval_ms,minimum_gap_pct:r.cutoff,venues,pairs});
  next.set_max_book_age_ms(r.max_book_age_ms);next.restore_scoreboard(previous_scores);next.restore_awarded_opportunities(previous_opportunities);r.explorer=next;StatusCode::NO_CONTENT
 }
@@ -218,9 +241,9 @@ async fn consume(app:App)->Result<()>{
   let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;
   if let Err(error)=std::fs::remove_file(&forced_reset){eprintln!("Could not clear Explorer forced-reset marker: {error}");}
  }
- let file_len=f.metadata().await?.len();let file_pos=f.seek(std::io::SeekFrom::Current(0)).await?;if file_len<file_pos{f.seek(std::io::SeekFrom::Start(0)).await?;let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;}let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>r.max_book_age_ms||b.bids.is_empty()||b.asks.is_empty(){continue}let venue=b.market.venue.to_ascii_lowercase();let (pair,label,reversed)=canonical_pair(&r.assets,&venue,&b.market.base,&b.market.quote);r.pair_labels.insert(pair.clone(),label);r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());r.last_book_by_venue.insert(venue.clone(),b.received_at_ms);let (bid,ask)=if reversed {(Decimal::ONE/b.asks[0].price,Decimal::ONE/b.bids[0].price)}else{(b.bids[0].price,b.asks[0].price)};let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid,ask,received_at_ms:b.received_at_ms,native_market:arb14_exchange_sweep::engine::explorer::NativeMarket{symbol:b.market.native_symbol.clone(),base:b.market.base.clone(),quote:b.market.quote.clone(),reversed}};r.latest_books.insert((pair.clone(),venue),observation.clone());refresh_gap(&mut r,&pair,now);if r.explorer.is_running(){r.explorer.observe(observation);}}}}let now=chrono::Utc::now().timestamp_millis();
+ let file_len=f.metadata().await?.len();let file_pos=f.seek(std::io::SeekFrom::Current(0)).await?;if file_len<file_pos{f.seek(std::io::SeekFrom::Start(0)).await?;let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;}let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>r.max_book_age_ms||b.bids.is_empty()||b.asks.is_empty(){continue}let venue=b.market.venue.to_ascii_lowercase();let (pair,label,reversed)=canonical_pair(&r.assets,&venue,&b.market.base,&b.market.quote);r.pair_labels.insert(pair.clone(),label);r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());r.last_book_by_venue.insert(venue.clone(),b.received_at_ms);let selected=r.explorer.is_running()&&(r.pairs.is_empty()||r.pairs.contains(&pair))&&(r.venues.is_empty()||r.venues.contains(&venue));if selected{let (bid,ask)=if reversed {(Decimal::ONE/b.asks[0].price,Decimal::ONE/b.bids[0].price)}else{(b.bids[0].price,b.asks[0].price)};let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid,ask,received_at_ms:b.received_at_ms,native_market:arb14_exchange_sweep::engine::explorer::NativeMarket{symbol:b.market.native_symbol.clone(),base:b.market.base.clone(),quote:b.market.quote.clone(),reversed}};r.latest_books.insert((pair.clone(),venue),observation.clone());refresh_gap(&mut r,&pair,now);if r.explorer.is_running(){r.explorer.observe(observation);}}}}}let now=chrono::Utc::now().timestamp_millis();
  let mut r=app.inner.lock().await;
- let pairs:Vec<PairKey>=r.available_pairs.iter().cloned().collect();r.latest_gap=None;for pair in pairs{refresh_gap(&mut r,&pair,now);}
+ let pairs:Vec<PairKey>=r.pairs.iter().cloned().collect();r.latest_gap=None;for pair in pairs{refresh_gap(&mut r,&pair,now);}
  if r.explorer.is_running() && r.explorer.close_interval(now) {
    // Persist cumulative scores before asking the collector to purge this interval.
    let rows=r.explorer.scoreboard();
@@ -293,7 +316,7 @@ async fn consume(app:App)->Result<()>{
  let legacy_coins:BTreeSet<String>=if legacy_coins_path.is_file(){serde_json::from_slice(&std::fs::read(&legacy_coins_path)?).context("parse saved Explorer coin selection")?}else{BTreeSet::new()};
  let interval_ms=saved_config.as_ref().map(|c|c.interval_ms).filter(|v|*v>=1000).unwrap_or(60_000);
  let cutoff=saved_config.as_ref().map(|c|c.minimum_gap_pct).filter(|v|*v>=Decimal::ZERO).unwrap_or(default_cutoff);
- let max_book_age_ms=saved_config.as_ref().map(|c|c.max_book_age_ms).filter(|v|(100..=300_000).contains(v)).unwrap_or(2_000);
+ let max_book_age_ms=saved_config.as_ref().map(|c|c.max_book_age_ms).filter(|v|(100..=300_000).contains(v)).unwrap_or(20_000);
  let venues:BTreeSet<String>=saved_config.as_ref().map(|c|c.venues.iter().map(|v|v.to_ascii_lowercase()).filter(|v|available_venues.contains(v)).collect()).unwrap_or_default();
  let mut coins:BTreeSet<String>=saved_config.as_ref().map(|c|c.coins.iter().cloned().collect()).unwrap_or(legacy_coins);
  coins.retain(|id|available_coins.contains_key(id));
@@ -312,7 +335,7 @@ async fn consume(app:App)->Result<()>{
  let rt=Runtime{explorer,venues,pairs:selected_pairs,coins,available_coins,interval_ms,poll_interval_ms,cutoff,max_book_age_ms,scoreboard_path,opportunities_path,available_venues,available_pairs,pair_labels,assets,latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,network_path,partial:Vec::new()};
  let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let health_bg=app.clone();tokio::spawn(async move{if let Err(e)=consume_health(health_bg).await{eprintln!("Explorer feed-health input stopped: {e}")}});
- let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/scoreboard/clear",post(clear_scoreboard)).route("/api/config",post(config)).route("/api/polling/interval",post(set_polling_interval)).with_state(app);
+ let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/scoreboard/clear",post(clear_scoreboard)).route("/api/config",post(config)).route("/api/config/max-book-age",post(set_max_book_age)).route("/api/polling/interval",post(set_polling_interval)).with_state(app);
  let addr=std::env::var("EXPLORER_BIND").unwrap_or_else(|_|"127.0.0.1:8787".into());let listener=tokio::net::TcpListener::bind(&addr).await?;println!("Explorer: http://{addr}");axum::serve(listener,router).await?;Ok(())
 }
 
