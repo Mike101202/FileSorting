@@ -83,6 +83,7 @@ struct FeedStatus {
     last_request_latency_ms: Option<u64>,
     request_latency_sum_ms: u128,
     last_poll_interval_ms: Option<u64>,
+    last_actual_request_gap_ms: Option<u64>,
     last_poll_market: Option<String>,
     last_poll_error: Option<String>,
     last_report_poll_requests: u64,
@@ -304,11 +305,12 @@ async fn main() -> Result<()> {
              store.mark_market(&market, BookHealth::Recovering);
             },
             MarketEvent::Heartbeat{..}=>s.last_heartbeat_ms=Some(received),
-            MarketEvent::PollMetric{interval_ms,request_latency_ms,success,status_code,error_category,market,..}=>{
+            MarketEvent::PollMetric{interval_ms,actual_request_gap_ms,request_latency_ms,success,status_code,error_category,market,..}=>{
              s.rest_poll_requests=s.rest_poll_requests.saturating_add(1);
              s.last_request_latency_ms=Some(*request_latency_ms);
              s.request_latency_sum_ms=s.request_latency_sum_ms.saturating_add(*request_latency_ms as u128);
              s.last_poll_interval_ms=Some(*interval_ms);
+             s.last_actual_request_gap_ms=*actual_request_gap_ms;
              s.last_poll_market=Some(market.clone());
              let interval_stats=s.polling_by_interval.entry(*interval_ms).or_default();
              interval_stats.requests=interval_stats.requests.saturating_add(1);
@@ -436,7 +438,8 @@ let now=chrono::Utc::now().timestamp_millis();
             "rest_poll_failures":s.rest_poll_failures,"rest_rate_limited":s.rest_rate_limited,
             "rest_ban_responses":s.rest_ban_responses,"last_request_latency_ms":s.last_request_latency_ms,
             "mean_request_latency_ms":if s.rest_poll_requests>0{Some(s.request_latency_sum_ms as f64/s.rest_poll_requests as f64)}else{None},
-            "last_poll_interval_ms":s.last_poll_interval_ms,"last_poll_market":s.last_poll_market,
+            "last_poll_interval_ms":s.last_poll_interval_ms,"actual_request_gap_ms":s.last_actual_request_gap_ms,
+            "last_poll_market":s.last_poll_market,
             "last_poll_error":s.last_poll_error,"rest_requests_per_second":rest_requests_per_second,
             "polling_by_interval":s.polling_by_interval
            });
