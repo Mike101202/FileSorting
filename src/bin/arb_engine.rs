@@ -1908,12 +1908,15 @@ fn append_direct_opportunities(
     // opt-in workload. It is intentionally isolated from the direct scanner so
     // graph expansion cannot delay market-data ingestion.
     if scan_cycles && env::var("ARB_ENABLE_CYCLE_SCAN").ok().as_deref() == Some("1") {
-        let venue_books: Vec<Book> = all
-            .iter()
+        let venue_books: Vec<Book> = store.iter()
             .filter(|b| {
                 b.market.venue == changed.market.venue
                     && !assets.is_fiat(&b.market.venue, &b.market.base)
                     && !assets.is_fiat(&b.market.venue, &b.market.quote)
+                    && !blocked.contains(&(
+                        b.market.venue.to_ascii_lowercase(),
+                        b.market.native_symbol.to_ascii_uppercase(),
+                    ))
             })
             .cloned()
             .collect();
@@ -1971,6 +1974,18 @@ fn append_direct_opportunities(
         && env::var("ARB_ENABLE_TRANSFER_SCAN").ok().as_deref() == Some("1")
         && !transfer_routes.is_empty()
     {
+        // Transfer-route graph analysis is intentionally opt-in and runs only
+        // on the batch's designated transfer scan. Materialise the full store
+        // only for this infrequent whole-universe calculation.
+        let all: Vec<Book> = store.iter()
+            .filter(|book| {
+                !blocked.contains(&(
+                    book.market.venue.to_ascii_lowercase(),
+                    book.market.native_symbol.to_ascii_uppercase(),
+                ))
+            })
+            .cloned()
+            .collect();
         let mut all_policies: BTreeMap<(String, String), FeePolicy> = BTreeMap::new();
         for book in &all {
             let token_balance = fee_token_balance(fees, treasury, &book.market.venue);
