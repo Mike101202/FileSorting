@@ -14,7 +14,7 @@ struct Runtime {
     last_book_by_venue: BTreeMap<String,i64>, feed_health: BTreeMap<String,serde_json::Value>, latest_gap: Option<GapView>, path: PathBuf, health_path: PathBuf, network_path: PathBuf, partial: Vec<u8>,
 }
 #[derive(Clone, serde::Serialize)] struct GapView { pair:String, buy_venue:String, sell_venue:String, bid:Decimal, ask:Decimal, gap_pct:Decimal, received_at_ms:i64, buy_market:arb14_exchange_sweep::engine::explorer::NativeMarket, sell_market:arb14_exchange_sweep::engine::explorer::NativeMarket }
-#[derive(Deserialize)] struct Config { interval_ms:i64, minimum_gap_pct:Decimal, max_book_age_ms:i64, venues:Vec<String>, coins:Vec<String> }
+#[derive(Clone, Deserialize, serde::Serialize)] struct Config { interval_ms:i64, minimum_gap_pct:Decimal, max_book_age_ms:i64, venues:Vec<String>, coins:Vec<String> }
 #[derive(Deserialize)] struct PollingConfig { interval_ms:u64 }
 
 fn canonical_pair(assets:&AssetRegistry,venue:&str,base:&str,quote:&str)->(PairKey,PairKey,bool){
@@ -124,10 +124,20 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
  let coin_list:Vec<String>=coins.iter().cloned().collect();
  let mut pairs=BTreeSet::new();
  for i in 0..coin_list.len(){for j in (i+1)..coin_list.len(){pairs.insert(PairKey::new(&coin_list[i],&coin_list[j]));}}
- let selected_path=r.path.parent().unwrap_or(std::path::Path::new("data")).join("setup/explorer_selected_coins.json");
- if let Err(error)=std::fs::create_dir_all(selected_path.parent().unwrap_or(std::path::Path::new("data")))
-  .and_then(|_|std::fs::write(&selected_path,serde_json::to_vec_pretty(&coin_list).unwrap_or_default())){
-  eprintln!("Could not save Explorer coin selection: {error}");
+ let setup_dir=r.path.parent().unwrap_or(std::path::Path::new("data")).join("setup");
+ let config_path=setup_dir.join("explorer_config.json");
+ let selected_path=setup_dir.join("explorer_selected_coins.json");
+ let persisted=Config{interval_ms:c.interval_ms,minimum_gap_pct:c.minimum_gap_pct,max_book_age_ms:c.max_book_age_ms,venues:venues.iter().cloned().collect(),coins:coin_list.clone()};
+ let config_tmp=config_path.with_extension("json.tmp");
+ let coins_tmp=selected_path.with_extension("json.tmp");
+ let saved=std::fs::create_dir_all(&setup_dir)
+  .and_then(|_|std::fs::write(&config_tmp,serde_json::to_vec_pretty(&persisted).unwrap_or_default()))
+  .and_then(|_|std::fs::write(&coins_tmp,serde_json::to_vec_pretty(&coin_list).unwrap_or_default()))
+  .and_then(|_|std::fs::rename(&config_tmp,&config_path))
+  .and_then(|_|std::fs::rename(&coins_tmp,&selected_path));
+ if let Err(error)=saved {
+  eprintln!("Could not persist Explorer configuration: {error}");
+  let _=std::fs::remove_file(&config_tmp);let _=std::fs::remove_file(&coins_tmp);
   return StatusCode::INTERNAL_SERVER_ERROR;
  }
  let previous_scores=r.explorer.scoreboard();
@@ -237,13 +247,6 @@ async fn consume(app:App)->Result<()>{
  let health_path=root.join("feed_health/status.jsonl");
  let network_path=root.join("network_status.json");
  let default_cutoff=Decimal::new(20,2);
- let mut explorer=Explorer::new(ExplorerConfig{interval_ms:60_000,minimum_gap_pct:default_cutoff,venues:BTreeSet::new(),pairs:BTreeSet::new()});
- if scoreboard_path.exists(){let saved=std::fs::read(&scoreboard_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairScore>=serde_json::from_slice(&saved).context("parse persisted Explorer scoreboard")?;explorer.restore_scoreboard(rows);}
- if opportunities_path.exists(){let saved=std::fs::read(&opportunities_path)?;let rows:Vec<arb14_exchange_sweep::engine::explorer::PairOpportunity>=serde_json::from_slice(&saved).context("parse persisted Explorer opportunity history")?;explorer.restore_awarded_opportunities(rows);}
- // The supervisor launches Explorer as a background service. Start its scoring
- // interval here so it actually observes live books without requiring a second
- // manual HTTP action on port 8787.
- explorer.start(chrono::Utc::now().timestamp_millis());
  let mut available_venues=BTreeSet::new();
  let mut available_pairs=BTreeSet::new();
  let mut available_coins=BTreeMap::new();
@@ -271,21 +274,30 @@ async fn consume(app:App)->Result<()>{
    }
   }
  }
- let selected_path=root.join("setup/explorer_selected_coins.json");
- let mut coins:BTreeSet<String>=if selected_path.is_file(){serde_json::from_slice(&std::fs::read(&selected_path)?).context("parse saved Explorer coin selection")?}else{BTreeSet::new()};
+ let setup_dir=root.join("setup");
+ let config_path=setup_dir.join("explorer_config.json");
+ let legacy_coins_path=setup_dir.join("explorer_selected_coins.json");
+ let saved_config=if config_path.is_file(){Some(serde_json::from_slice::<Config>(&std::fs::read(&config_path)?).context("parse saved Explorer configuration")?)}else{None};
+ let legacy_coins:BTreeSet<String>=if legacy_coins_path.is_file(){serde_json::from_slice(&std::fs::read(&legacy_coins_path)?).context("parse saved Explorer coin selection")?}else{BTreeSet::new()};
+ let mut interval_ms=saved_config.as_ref().map(|c|c.interval_ms).filter(|v|*v>=1000).unwrap_or(60_000);
+ let mut cutoff=saved_config.as_ref().map(|c|c.minimum_gap_pct).filter(|v|*v>=Decimal::ZERO).unwrap_or(default_cutoff);
+ let mut max_book_age_ms=saved_config.as_ref().map(|c|c.max_book_age_ms).filter(|v|(100..=300_000).contains(v)).unwrap_or(2_000);
+ let mut venues:BTreeSet<String>=saved_config.as_ref().map(|c|c.venues.iter().map(|v|v.to_ascii_lowercase()).filter(|v|available_venues.contains(v)).collect()).unwrap_or_default();
+ let mut coins:BTreeSet<String>=saved_config.as_ref().map(|c|c.coins.iter().cloned().collect()).unwrap_or(legacy_coins);
  coins.retain(|id|available_coins.contains_key(id));
+ if coins.len()>7 {coins.clear();}
  let coin_list:Vec<String>=coins.iter().cloned().collect();
  let mut selected_pairs=BTreeSet::new();
  for i in 0..coin_list.len(){for j in (i+1)..coin_list.len(){selected_pairs.insert(PairKey::new(&coin_list[i],&coin_list[j]));}}
- if !selected_pairs.is_empty(){
-  explorer=Explorer::new(ExplorerConfig{interval_ms:60000,minimum_gap_pct:default_cutoff,venues:BTreeSet::new(),pairs:selected_pairs.clone()});
-  if scoreboard_path.exists(){let rows:Vec<PairScore>=serde_json::from_slice(&std::fs::read(&scoreboard_path)?)?;explorer.restore_scoreboard(rows);}
-  if opportunities_path.exists(){let rows:Vec<PairOpportunity>=serde_json::from_slice(&std::fs::read(&opportunities_path)?)?;explorer.restore_awarded_opportunities(rows);}
-  explorer.start(chrono::Utc::now().timestamp_millis());
- }
- let poll_interval_path=root.join("setup/explorer_poll_interval_ms.json");
+ let poll_interval_path=setup_dir.join("explorer_poll_interval_ms.json");
  let poll_interval_ms=std::fs::read_to_string(&poll_interval_path).ok().and_then(|v|v.trim().parse::<u64>().ok()).filter(|v|(100..=1_500).contains(v)).unwrap_or(1_000);
- let rt=Runtime{explorer,venues:BTreeSet::new(),pairs:selected_pairs,coins,available_coins,interval_ms:60000,poll_interval_ms,cutoff:default_cutoff,max_book_age_ms:2000,scoreboard_path,opportunities_path,available_venues,available_pairs,pair_labels,assets,latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,network_path,partial:Vec::new()};
+ let mut explorer=Explorer::new(ExplorerConfig{interval_ms,minimum_gap_pct:cutoff,venues:venues.clone(),pairs:selected_pairs.clone()});
+ explorer.set_max_book_age_ms(max_book_age_ms);
+ if scoreboard_path.exists(){let rows:Vec<PairScore>=serde_json::from_slice(&std::fs::read(&scoreboard_path)?)?;explorer.restore_scoreboard(rows);}
+ if opportunities_path.exists(){let rows:Vec<PairOpportunity>=serde_json::from_slice(&std::fs::read(&opportunities_path)?)?;explorer.restore_awarded_opportunities(rows);}
+ // The Explorer service starts with the last saved screening configuration.
+ explorer.start(chrono::Utc::now().timestamp_millis());
+ let rt=Runtime{explorer,venues,pairs:selected_pairs,coins,available_coins,interval_ms,poll_interval_ms,cutoff,max_book_age_ms,scoreboard_path,opportunities_path,available_venues,available_pairs,pair_labels,assets,latest_books:BTreeMap::new(),last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,network_path,partial:Vec::new()};
  let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let health_bg=app.clone();tokio::spawn(async move{if let Err(e)=consume_health(health_bg).await{eprintln!("Explorer feed-health input stopped: {e}")}});
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/scoreboard/clear",post(clear_scoreboard)).route("/api/config",post(config)).route("/api/polling/interval",post(set_polling_interval)).with_state(app);
