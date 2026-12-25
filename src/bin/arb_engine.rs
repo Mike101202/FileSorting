@@ -1085,6 +1085,7 @@ fn launch_ripple_monitor(
                     MarketEvent::Heartbeat { .. } | MarketEvent::PollMetric { .. } => {}
                 }
             }
+            books.prune_stale(Utc::now().timestamp_millis(), 60_000);
         }
     });
     Ok(handle)
