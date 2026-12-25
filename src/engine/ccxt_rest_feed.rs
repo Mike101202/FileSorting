@@ -80,11 +80,14 @@ fn explorer_pair_poll_interval_ms() -> u64 {
 }
 
 macro_rules! poll_market {
-    ($exchange:expr, $tx:expr, $venue:expr, $sub:expr, $interval_ms:expr) => {{
+    ($exchange:expr, $tx:expr, $venue:expr, $sub:expr, $interval_ms:expr, $last_request_started:expr) => {{
         let tx = $tx;
         let venue = $venue;
         let sub: &MarketSubscription = $sub;
         let request_started = Instant::now();
+        let actual_request_gap_ms = (*$last_request_started)
+            .map(|previous: Instant| previous.elapsed().as_millis().min(u64::MAX as u128) as u64);
+        *$last_request_started = Some(request_started);
         let result = $exchange.fetch_order_book(&sub.ccxt_symbol, Some(100), Params::none()).await;
         let request_latency_ms = request_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
         let received_at_ms = Utc::now().timestamp_millis();
@@ -104,6 +107,7 @@ macro_rules! poll_market {
             venue: venue.to_string(),
             market: sub.ccxt_symbol.clone(),
             interval_ms: $interval_ms,
+            actual_request_gap_ms,
             request_latency_ms,
             success,
             status_code,
@@ -243,13 +247,17 @@ macro_rules! rest_poller {
                 }
             }
 
+            // Measure actual elapsed time between request starts for this venue,
+            // including request latency, sequential markets and any backoff.
+            let mut last_request_started: Option<Instant> = None;
+
             // Keep the existing broad-discovery rotation when no coin selection is set.
             if schedule.pair_order.is_empty() {
                 let mut cursor = 0usize;
                 loop {
                     let sub = &subs[cursor % subs.len()];
                     cursor = cursor.wrapping_add(1);
-                    poll_market!(&mut exchange, &tx, venue, sub, delay.as_millis().min(u64::MAX as u128) as u64);
+                    poll_market!(&mut exchange, &tx, venue, sub, delay.as_millis().min(u64::MAX as u128) as u64, &mut last_request_started);
                     tokio::time::sleep(delay).await;
                 }
             } else {
@@ -270,7 +278,7 @@ macro_rules! rest_poller {
                     let pair_index = tick_number.saturating_sub(1) as usize % schedule.pair_order.len();
                     if let Some(indices) = pair_subscriptions.get(&schedule.pair_order[pair_index]) {
                         for index in indices {
-                            poll_market!(&mut exchange, &tx, venue, &subs[*index], interval_ms);
+                            poll_market!(&mut exchange, &tx, venue, &subs[*index], interval_ms, &mut last_request_started);
                         }
                     }
                     let now = tokio::time::Instant::now();
