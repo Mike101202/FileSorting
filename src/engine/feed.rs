@@ -215,6 +215,11 @@ impl BookStore {
     pub fn get(&self, key: &MarketKey) -> Option<&Book> {
         self.books.get(key)
     }
+    /// Borrow retained books without cloning the complete market universe.
+    /// Callers should filter first and clone only the books they actually scan.
+    pub fn iter(&self) -> impl Iterator<Item = &Book> {
+        self.books.values()
+    }
     pub fn all(&self) -> Vec<Book> {
         self.books.values().cloned().collect()
     }
