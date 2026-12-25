@@ -25,9 +25,15 @@ impl JsonlTail {
         Ok(Self { file, offset })
     }
     pub fn read_new<T: DeserializeOwned>(&mut self) -> Result<Vec<T>> {
-        // Read and decode complete records incrementally. The previous version
-        // copied the entire unread byte range before deserializing it, doubling
-        // transient memory when a monitor had fallen behind a busy snapshot feed.
+        self.read_new_limit(usize::MAX)
+    }
+
+    /// Read at most `max_records` complete records so live consumers can bound
+    /// their temporary decoded-event batches when they fall behind the writer.
+    pub fn read_new_limit<T: DeserializeOwned>(&mut self, max_records: usize) -> Result<Vec<T>> {
+        // Decode complete records incrementally and stop at a bounded batch size.
+        // This prevents a delayed live monitor from materialising the entire
+        // unread rolling journal as a Vec of full-depth market events.
         let current_len = self.file.metadata()?.len();
         if current_len < self.offset {
             self.offset = 0;
@@ -37,7 +43,7 @@ impl JsonlTail {
         let mut out = Vec::new();
         let mut line = Vec::new();
         let mut consumed = 0u64;
-        loop {
+        while out.len() < max_records {
             line.clear();
             if reader.read_until(b'\n', &mut line)? == 0 {
                 break;
