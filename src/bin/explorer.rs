@@ -110,7 +110,7 @@ async fn set_max_book_age(State(a):State<App>,Json(c):Json<MaxBookAgeConfig>)->S
  let persisted=Config{interval_ms:r.interval_ms,minimum_gap_pct:r.cutoff,max_book_age_ms:c.max_book_age_ms,venues:r.venues.iter().cloned().collect(),coins:r.coins.iter().cloned().collect()};
  let tmp=config_path.with_extension("json.tmp");
  let saved=std::fs::create_dir_all(&setup_dir)
-  .and_then(|_|serde_json::to_vec_pretty(&persisted).map_err(std::io::Error::other))
+  .and_then(|_|serde_json::to_vec_pretty(&persisted).map_err(|error|std::io::Error::new(std::io::ErrorKind::Other,error)))
   .and_then(|bytes|std::fs::write(&tmp,bytes))
   .and_then(|_|std::fs::rename(&tmp,&config_path));
  if let Err(error)=saved{eprintln!("Could not save live Explorer maximum book age: {error}");let _=std::fs::remove_file(&tmp);return StatusCode::INTERNAL_SERVER_ERROR}
