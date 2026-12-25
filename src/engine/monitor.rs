@@ -105,7 +105,7 @@ mod tests {
         let mut bytes = Vec::new();
         for value in 0..300u64 {
             serde_json::to_writer(&mut bytes, &Row { value }).unwrap();
-            bytes.push(b'\\n');
+            bytes.push(b'\n');
         }
         std::fs::write(&path, bytes).unwrap();
         let mut tail = JsonlTail::open(&path).unwrap();
