@@ -321,9 +321,9 @@ mod tests {
         let mut e = Explorer::new(ExplorerConfig {
             interval_ms: 1_000,
             minimum_gap_pct: Decimal::ZERO,
-            max_book_age_ms: 2_000,
             ..Default::default()
         });
+        e.set_max_book_age_ms(2_000);
         e.start(0);
         e.observe(obs("A", "11", "12", 100));
         // More than two seconds later, A's old quote is no longer eligible.
