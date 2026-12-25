@@ -2544,7 +2544,7 @@ async fn main() -> Result<()> {
     // Legacy full-book feeds are retained for controlled testing, but are
     // not started by default. Set ARB_ENABLE_BOOK_FEEDS=1 to opt in.
     let book_feeds_enabled = env::var("ARB_ENABLE_BOOK_FEEDS").as_deref() == Ok("1");
-    let (tx, mut rx) = mpsc::channel::<MarketEvent>(100_000);
+    let (tx, mut rx) = mpsc::channel::<MarketEvent>(5_000);
     let _collector_book_reader = if !book_feeds_enabled {
         let collector_books = root.join("data/live_books.jsonl");
         if collector_books.is_file() {
