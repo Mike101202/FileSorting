@@ -491,7 +491,15 @@ fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<(
             let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.start();
             match result { Ok(())=>json(&mut stream,"200 OK",json!({"ok":true,"message":"Collector, scanner and Explorer started"}))?, Err(e)=>json(&mut stream,"409 Conflict",json!({"ok":false,"error":e.to_string()}))? }
         },
-        ("POST","/api/explorer/start") => {\n            let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.start_explorer_only();\n            match result { Ok(())=>json(&mut stream,"200 OK",json!({"ok":true,"message":"Market collector and Explorer started without the arbitrage engine"}))?, Err(e)=>json(&mut stream,"409 Conflict",json!({"ok":false,"error":e.to_string()}))? }\n        },\n        ("POST","/api/explorer/stop") => {\n            let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.stop_explorer_only();\n            match result { Ok(())=>json(&mut stream,"200 OK",json!({"ok":true,"message":"Explorer and its independently managed collector stopped"}))?, Err(e)=>json(&mut stream,"409 Conflict",json!({"ok":false,"error":e.to_string()}))? }\n        },\n        ("POST","/api/stop") => {
+        ("POST","/api/explorer/start") => {
+            let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.start_explorer_only();
+            match result { Ok(())=>json(&mut stream,"200 OK",json!({"ok":true,"message":"Market collector and Explorer started without the arbitrage engine"}))?, Err(e)=>json(&mut stream,"409 Conflict",json!({"ok":false,"error":e.to_string()}))? }
+        },
+        ("POST","/api/explorer/stop") => {
+            let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.stop_explorer_only();
+            match result { Ok(())=>json(&mut stream,"200 OK",json!({"ok":true,"message":"Explorer and its independently managed collector stopped"}))?, Err(e)=>json(&mut stream,"409 Conflict",json!({"ok":false,"error":e.to_string()}))? }
+        },
+        ("POST","/api/stop") => {
             let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.stop();
             match result { Ok(())=>json(&mut stream,"200 OK",json!({"ok":true,"message":"Collector, scanner and Explorer stopped"}))?, Err(e)=>json(&mut stream,"500 Internal Server Error",json!({"ok":false,"error":e.to_string()}))? }
         },
