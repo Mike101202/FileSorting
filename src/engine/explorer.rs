@@ -1,14 +1,15 @@
 //! Explorer: interval-based historical exchange/pair scoring.
 //!
 //! This module screens markets only. It does not select or execute trades.
-//! Positive points reward the venue with the strongest bid; negative points
-//! reward the venue with the strongest ask. A score is awarded only when the
-//! best bid and ask are on different venues and exceed the configured cutoff.
+//! Each interval ranks qualifying forward opportunities and reverse opportunities
+//! independently. Forward sell venues earn +3/+2/+1; reverse buy venues earn
+//! -3/-2/-1. Every ranked opportunity must meet the gap cutoff and use two venues.
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const EXPLORER_SCORE: i64 = 3;
+const EXPLORER_SCORE_TIERS: [i64; 3] = [3, 2, 1];
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 pub struct PairKey { pub base: String, pub quote: String }
@@ -44,8 +45,20 @@ pub struct PairScore {
 }
 #[derive(Clone, Debug)]
 struct IntervalWinner {
-    positive_venue: String, negative_venue: String, gap_pct: Decimal, bid: Decimal, ask: Decimal,
-    buy_market: NativeMarket, sell_market: NativeMarket,
+    positive_venue: String,
+    negative_venue: String,
+    gap_pct: Decimal,
+    bid: Decimal,
+    ask: Decimal,
+    buy_market: NativeMarket,
+    sell_market: NativeMarket,
+}
+#[derive(Clone, Debug, Default)]
+struct IntervalRanking {
+    /// Best qualifying opportunity for each distinct forward sell venue.
+    forward_by_sell_venue: BTreeMap<String, IntervalWinner>,
+    /// Best qualifying inverse-direction opportunity for each distinct reverse sell venue.
+    reverse_by_sell_venue: BTreeMap<String, IntervalWinner>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -78,7 +91,7 @@ impl Default for ExplorerConfig {
 pub struct Explorer {
     config: ExplorerConfig, max_book_age_ms: i64, running: bool, interval_started_ms: Option<i64>,
     latest: BTreeMap<(PairKey, String), MarketObservation>,
-    interval_winners: BTreeMap<PairKey, IntervalWinner>,
+    interval_winners: BTreeMap<PairKey, IntervalRanking>,
     scoreboard: BTreeMap<(PairKey, String), VenueScore>,
     awarded_opportunities: Vec<PairOpportunity>,
 }
@@ -151,44 +164,100 @@ impl Explorer {
                 age >= 0 && age <= self.max_book_age_ms
             }).collect();
         if rows.len() < 2 { return; }
-        let mut best: Option<(String, String, Decimal, Decimal, Decimal, NativeMarket, NativeMarket)> = None;
+        // Build a separate qualifying opportunity for every possible forward
+        // sell venue and every possible reverse buy venue. A venue is never
+        // paired with itself, and the configured cutoff applies to each candidate.
+        let mut forward: BTreeMap<String, IntervalWinner> = BTreeMap::new();
+        let mut reverse: BTreeMap<String, IntervalWinner> = BTreeMap::new();
         for bid in &rows {
             for ask in &rows {
                 if bid.venue == ask.venue { continue; }
                 let gap = (bid.bid / ask.ask - Decimal::ONE) * Decimal::from(100);
-                if gap <= Decimal::ZERO { continue; }
-                if best.as_ref().map(|(_, _, old, _, _, _, _)| gap > *old).unwrap_or(true) {
-                    best = Some((bid.venue.clone(), ask.venue.clone(), gap, bid.bid, ask.ask,
-                        ask.native_market.clone(), bid.native_market.clone()));
-                }
+                if gap < self.config.minimum_gap_pct || gap <= Decimal::ZERO { continue; }
+                let candidate = IntervalWinner {
+                    positive_venue: bid.venue.clone(),
+                    negative_venue: ask.venue.clone(),
+                    gap_pct: gap,
+                    bid: bid.bid,
+                    ask: ask.ask,
+                    buy_market: ask.native_market.clone(),
+                    sell_market: bid.native_market.clone(),
+                };
+                // Forward ranking is by sell venue: retain that venue's strongest
+                // valid spread, even if a different buy venue is its best counterparty.
+                let replace_forward = forward.get(&bid.venue)
+                    .map(|old| gap > old.gap_pct
+                        || (gap == old.gap_pct && ask.venue < old.negative_venue))
+                    .unwrap_or(true);
+                if replace_forward { forward.insert(bid.venue.clone(), candidate.clone()); }
+
+                // Inverse direction swaps the market sides: the canonical ask venue
+                // becomes the reverse sell venue, and the canonical bid venue
+                // becomes the reverse buy venue. The reciprocal prices preserve
+                // the same executable spread in the opposite asset flow.
+                let replace_reverse = reverse.get(&ask.venue)
+                    .map(|old| gap > old.gap_pct
+                        || (gap == old.gap_pct && bid.venue < old.positive_venue))
+                    .unwrap_or(true);
+                if replace_reverse { reverse.insert(ask.venue.clone(), candidate); }
             }
         }
-        if let Some((positive_venue, negative_venue, gap_pct, bid, ask, buy_market, sell_market)) = best {
-            if gap_pct >= self.config.minimum_gap_pct {
-                let replace = self.interval_winners.get(pair)
-                    .map(|old| gap_pct > old.gap_pct).unwrap_or(true);
-                if replace {
-                    self.interval_winners.insert(pair.clone(),
-                        IntervalWinner { positive_venue, negative_venue, gap_pct, bid, ask, buy_market, sell_market });
-                }
-            }
+        let ranking = self.interval_winners.entry(pair.clone()).or_default();
+        for (venue, candidate) in forward {
+            let replace = ranking.forward_by_sell_venue.get(&venue)
+                .map(|old| candidate.gap_pct > old.gap_pct)
+                .unwrap_or(true);
+            if replace { ranking.forward_by_sell_venue.insert(venue, candidate); }
+        }
+        for (venue, candidate) in reverse {
+            let replace = ranking.reverse_by_sell_venue.get(&venue)
+                .map(|old| candidate.gap_pct > old.gap_pct)
+                .unwrap_or(true);
+            if replace { ranking.reverse_by_sell_venue.insert(venue, candidate); }
         }
     }
-    /// Close an elapsed interval, award at most one +3/-3 pair of points per
-    /// pair, purge interval observations, and retain the cumulative scoreboard.
+    /// Close an elapsed interval, rank up to three qualifying opportunities in
+    /// each direction independently, purge interval observations, and retain scores.
     pub fn close_interval(&mut self, now_ms: i64) -> bool {
         let Some(started) = self.interval_started_ms else {
             self.interval_started_ms = Some(now_ms); return false;
         };
         if now_ms.saturating_sub(started) < self.config.interval_ms { return false; }
-        for (pair, winner) in std::mem::take(&mut self.interval_winners) {
-            self.awarded_opportunities.push(PairOpportunity { pair: pair.clone(), buy_venue: winner.negative_venue.clone(), sell_venue: winner.positive_venue.clone(), bid: winner.bid, ask: winner.ask, gap_pct: winner.gap_pct, awarded_at_ms: now_ms, buy_market: winner.buy_market, sell_market: winner.sell_market });
-            let positive = self.scoreboard.entry((pair.clone(), winner.positive_venue)).or_default();
-            positive.positive_points += EXPLORER_SCORE;
-            positive.positive_awards += 1;
-            let negative = self.scoreboard.entry((pair, winner.negative_venue)).or_default();
-            negative.negative_points -= EXPLORER_SCORE;
-            negative.negative_awards += 1;
+        for (pair, ranking) in std::mem::take(&mut self.interval_winners) {
+            let mut forward: Vec<IntervalWinner> = ranking.forward_by_sell_venue.into_values().collect();
+            forward.sort_by(|a, b| b.gap_pct.cmp(&a.gap_pct)
+                .then_with(|| a.positive_venue.cmp(&b.positive_venue)));
+            for (winner, points) in forward.into_iter().zip(EXPLORER_SCORE_TIERS) {
+                self.awarded_opportunities.push(PairOpportunity {
+                    pair: pair.clone(), buy_venue: winner.negative_venue.clone(),
+                    sell_venue: winner.positive_venue.clone(), bid: winner.bid, ask: winner.ask,
+                    gap_pct: winner.gap_pct, awarded_at_ms: now_ms,
+                    buy_market: winner.buy_market, sell_market: winner.sell_market,
+                });
+                let score = self.scoreboard.entry((pair.clone(), winner.positive_venue)).or_default();
+                score.positive_points += points;
+                score.positive_awards += 1;
+            }
+
+            let mut reverse: Vec<IntervalWinner> = ranking.reverse_by_sell_venue.into_values().collect();
+            reverse.sort_by(|a, b| b.gap_pct.cmp(&a.gap_pct)
+                .then_with(|| a.negative_venue.cmp(&b.negative_venue)));
+            for (winner, points) in reverse.into_iter().zip(EXPLORER_SCORE_TIERS) {
+                // Record the actual reverse flow: buy the quote asset at the
+                // canonical bid venue and sell it at the canonical ask venue.
+                // Its inverse order-book prices are reciprocal and side-swapped.
+                self.awarded_opportunities.push(PairOpportunity {
+                    pair: pair.clone(), buy_venue: winner.positive_venue.clone(),
+                    sell_venue: winner.negative_venue.clone(),
+                    bid: Decimal::ONE / winner.ask,
+                    ask: Decimal::ONE / winner.bid,
+                    gap_pct: winner.gap_pct, awarded_at_ms: now_ms,
+                    buy_market: winner.sell_market, sell_market: winner.buy_market,
+                });
+                let score = self.scoreboard.entry((pair.clone(), winner.negative_venue)).or_default();
+                score.negative_points -= points;
+                score.negative_awards += 1;
+            }
         }
         self.awarded_opportunities.sort_by(|a,b| b.awarded_at_ms.cmp(&a.awarded_at_ms));
         self.latest.clear();
@@ -279,17 +348,43 @@ mod tests {
     }
 
     #[test]
-    fn awards_three_positive_and_negative_points_after_interval() {
+    fn awards_three_two_one_and_negative_three_two_one_to_best_qualifying_venues() {
         let mut e = Explorer::new(ExplorerConfig { interval_ms: 1_000,
             minimum_gap_pct: "0.1".parse().unwrap(), ..Default::default() });
         e.start(0);
-        e.observe(obs("A", "10.20", "10.30", 10));
-        e.observe(obs("B", "10.00", "10.05", 11));
+        // Each venue has a distinct best qualifying counterparty. All opportunities
+        // meet the cutoff and all buy/sell legs are on different venues.
+        e.observe(obs("A", "12.00", "12.10", 10));
+        e.observe(obs("B", "11.00", "11.10", 11));
+        e.observe(obs("C", "10.00", "10.10", 12));
+        e.observe(obs("D", "9.00", "9.10", 13));
         assert!(!e.close_interval(999));
         assert!(e.close_interval(1_000));
         let scores = e.scoreboard();
-        assert_eq!(scores.iter().find(|s| s.venue == "A").unwrap().positive_points, 3);
-        assert_eq!(scores.iter().find(|s| s.venue == "B").unwrap().negative_points, -3);
+        let points = |venue: &str| scores.iter().find(|s| s.venue == venue)
+            .map(|s| (s.positive_points, s.negative_points)).unwrap_or((0, 0));
+        assert_eq!(points("A"), (3, 0));
+        assert_eq!(points("B"), (2, -1));
+        assert_eq!(points("C"), (1, -2));
+        assert_eq!(points("D"), (0, -3));
+
+        let reverse = e.awarded_opportunities().iter()
+            .find(|op| op.buy_venue == "A" && op.sell_venue == "D")
+            .expect("reverse opportunity must swap the venues");
+        assert_eq!(reverse.bid, Decimal::ONE / Decimal::from_str_exact("9.10").unwrap());
+        assert_eq!(reverse.ask, Decimal::ONE / Decimal::from_str_exact("12.00").unwrap());
+    }
+
+    #[test]
+    fn reverse_rank_requires_a_real_split_and_the_same_cutoff() {
+        let mut e = Explorer::new(ExplorerConfig { interval_ms: 100,
+            minimum_gap_pct: "2.0".parse().unwrap(), ..Default::default() });
+        e.start(0);
+        e.observe(obs("A", "10.00", "10.10", 1));
+        e.observe(obs("B", "10.00", "10.10", 2));
+        e.observe(obs("C", "10.00", "10.10", 3));
+        assert!(e.close_interval(100));
+        assert!(e.scoreboard().is_empty());
     }
     #[test]
     fn below_cutoff_does_not_score() {
