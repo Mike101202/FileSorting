@@ -210,10 +210,10 @@ impl Explorer {
             if replace { ranking.forward_by_sell_venue.insert(venue, candidate); }
         }
         for (venue, candidate) in reverse {
-            let replace = ranking.reverse_by_buy_venue.get(&venue)
+            let replace = ranking.reverse_by_sell_venue.get(&venue)
                 .map(|old| candidate.gap_pct > old.gap_pct)
                 .unwrap_or(true);
-            if replace { ranking.reverse_by_buy_venue.insert(venue, candidate); }
+            if replace { ranking.reverse_by_sell_venue.insert(venue, candidate); }
         }
     }
     /// Close an elapsed interval, rank up to three qualifying opportunities in
@@ -239,7 +239,7 @@ impl Explorer {
                 score.positive_awards += 1;
             }
 
-            let mut reverse: Vec<IntervalWinner> = ranking.reverse_by_buy_venue.into_values().collect();
+            let mut reverse: Vec<IntervalWinner> = ranking.reverse_by_sell_venue.into_values().collect();
             reverse.sort_by(|a, b| b.gap_pct.cmp(&a.gap_pct)
                 .then_with(|| a.negative_venue.cmp(&b.negative_venue)));
             for (winner, points) in reverse.into_iter().zip(EXPLORER_SCORE_TIERS) {
