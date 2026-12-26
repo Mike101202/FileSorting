@@ -240,10 +240,15 @@ impl Controller {
         let selected_arg = selected.to_string_lossy().to_string();
         let assets_arg = asset_registry.to_string_lossy().to_string();
         let feed_dir = data_dir.to_string_lossy().to_string();
+        let setup_config: serde_json::Value = serde_json::from_slice(
+            &fs::read(self.root.join("config/setup.json")).context("read saved setup configuration")?
+        ).context("decode saved setup configuration")?;
+        let rest_discovery = if setup_config.get("rest_discovery")
+            .and_then(serde_json::Value::as_bool).unwrap_or(false) { "1" } else { "0" };
 
         self.collector = Some(spawn_logged(&self.root, "market_collector",
             &[selected_arg, assets_arg], "market_collector.log",
-            &[("ARB_FEED_DATA_DIR", &feed_dir), ("ARB_ENABLE_REST_DISCOVERY", "0")])?);
+            &[("ARB_FEED_DATA_DIR", &feed_dir), ("ARB_ENABLE_REST_DISCOVERY", rest_discovery)])?);
         match spawn_logged(&self.root, "explorer", &[], "explorer.log",
             &[("ARB_FEED_DATA_DIR", &feed_dir)]) {
             Ok(child) => self.explorer = Some(child),
@@ -376,6 +381,7 @@ impl Controller {
                 errors.push(format!("{label}: {error}"));
             }
         }
+        self.explorer_only = false;
         if errors.is_empty() { Ok(()) } else { anyhow::bail!(errors.join("; ")) }
     }
 
