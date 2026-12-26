@@ -58,7 +58,9 @@ async function refresh(){
   $("network-outage").textContent=n.outage_seconds==null?"—":n.outage_seconds+" sec";
   $("network-detail").textContent=(n.samples||0)+" probes · "+(n.consecutive_failures||0)+" consecutive failures"+(n.last_error?" · "+n.last_error:"");
   $("exit").textContent=s.last_exit?("Last exit: "+s.last_exit):"";
-  $("start").disabled=s.running;$("stop").disabled=!s.running;\n  $("explorer-state").textContent=s.explorer_only?"Collector + Explorer running (engine stopped)":(s.explorer_running?"Explorer running with system":"Stopped");\n  $("explorer-start").disabled=s.running;$("explorer-stop").disabled=!s.explorer_only;
+  $("start").disabled=s.running;$("stop").disabled=!s.running;
+  $("explorer-state").textContent=s.explorer_only?"Collector + Explorer running (engine stopped)":(s.explorer_running?"Explorer running with system":"Stopped");
+  $("explorer-start").disabled=s.running;$("explorer-stop").disabled=!s.explorer_only;
   showRows("direct",s.opportunities.direct);showRows("cycles",s.opportunities.cycles);showRows("multi",s.opportunities.multi_venue);$("catalogue").textContent=s.catalogue_log||"No catalogue run yet.";$("log").textContent=s.engine_log||"No engine log yet.";if($("collector"))$("collector").textContent=s.collector_log||"No collector log yet.";
  }catch(e){$("state").textContent="Control server error";$("message").textContent=e.message}
 }
