@@ -42,7 +42,7 @@ The collector writes validated, normalised order books to `data/live_books.jsonl
 - Interval progress is shown in the page; the interval closes automatically and resets to a fresh interval.
 - At interval close, Explorer independently ranks qualifying opportunities in both directions for each pair.
 - Forward opportunities are ranked by their best valid spread for each distinct sell venue. The top three sell venues receive +3, +2, and +1.
-- Reverse opportunities are separately ranked by their best valid spread for each distinct buy venue. The top three buy venues receive -3, -2, and -1. Negative points therefore reward the strongest qualifying reverse-direction opportunities; they are not penalties for the worst venues.
+- Reverse opportunities are separately calculated in the inverse pair direction (reciprocal prices with bid/ask sides swapped), then ranked by their best valid spread for each distinct reverse sell venue. The top three reverse sell venues receive -3, -2, and -1. Negative points therefore reward the strongest qualifying reverse-direction opportunities; they are not penalties for the worst venues.
 - Every ranked opportunity must use different buy and sell venues, simultaneously fresh books, and meet the same configured minimum-gap cutoff. A candidate that fails the venue split or cutoff cannot receive points.
 - Each venue can appear only once in each directional ranking for a pair in an interval. Ties are resolved deterministically by venue name. If fewer than three venues qualify in a direction, only the available ranks are awarded.
 
