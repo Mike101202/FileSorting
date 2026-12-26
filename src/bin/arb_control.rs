@@ -145,6 +145,7 @@ struct Controller {
     started_at: Option<SystemTime>,
     last_exit: Option<String>,
     network: Arc<Mutex<NetworkStatus>>,
+    explorer_only: bool,
 }
 
 fn executable(name: &str) -> Result<PathBuf> {
@@ -192,6 +193,79 @@ impl Controller {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn start_explorer_only(&mut self) -> Result<()> {
+        self.refresh()?;
+        if self.engine.is_some() || self.collector.is_some() || self.explorer.is_some() {
+            anyhow::bail!("Stop the current system before starting Explorer independently");
+        }
+
+        // Prepare the selected live-market universe exactly as the full-system
+        // launcher does, but do not start the execution engine.
+        let logs = self.root.join("data/logs");
+        fs::create_dir_all(&logs)?;
+        let catalogue_log = OpenOptions::new().create(true).append(true)
+            .open(logs.join("arb_catalogue.log"))?;
+        let catalogue_error_log = catalogue_log.try_clone()?;
+        let catalogue = executable("arb_catalogue")?;
+        let catalogue_status = Command::new(catalogue)
+            .current_dir(&self.root).env("ARB_DATA_DIR", &self.root)
+            .stdin(Stdio::null()).stdout(Stdio::from(catalogue_log))
+            .stderr(Stdio::from(catalogue_error_log)).status()
+            .context("run public exchange catalogue collection and normalisation")?;
+        if !catalogue_status.success() {
+            anyhow::bail!("market catalogue collection/normalisation failed (status {catalogue_status}); inspect data/logs/arb_catalogue.log");
+        }
+        let market_catalogue = self.root.join("normalized_market_data/markets.jsonl");
+        let asset_registry = self.root.join("normalized_market_data/exchange_asset_registry.jsonl");
+        if !market_catalogue.is_file() || !asset_registry.is_file() {
+            anyhow::bail!("catalogue stage did not produce normalized markets and asset registry");
+        }
+        let setup = executable("arb_setup")?;
+        let output = Command::new(setup).current_dir(&self.root)
+            .env("ARB_DATA_DIR", &self.root).output()
+            .context("run market selection builder")?;
+        if !output.status.success() {
+            anyhow::bail!("market selection failed: {}", String::from_utf8_lossy(&output.stderr));
+        }
+        let selected = self.root.join("data/setup/selected_markets.jsonl");
+        if !selected.is_file() || fs::metadata(&selected)?.len() == 0 {
+            anyhow::bail!("market selection produced no selected markets");
+        }
+        let data_dir = self.root.join("data");
+        fs::create_dir_all(&data_dir)?;
+        OpenOptions::new().create(true).append(true).open(data_dir.join("live_books.jsonl"))?;
+        let selected_arg = selected.to_string_lossy().to_string();
+        let assets_arg = asset_registry.to_string_lossy().to_string();
+        let feed_dir = data_dir.to_string_lossy().to_string();
+
+        self.collector = Some(spawn_logged(&self.root, "market_collector",
+            &[selected_arg, assets_arg], "market_collector.log",
+            &[("ARB_FEED_DATA_DIR", &feed_dir), ("ARB_ENABLE_REST_DISCOVERY", "0")])?);
+        match spawn_logged(&self.root, "explorer", &[], "explorer.log",
+            &[("ARB_FEED_DATA_DIR", &feed_dir)]) {
+            Ok(child) => self.explorer = Some(child),
+            Err(error) => {
+                let _ = stop_child(&mut self.collector, "collector", &mut self.last_exit);
+                return Err(error);
+            }
+        }
+        self.explorer_only = true;
+        self.started_at = Some(SystemTime::now());
+        self.last_exit = None;
+        Ok(())
+    }
+
+    fn stop_explorer_only(&mut self) -> Result<()> {
+        self.refresh()?;
+        if !self.explorer_only {
+            anyhow::bail!("Explorer was not started in independent mode");
+        }
+        stop_child(&mut self.explorer, "explorer", &mut self.last_exit)?;
+        stop_child(&mut self.collector, "collector", &mut self.last_exit)?;
+        self.explorer_only = false;
         Ok(())
     }
 
@@ -320,7 +394,7 @@ impl Controller {
         let network = self.network.lock().map_err(|_| anyhow::anyhow!("network monitor lock poisoned"))?.json();
         Ok(json!({
             "running": engine || collector || explorer, "fully_running": engine && collector && explorer,
-            "engine_running": engine, "collector_running": collector, "explorer_running": explorer,
+            "engine_running": engine, "collector_running": collector, "explorer_running": explorer, "explorer_only": self.explorer_only,
             "pid": pid, "uptime_seconds": if engine { uptime_seconds } else { None },
             "last_exit": self.last_exit.clone(), "root": self.root.display().to_string(),
             "network": network,
@@ -411,7 +485,7 @@ fn handle(mut stream: TcpStream, controller: Arc<Mutex<Controller>>) -> Result<(
             let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.start();
             match result { Ok(())=>json(&mut stream,"200 OK",json!({"ok":true,"message":"Collector, scanner and Explorer started"}))?, Err(e)=>json(&mut stream,"409 Conflict",json!({"ok":false,"error":e.to_string()}))? }
         },
-        ("POST","/api/stop") => {
+        ("POST","/api/explorer/start") => {\n            let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.start_explorer_only();\n            match result { Ok(())=>json(&mut stream,"200 OK",json!({"ok":true,"message":"Market collector and Explorer started without the arbitrage engine"}))?, Err(e)=>json(&mut stream,"409 Conflict",json!({"ok":false,"error":e.to_string()}))? }\n        },\n        ("POST","/api/explorer/stop") => {\n            let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.stop_explorer_only();\n            match result { Ok(())=>json(&mut stream,"200 OK",json!({"ok":true,"message":"Explorer and its independently managed collector stopped"}))?, Err(e)=>json(&mut stream,"409 Conflict",json!({"ok":false,"error":e.to_string()}))? }\n        },\n        ("POST","/api/stop") => {
             let result=controller.lock().map_err(|_|anyhow::anyhow!("controller lock poisoned"))?.stop();
             match result { Ok(())=>json(&mut stream,"200 OK",json!({"ok":true,"message":"Collector, scanner and Explorer stopped"}))?, Err(e)=>json(&mut stream,"500 Internal Server Error",json!({"ok":false,"error":e.to_string()}))? }
         },
@@ -427,7 +501,7 @@ fn main() -> Result<()> {
     let ping_target=env::var("ARB_PING_TARGET").unwrap_or_else(|_| "8.8.8.8".into());
     let network=Arc::new(Mutex::new(NetworkStatus::new(ping_target)));
     start_network_monitor(Arc::clone(&network), root.join("data/network_status.json"));
-    let mut controller=Controller{root:root.clone(),engine:None,collector:None,explorer:None,configure:None,started_at:None,last_exit:None,network};
+    let mut controller=Controller{root:root.clone(),engine:None,collector:None,explorer:None,configure:None,started_at:None,last_exit:None,network,explorer_only:false};
     // The configuration page is a companion service started by this one command.
     controller.configure=Some(spawn_logged(&root,"arb_configure",&[],"arb_configure.log",&[("ARB_CONFIG_ROOT",root.to_string_lossy().as_ref())])?);
     let controller=Arc::new(Mutex::new(controller));
