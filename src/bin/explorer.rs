@@ -10,7 +10,7 @@ use tokio::{io::{AsyncReadExt, AsyncSeekExt}, sync::Mutex};
 struct Runtime {
     explorer: Explorer, venues: BTreeSet<String>, pairs: BTreeSet<PairKey>, coins: BTreeSet<String>, available_coins: BTreeMap<String,String>,
     interval_ms: i64, poll_interval_ms: u64, cutoff: Decimal, max_book_age_ms: i64, scoreboard_path: PathBuf, opportunities_path: PathBuf, available_venues: BTreeSet<String>,
-    available_pairs: BTreeSet<PairKey>, pair_labels: BTreeMap<PairKey,PairKey>, assets: AssetRegistry, latest_books: BTreeMap<(PairKey,String), MarketObservation>, discovered_markets: BTreeMap<(PairKey,String),DiscoveredMarket>, database_path: PathBuf, discovery_started_ms: Option<i64>,
+    available_pairs: BTreeSet<PairKey>, pair_labels: BTreeMap<PairKey,PairKey>, catalogue_markets: BTreeMap<(PairKey,String),DiscoveredMarket>, assets: AssetRegistry, latest_books: BTreeMap<(PairKey,String), MarketObservation>, discovered_markets: BTreeMap<(PairKey,String),DiscoveredMarket>, database_path: PathBuf, discovery_started_ms: Option<i64>,
     last_book_by_venue: BTreeMap<String,i64>, feed_health: BTreeMap<String,serde_json::Value>, latest_gap: Option<GapView>, path: PathBuf, health_path: PathBuf, network_path: PathBuf, partial: Vec<u8>,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)] struct DiscoveredMarket { pair: PairKey, venue: String, native_market: arb14_exchange_sweep::engine::explorer::NativeMarket, first_seen_ms: i64 }
@@ -52,6 +52,9 @@ fn canonical_pair(assets:&AssetRegistry,venue:&str,base:&str,quote:&str)->(PairK
 /// Select actual exchange-listed markets involving any selected target asset.
 /// Quote assets are discovered from the catalogue; they do not need to be selected.
 fn market_matches_targets(pair:&PairKey,coins:&BTreeSet<String>)->bool{coins.iter().any(|coin|pair.base.eq_ignore_ascii_case(coin)||pair.quote.eq_ignore_ascii_case(coin))}
+fn selected_catalogue_markets(catalogue:&BTreeMap<(PairKey,String),DiscoveredMarket>,venues:&BTreeSet<String>,coins:&BTreeSet<String>)->BTreeMap<(PairKey,String),DiscoveredMarket>{
+ catalogue.iter().filter(|((pair,venue),_)|venues.contains(venue)&&market_matches_targets(pair,coins)).map(|(key,row)|(key.clone(),row.clone())).collect()
+}
 fn persist_discovered_markets(path:&std::path::Path,rows:&BTreeMap<(PairKey,String),DiscoveredMarket>)->std::io::Result<()>{
  let bytes=serde_json::to_vec_pretty(&rows.values().collect::<Vec<_>>()).map_err(|error|std::io::Error::new(std::io::ErrorKind::Other,error))?;
  let tmp=path.with_extension("json.tmp");std::fs::write(&tmp,bytes)?;std::fs::rename(tmp,path)
@@ -151,7 +154,7 @@ async fn set_polling_interval(State(a):State<App>,Json(c):Json<PollingConfig>)->
  r.poll_interval_ms=c.interval_ms;
  StatusCode::NO_CONTENT
 }
-async fn start(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.explorer.stop();r.latest_books.clear();r.latest_gap=None;r.pairs.clear();r.discovered_markets.clear();if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not initialise Explorer pair database: {error}");return StatusCode::INTERNAL_SERVER_ERROR;}r.discovery_started_ms=Some(chrono::Utc::now().timestamp_millis());StatusCode::NO_CONTENT}
+async fn start(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.explorer.stop();r.latest_books.clear();r.latest_gap=None;r.discovered_markets=selected_catalogue_markets(&r.catalogue_markets,&r.venues,&r.coins);r.pairs=r.discovered_markets.values().map(|row|row.pair.clone()).collect();if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not initialise Explorer pair database: {error}");return StatusCode::INTERNAL_SERVER_ERROR;}r.discovery_started_ms=Some(chrono::Utc::now().timestamp_millis());StatusCode::NO_CONTENT}
 async fn stop(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.discovery_started_ms=None;r.explorer.stop();r.latest_books.clear();r.latest_gap=None;StatusCode::NO_CONTENT}
 async fn clear_scoreboard(State(a):State<App>)->StatusCode{
  let mut r=a.inner.lock().await;
@@ -160,7 +163,7 @@ async fn clear_scoreboard(State(a):State<App>)->StatusCode{
  let cleared=std::fs::write(&tmp,b"[]\n").and_then(|_|std::fs::write(&opportunities_tmp,b"[]\n"))
   .and_then(|_|std::fs::rename(&tmp,&r.scoreboard_path)).and_then(|_|std::fs::rename(&opportunities_tmp,&r.opportunities_path));
  if let Err(error)=cleared{eprintln!("Could not clear Explorer scoreboard: {error}");let _=std::fs::remove_file(&tmp);let _=std::fs::remove_file(&opportunities_tmp);return StatusCode::INTERNAL_SERVER_ERROR;}
- let was_active=r.discovery_started_ms.is_some()||r.explorer.is_running();r.explorer.stop();r.explorer.clear_scoreboard();r.pairs.clear();r.latest_books.clear();r.latest_gap=None;r.discovered_markets.clear();r.discovery_started_ms=if was_active{Some(chrono::Utc::now().timestamp_millis())}else{None};
+ let was_active=r.discovery_started_ms.is_some()||r.explorer.is_running();r.explorer.stop();r.explorer.clear_scoreboard();r.latest_books.clear();r.latest_gap=None;r.discovered_markets=if was_active{selected_catalogue_markets(&r.catalogue_markets,&r.venues,&r.coins)}else{BTreeMap::new()};r.pairs=r.discovered_markets.values().map(|row|row.pair.clone()).collect();r.discovery_started_ms=if was_active{Some(chrono::Utc::now().timestamp_millis())}else{None};
  if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not reset Explorer pair database: {error}");return StatusCode::INTERNAL_SERVER_ERROR;}
  StatusCode::NO_CONTENT
 }
@@ -307,6 +310,7 @@ async fn consume(app:App)->Result<()>{
  let mut available_pairs=BTreeSet::new();
  let mut available_coins=BTreeMap::new();
  let mut pair_labels=BTreeMap::new();
+ let mut catalogue_markets=BTreeMap::new();
  let catalogue_path=PathBuf::from("data/setup/selected_markets.jsonl");
  if catalogue_path.exists(){
   let contents=std::fs::read_to_string(&catalogue_path).with_context(||format!("read {}",catalogue_path.display()))?;
@@ -324,9 +328,13 @@ async fn consume(app:App)->Result<()>{
     if let Some(id)=assets.canonical_crypto(&venue,quote){
      available_coins.insert(id.to_string(),assets.canonical_label(&venue,quote).unwrap_or(quote).to_string());
     }
-    available_venues.insert(canonical_venue_id(&venue));
+    let venue_id=canonical_venue_id(&venue);
+    available_venues.insert(venue_id.clone());
     available_pairs.insert(pair.clone());
-    pair_labels.insert(pair,label);
+    pair_labels.insert(pair.clone(),label);
+    let symbol=row.get("native_symbol").or_else(||row.get("exchange_symbol")).or_else(||row.get("symbol")).or_else(||row.get("market_id")).and_then(|v|v.as_str()).unwrap_or("").to_string();
+    let native_market=arb14_exchange_sweep::engine::explorer::NativeMarket{symbol,base:base.to_string(),quote:quote.to_string(),reversed:_reversed};
+    catalogue_markets.insert((pair.clone(),venue_id.clone()),DiscoveredMarket{pair,venue:venue_id,native_market,first_seen_ms:chrono::Utc::now().timestamp_millis()});
    }
   }
  }
@@ -353,7 +361,7 @@ async fn consume(app:App)->Result<()>{
  if opportunities_path.exists(){let rows:Vec<PairOpportunity>=serde_json::from_slice(&std::fs::read(&opportunities_path)?)?;explorer.restore_awarded_opportunities(rows);}
  // Keep Explorer stopped on service startup so the operator can change
  // screening targets and thresholds before explicitly starting comparisons.
- let rt=Runtime{explorer,venues,pairs:selected_pairs,coins,available_coins,interval_ms,poll_interval_ms,cutoff,max_book_age_ms,scoreboard_path,opportunities_path,available_venues,available_pairs,pair_labels,assets,latest_books:BTreeMap::new(),discovered_markets:BTreeMap::new(),database_path,discovery_started_ms:None,last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,network_path,partial:Vec::new()};
+ let rt=Runtime{explorer,venues,pairs:selected_pairs,coins,available_coins,interval_ms,poll_interval_ms,cutoff,max_book_age_ms,scoreboard_path,opportunities_path,available_venues,available_pairs,pair_labels,catalogue_markets,assets,latest_books:BTreeMap::new(),discovered_markets:BTreeMap::new(),database_path,discovery_started_ms:None,last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,network_path,partial:Vec::new()};
  let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let health_bg=app.clone();tokio::spawn(async move{if let Err(e)=consume_health(health_bg).await{eprintln!("Explorer feed-health input stopped: {e}")}});
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/scoreboard/clear",post(clear_scoreboard)).route("/api/config",post(config)).route("/api/config/max-book-age",post(set_max_book_age)).route("/api/polling/interval",post(set_polling_interval)).with_state(app);
@@ -372,6 +380,24 @@ mod identity_tests {
    canonical_asset_id:id.into(),asset_class:class,identity_verified:true,market_count:1,
    unit_scale:Decimal::ONE,contract_address:None,chain:None,
   }
+ }
+
+ #[test]
+ fn catalogue_seed_includes_all_listed_quote_markets_for_selected_assets() {
+  let btc_usdt = PairKey::new("native:btc", "stablecoin:usdt");
+  let btc_usdc = PairKey::new("native:btc", "stablecoin:usdc");
+  let eth_btc = PairKey::new("native:btc", "native:eth");
+  let mut catalogue = BTreeMap::new();
+  for (pair, venue, symbol) in [(btc_usdt.clone(), "venue_a", "BTCUSDT"), (btc_usdc.clone(), "venue_b", "BTCUSDC"), (eth_btc.clone(), "venue_a", "ETHBTC")] {
+   catalogue.insert((pair.clone(), venue.to_string()), DiscoveredMarket { pair, venue: venue.into(), native_market: arb14_exchange_sweep::engine::explorer::NativeMarket { symbol: symbol.into(), base: "BTC".into(), quote: "USDT".into(), reversed: false }, first_seen_ms: 1 });
+  }
+  let venues = BTreeSet::from(["venue_a".to_string(), "venue_b".to_string()]);
+  let coins = BTreeSet::from(["native:btc".to_string()]);
+  let selected = selected_catalogue_markets(&catalogue, &venues, &coins);
+  assert_eq!(selected.len(), 3);
+  assert!(selected.contains_key(&(btc_usdt, "venue_a".into())));
+  assert!(selected.contains_key(&(btc_usdc, "venue_b".into())));
+  assert!(selected.contains_key(&(eth_btc, "venue_a".into())));
  }
 
  #[test]
