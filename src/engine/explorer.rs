@@ -57,8 +57,8 @@ struct IntervalWinner {
 struct IntervalRanking {
     /// Best qualifying opportunity for each distinct forward sell venue.
     forward_by_sell_venue: BTreeMap<String, IntervalWinner>,
-    /// Best qualifying opportunity for each distinct reverse buy venue.
-    reverse_by_buy_venue: BTreeMap<String, IntervalWinner>,
+    /// Best qualifying inverse-direction opportunity for each distinct reverse sell venue.
+    reverse_by_sell_venue: BTreeMap<String, IntervalWinner>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -191,8 +191,10 @@ impl Explorer {
                     .unwrap_or(true);
                 if replace_forward { forward.insert(bid.venue.clone(), candidate.clone()); }
 
-                // Reverse ranking is independent: retain the strongest valid
-                // reverse-direction opportunity for each distinct buy venue.
+                // Inverse direction swaps the market sides: the canonical ask venue
+                // becomes the reverse sell venue, and the canonical bid venue
+                // becomes the reverse buy venue. The reciprocal prices preserve
+                // the same executable spread in the opposite asset flow.
                 let replace_reverse = reverse.get(&ask.venue)
                     .map(|old| gap > old.gap_pct
                         || (gap == old.gap_pct && bid.venue < old.positive_venue))
@@ -241,11 +243,16 @@ impl Explorer {
             reverse.sort_by(|a, b| b.gap_pct.cmp(&a.gap_pct)
                 .then_with(|| a.negative_venue.cmp(&b.negative_venue)));
             for (winner, points) in reverse.into_iter().zip(EXPLORER_SCORE_TIERS) {
+                // Record the actual reverse flow: buy the quote asset at the
+                // canonical bid venue and sell it at the canonical ask venue.
+                // Its inverse order-book prices are reciprocal and side-swapped.
                 self.awarded_opportunities.push(PairOpportunity {
-                    pair: pair.clone(), buy_venue: winner.negative_venue.clone(),
-                    sell_venue: winner.positive_venue.clone(), bid: winner.bid, ask: winner.ask,
+                    pair: pair.clone(), buy_venue: winner.positive_venue.clone(),
+                    sell_venue: winner.negative_venue.clone(),
+                    bid: Decimal::ONE / winner.ask,
+                    ask: Decimal::ONE / winner.bid,
                     gap_pct: winner.gap_pct, awarded_at_ms: now_ms,
-                    buy_market: winner.buy_market, sell_market: winner.sell_market,
+                    buy_market: winner.sell_market, sell_market: winner.buy_market,
                 });
                 let score = self.scoreboard.entry((pair.clone(), winner.negative_venue)).or_default();
                 score.negative_points -= points;
