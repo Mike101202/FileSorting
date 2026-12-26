@@ -367,6 +367,12 @@ mod tests {
         assert_eq!(points("B"), (2, -1));
         assert_eq!(points("C"), (1, -2));
         assert_eq!(points("D"), (0, -3));
+
+        let reverse = e.awarded_opportunities().iter()
+            .find(|op| op.buy_venue == "A" && op.sell_venue == "D")
+            .expect("reverse opportunity must swap the venues");
+        assert_eq!(reverse.bid, Decimal::ONE / Decimal::from_str_exact("9.10").unwrap());
+        assert_eq!(reverse.ask, Decimal::ONE / Decimal::from_str_exact("12.00").unwrap());
     }
 
     #[test]
