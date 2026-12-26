@@ -354,15 +354,12 @@ mod tests {
         assert!(!e.close_interval(999));
         assert!(e.close_interval(1_000));
         let scores = e.scoreboard();
-        let points = |venue: &str| scores.iter().find(|s| s.venue == venue).cloned().unwrap_or_default();
-        assert_eq!(points("A").positive_points, 3);
-        assert_eq!(points("B").positive_points, 2);
-        assert_eq!(points("C").positive_points, 1);
-        assert_eq!(points("D").positive_points, 0);
-        assert_eq!(points("D").negative_points, -3);
-        assert_eq!(points("C").negative_points, -2);
-        assert_eq!(points("B").negative_points, -1);
-        assert_eq!(points("A").negative_points, 0);
+        let points = |venue: &str| scores.iter().find(|s| s.venue == venue)
+            .map(|s| (s.positive_points, s.negative_points)).unwrap_or((0, 0));
+        assert_eq!(points("A"), (3, 0));
+        assert_eq!(points("B"), (2, -1));
+        assert_eq!(points("C"), (1, -2));
+        assert_eq!(points("D"), (0, -3));
     }
 
     #[test]
