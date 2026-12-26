@@ -24,6 +24,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#111923;border-radius
 <header><div><h1>Arbitrage control</h1><div class="muted">One supervisor · catalogue discovery, market feeds, arbitrage scanner and Explorer</div></div><div class="status"><span id="dot" class="dot"></span><span id="state">Checking engine…</span></div></header>
 <div class="grid">
 <section class="panel"><h2>Engine</h2><div class="metric" id="uptime">—</div><div class="muted small">Start runs exchange discovery, normalisation, market selection, feeds, scanner and Explorer service.</div><div class="muted small" id="pid">Process not yet checked</div><div class="controls"><button class="start" id="start">Start system</button><button class="stop" id="stop">Stop engine</button><button class="secondary" id="refresh">Refresh</button></div><p id="message" role="status"></p></section>
+<section class="panel"><h2>Explorer-only mode</h2><div class="metric" id="explorer-state">Stopped</div><p class="muted small">Starts the market collector and Explorer without starting the arbitrage execution engine. No orders are placed.</p><div class="controls"><button class="start" id="explorer-start">Start Explorer only</button><button class="stop" id="explorer-stop">Stop Explorer only</button></div><p class="muted small" id="explorer-message">Independent market discovery and scoring.</p></section>
 <section class="panel"><h2>Network connectivity</h2><div class="status"><span id="network-dot" class="dot"></span><span class="metric" id="network-state">Starting…</span></div><div class="small muted" id="network-target">Ping target: 8.8.8.8</div><div class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0"><div><div class="metric" id="network-rtt">—</div><div class="muted small">Last RTT</div></div><div><div class="metric" id="network-avg">—</div><div class="muted small">60-sample average</div></div><div><div class="metric" id="network-loss">—</div><div class="muted small">Rolling packet loss</div></div><div><div class="metric" id="network-outage">—</div><div class="muted small">Current outage</div></div></div><div class="muted small" id="network-detail">Independent ping probe every 5 seconds.</div></section>
 <section class="panel"><h2>Safety mode</h2><div class="metric">Discovery only</div><p class="muted">The supervisor starts and stops market feeds, the earlier arbitrage scanner and Explorer together. It does not enable live orders, withdrawals or transfers. Live order placement remains disabled.</p></section>
 <section class="panel"><h2>Runtime</h2><div id="root" class="small muted">—</div><p class="muted small">The control service binds to localhost only. Do not expose this port to the internet.</p><div id="exit" class="small muted"></div></section>
@@ -43,9 +44,9 @@ async function refresh(){
  try{
   const s=await request("/api/status");
   $("dot").className="dot"+(s.running?" on":"");
-  $("state").textContent=s.running?"Engine running":"Engine stopped";
-  $("uptime").textContent=s.running?(s.uptime_seconds+" sec"):"Stopped";
-  $("pid").textContent=s.running?("Process ID: "+s.pid):"No engine process";
+  $("state").textContent=s.engine_running?"Engine running":(s.explorer_only?"Explorer-only mode":"System stopped");
+  $("uptime").textContent=s.engine_running?(s.uptime_seconds+" sec"):"Stopped";
+  $("pid").textContent=s.engine_running?("Process ID: "+s.pid):"No engine process";
   $("root").textContent=s.root;
   const n=s.network||{};
   $("network-dot").className="dot"+(n.state==="online"?" on":"");
@@ -58,6 +59,8 @@ async function refresh(){
   $("network-detail").textContent=(n.samples||0)+" probes · "+(n.consecutive_failures||0)+" consecutive failures"+(n.last_error?" · "+n.last_error:"");
   $("exit").textContent=s.last_exit?("Last exit: "+s.last_exit):"";
   $("start").disabled=s.running;$("stop").disabled=!s.running;
+  $("explorer-state").textContent=s.explorer_only?"Collector + Explorer running (engine stopped)":(s.explorer_running?"Explorer running with system":"Stopped");
+  $("explorer-start").disabled=s.running;$("explorer-stop").disabled=!s.explorer_only;
   showRows("direct",s.opportunities.direct);showRows("cycles",s.opportunities.cycles);showRows("multi",s.opportunities.multi_venue);$("catalogue").textContent=s.catalogue_log||"No catalogue run yet.";$("log").textContent=s.engine_log||"No engine log yet.";if($("collector"))$("collector").textContent=s.collector_log||"No collector log yet.";
  }catch(e){$("state").textContent="Control server error";$("message").textContent=e.message}
 }
@@ -77,6 +80,8 @@ $("start").onclick=async()=>{
  }catch(e){$("message").textContent=e.message;await refresh()}
 };
 $("stop").onclick=async()=>{try{$("message").textContent=(await request("/api/stop","POST")).message;await refresh()}catch(e){$("message").textContent=e.message}};
+$("explorer-start").onclick=async()=>{try{$("explorer-message").textContent="Preparing catalogue and starting market collector + Explorer…";const r=await request("/api/explorer/start","POST");$("explorer-message").textContent=r.message;await refresh()}catch(e){$("explorer-message").textContent=e.message;await refresh()}};
+$("explorer-stop").onclick=async()=>{try{$("explorer-message").textContent=(await request("/api/explorer/stop","POST")).message;await refresh()}catch(e){$("explorer-message").textContent=e.message}};
 $("refresh").onclick=refresh;
 refresh();setInterval(refresh,2000);
 </script>
