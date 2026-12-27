@@ -27,7 +27,7 @@ struct Runtime {
     last_book_by_venue: BTreeMap<String,i64>, feed_health: BTreeMap<String,serde_json::Value>, latest_gap: Option<GapView>, path: PathBuf, health_path: PathBuf, network_path: PathBuf, partial: Vec<u8>,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)] struct DiscoveredMarket { pair: PairKey, venue: String, native_market: arb14_exchange_sweep::engine::explorer::NativeMarket, first_seen_ms: i64 }
-#[derive(Clone, serde::Serialize)] struct GapView { pair:String, buy_venue:String, sell_venue:String, bid:Decimal, ask:Decimal, gap_pct:Decimal, received_at_ms:i64, buy_market:arb14_exchange_sweep::engine::explorer::NativeMarket, sell_market:arb14_exchange_sweep::engine::explorer::NativeMarket }
+#[derive(Clone, serde::Serialize)] struct GapView { pair:String, pair_key:PairKey, buy_venue:String, sell_venue:String, bid:Decimal, ask:Decimal, gap_pct:Decimal, received_at_ms:i64, buy_market:arb14_exchange_sweep::engine::explorer::NativeMarket, sell_market:arb14_exchange_sweep::engine::explorer::NativeMarket }
 #[derive(Clone, Deserialize, serde::Serialize)] struct Config { interval_ms:i64, minimum_gap_pct:Decimal, max_book_age_ms:i64, venues:Vec<String>, coins:Vec<String> }
 #[derive(Deserialize)] struct PollingConfig { interval_ms:u64 }
 #[derive(Deserialize)] struct MaxBookAgeConfig { max_book_age_ms:i64 }
@@ -212,7 +212,7 @@ async fn config(State(a):State<App>,Json(c):Json<Config>)->StatusCode{
  let mut next=Explorer::new(ExplorerConfig{interval_ms:r.interval_ms,minimum_gap_pct:r.cutoff,venues,pairs});
  next.set_max_book_age_ms(r.max_book_age_ms);next.restore_scoreboard(previous_scores);next.restore_awarded_opportunities(previous_opportunities);r.explorer=next;StatusCode::NO_CONTENT
 }
-fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
+fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64)->Option<GapView>{
  let max_book_age_ms=r.max_book_age_ms;
  r.latest_books.retain(|(p,_),o|p!=pair||now.saturating_sub(o.received_at_ms)<=max_book_age_ms);
  let rows:Vec<&MarketObservation>=r.latest_books.iter().filter_map(|((p,v),o)|if p==pair&&(r.venues.is_empty()||r.venues.contains(v))&&(r.pairs.is_empty()||r.pairs.contains(p)){Some(o)}else{None}).collect();
@@ -220,11 +220,14 @@ fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
  for bid in &rows{for ask in &rows{if bid.venue==ask.venue||bid.bid<=ask.ask{continue}
  let gap=(bid.bid/ask.ask-Decimal::ONE)*Decimal::from(100);
  if best.as_ref().map(|(_,_,g)|gap>*g).unwrap_or(true){best=Some((bid,ask,gap));}}}
- if let Some((b,a,g))=best.filter(|(_,_,g)|*g>=r.cutoff) {
+ let candidate=best.filter(|(_,_,g)|*g>=r.cutoff).map(|(b,a,g)|{
   let shown=display_pair(pair,&r.pair_labels);
-  let candidate=GapView{pair:pair_text(&shown),buy_venue:a.venue.clone(),sell_venue:b.venue.clone(),bid:b.bid,ask:a.ask,gap_pct:g,received_at_ms:b.received_at_ms.max(a.received_at_ms),buy_market:a.native_market.clone(),sell_market:b.native_market.clone()};
-  if r.latest_gap.as_ref().map(|old|candidate.received_at_ms>=old.received_at_ms).unwrap_or(true){r.latest_gap=Some(candidate);}
+  GapView{pair:pair_text(&shown),pair_key:pair.clone(),buy_venue:a.venue.clone(),sell_venue:b.venue.clone(),bid:b.bid,ask:a.ask,gap_pct:g,received_at_ms:b.received_at_ms.max(a.received_at_ms),buy_market:a.native_market.clone(),sell_market:b.native_market.clone()}
+ });
+ if let Some(candidate)=candidate.as_ref(){
+  if r.latest_gap.as_ref().map(|old|candidate.received_at_ms>=old.received_at_ms).unwrap_or(true){r.latest_gap=Some(candidate.clone());}
  }
+ candidate
 }
 async fn queue_papertrade_bounce(
  app: App,
@@ -244,7 +247,7 @@ async fn queue_papertrade_bounce(
   opportunity_id,
   initial_received_at_ms,
   minimum_gap_pct,
-  pair:PairKey::new(gap.pair.split('/').next().unwrap_or(""),gap.pair.split('/').nth(1).unwrap_or("")),
+  pair:gap.pair_key.clone(),
   buy_venue:gap.buy_venue,
   sell_venue:gap.sell_venue,
   buy_market:gap.buy_market,
