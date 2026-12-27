@@ -40,7 +40,6 @@ pub struct BounceResponse {
 }
 
 struct VenueVisitor {
-    venue: String,
     requests: mpsc::Receiver<BounceRequest>,
     responses: mpsc::UnboundedSender<BounceResponse>,
 }
@@ -81,6 +80,67 @@ impl ExchangeVisitor for VenueVisitor {
             }
             Ok(())
         }
+    }
+}
+
+#[derive(Deserialize)]
+struct CoinJarBook {
+    bids: Vec<[String; 2]>,
+    asks: Vec<[String; 2]>,
+}
+
+fn coinjar_product_id(symbol: &str) -> Result<String, String> {
+    let product_id = symbol.replace('/', "").to_ascii_uppercase();
+    if product_id.is_empty() || !product_id.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        return Err(format!("invalid CoinJar product symbol: {symbol}"));
+    }
+    Ok(product_id)
+}
+
+/// CoinJar is not included in the pinned CCXT Rust feature set, so use its
+/// documented unauthenticated public Data API with one persistent HTTP client.
+async fn run_coinjar_worker(
+    mut requests: mpsc::Receiver<BounceRequest>,
+    responses: mpsc::UnboundedSender<BounceResponse>,
+) {
+    let client = reqwest::Client::new();
+    while let Some(request) = requests.recv().await {
+        let request_started_at_ms = Utc::now().timestamp_millis();
+        let started = Instant::now();
+        let result: Result<CoinJarBook, String> = async {
+            let product_id = coinjar_product_id(&request.symbol)?;
+            let url = format!("https://data.exchange.coinjar.com/products/{product_id}/book?level=2");
+            let response = client.get(url).send().await.map_err(|error| error.to_string())?
+                .error_for_status().map_err(|error| error.to_string())?;
+            response.json::<CoinJarBook>().await.map_err(|error| error.to_string())
+        }.await;
+        let request_latency_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        let received_at_ms = Utc::now().timestamp_millis();
+        let (bids, asks, error) = match result {
+            Ok(book) => {
+                let bids = book.bids.into_iter().filter_map(|[price, amount]| {
+                    Some([price.parse::<f64>().ok()?, amount.parse::<f64>().ok()?])
+                }).collect();
+                let asks = book.asks.into_iter().filter_map(|[price, amount]| {
+                    Some([price.parse::<f64>().ok()?, amount.parse::<f64>().ok()?])
+                }).collect();
+                (bids, asks, None)
+            }
+            Err(error) => (Vec::new(), Vec::new(), Some(error)),
+        };
+        let _ = responses.send(BounceResponse {
+            request_id: request.request_id,
+            opportunity_id: request.opportunity_id,
+            stage: request.stage,
+            venue: request.venue,
+            symbol: request.symbol,
+            request_started_at_ms,
+            received_at_ms,
+            request_latency_ms,
+            bids,
+            asks,
+            error,
+        });
     }
 }
 
@@ -155,21 +215,25 @@ pub fn launch_ccxt_bounce_bridge(output_root: PathBuf) -> JoinHandle<()> {
                                 if venue.is_empty() || venue_senders.contains_key(&venue) { continue; }
                                 let (request_tx, request_rx) = mpsc::channel::<BounceRequest>(128);
                                 venue_senders.insert(venue.clone(), request_tx);
-                                let visitor = VenueVisitor {
-                                    venue: venue.clone(),
-                                    requests: request_rx,
-                                    responses: response_tx.clone(),
-                                };
-                                tokio::spawn(async move {
-                                    let config = Config::new()
-                                        .enable_rate_limit(true)
-                                        .timeout_ms(5_000);
-                                    match ccxt::exchanges::with_exchange_config(&venue, config, visitor).await {
-                                        Some(Ok(())) => {}
-                                        Some(Err(error)) => eprintln!("PaperTrade CCXT worker {venue} stopped: {error}"),
-                                        None => eprintln!("PaperTrade CCXT worker unsupported venue: {venue}"),
-                                    }
-                                });
+                                let worker_responses = response_tx.clone();
+                                if venue == "coinjar" {
+                                    tokio::spawn(run_coinjar_worker(request_rx, worker_responses));
+                                } else {
+                                    let visitor = VenueVisitor {
+                                        requests: request_rx,
+                                        responses: worker_responses,
+                                    };
+                                    tokio::spawn(async move {
+                                        let config = Config::new()
+                                            .enable_rate_limit(true)
+                                            .timeout_ms(5_000);
+                                        match ccxt::exchanges::with_exchange_config(&venue, config, visitor).await {
+                                            Some(Ok(())) => {}
+                                            Some(Err(error)) => eprintln!("PaperTrade CCXT worker {venue} stopped: {error}"),
+                                            None => eprintln!("PaperTrade CCXT worker unsupported venue: {venue}"),
+                                        }
+                                    });
+                                }
                             }
                         }
                     }
@@ -221,4 +285,17 @@ pub fn launch_ccxt_bounce_bridge(output_root: PathBuf) -> JoinHandle<()> {
             }
         }
     })
+}
+
+
+#[cfg(test)]
+mod coinjar_tests {
+    use super::*;
+
+    #[test]
+    fn coinjar_symbol_is_converted_to_public_data_product_id() {
+        assert_eq!(coinjar_product_id("BTC/AUD").unwrap(), "BTCAUD");
+        assert_eq!(coinjar_product_id("ETH/GBP").unwrap(), "ETHGBP");
+        assert!(coinjar_product_id("BTC/AUD?bad").is_err());
+    }
 }
