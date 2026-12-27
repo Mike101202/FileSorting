@@ -133,7 +133,8 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
  "selected_venues":r.venues,"selected_coins":r.coins,"available_coins":r.available_coins.iter().map(|(id,label)|serde_json::json!({"id":id,"label":label})).collect::<Vec<_>>(),
  "available_venues":r.available_venues,"available_pairs":r.available_pairs.iter().map(|p|pair_text(&display_pair(p,&r.pair_labels))).collect::<BTreeSet<_>>(),"latest_gap":r.latest_gap,
  "awarded_opportunities":r.explorer.awarded_opportunities().iter().cloned().map(|row|display_opportunity(row,&r.pair_labels)).collect::<Vec<_>>(),
- "scoreboard":r.explorer.scoreboard().into_iter().map(|row|display_score(row,&r.pair_labels)).collect::<Vec<_>>()}))
+ "scoreboard":r.explorer.scoreboard().into_iter().map(|row|display_score(row,&r.pair_labels)).collect::<Vec<_>>(),
+ "papertrade_scoreboard":a.papertrade.scoreboard.lock().await.rows().into_iter().map(|mut row|{row.pair=display_pair(&row.pair,&r.pair_labels);row}).collect::<Vec<_>>()}))
 }
 async fn set_max_book_age(State(a):State<App>,Json(c):Json<MaxBookAgeConfig>)->StatusCode{
  if !(100..=300_000).contains(&c.max_book_age_ms){return StatusCode::BAD_REQUEST}
@@ -176,6 +177,13 @@ async fn clear_scoreboard(State(a):State<App>)->StatusCode{
  let cleared=std::fs::write(&tmp,b"[]\n").and_then(|_|std::fs::write(&opportunities_tmp,b"[]\n"))
   .and_then(|_|std::fs::rename(&tmp,&r.scoreboard_path)).and_then(|_|std::fs::rename(&opportunities_tmp,&r.opportunities_path));
  if let Err(error)=cleared{eprintln!("Could not clear Explorer scoreboard: {error}");let _=std::fs::remove_file(&tmp);let _=std::fs::remove_file(&opportunities_tmp);return StatusCode::INTERNAL_SERVER_ERROR;}
+ let mut papertrade=a.papertrade.scoreboard.lock().await;
+ papertrade.clear();
+ let papertrade_tmp=a.papertrade.scoreboard_path.with_extension("json.tmp");
+ let papertrade_saved=serde_json::to_vec_pretty(&*papertrade).ok().map(|bytes|std::fs::write(&papertrade_tmp,bytes).and_then(|_|std::fs::rename(&papertrade_tmp,&a.papertrade.scoreboard_path)).is_ok()).unwrap_or(false);
+ drop(papertrade);
+ a.papertrade.seen.lock().await.clear();
+ if !papertrade_saved{eprintln!("Could not clear PaperTrade scoreboard");return StatusCode::INTERNAL_SERVER_ERROR;}
  let was_active=r.discovery_started_ms.is_some()||r.explorer.is_running();r.explorer.stop();r.explorer.clear_scoreboard();r.latest_books.clear();r.latest_gap=None;r.discovered_markets=if was_active{selected_catalogue_markets(&r.catalogue_markets,&r.venues,&r.coins)}else{BTreeMap::new()};r.pairs=r.discovered_markets.values().map(|row|row.pair.clone()).collect();r.discovery_started_ms=if was_active{Some(chrono::Utc::now().timestamp_millis())}else{None};
  if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not reset Explorer pair database: {error}");return StatusCode::INTERNAL_SERVER_ERROR;}
  StatusCode::NO_CONTENT
@@ -347,6 +355,9 @@ async fn consume(app:App)->Result<()>{
  let root=std::env::var_os("ARB_FEED_DATA_DIR").map(PathBuf::from).unwrap_or_else(||PathBuf::from("data"));let path=root.join("live_books.jsonl");if !path.exists(){anyhow::bail!("{} not found. Start market_collector first.",path.display())}
  let assets_path=PathBuf::from("normalized_market_data/exchange_asset_registry.jsonl");
  let assets=AssetRegistry::load_jsonl(&assets_path).with_context(||format!("load verified asset registry: {}",assets_path.display()))?;
+ let papertrade_scoreboard_path=root.join("papertrade_scoreboard.json");
+ let papertrade_scoreboard=if papertrade_scoreboard_path.exists(){serde_json::from_slice::<PaperTradeScoreboard>(&std::fs::read(&papertrade_scoreboard_path)?).context("parse PaperTrade scoreboard")?}else{PaperTradeScoreboard::default()};
+ let papertrade=PaperTradeShared{scoreboard:Arc::new(Mutex::new(papertrade_scoreboard)),seen:Arc::new(Mutex::new(BTreeSet::new())),root:root.clone(),scoreboard_path:papertrade_scoreboard_path};
  let scoreboard_path=root.join("explorer_scoreboard.json");
  let opportunities_path=root.join("explorer_opportunities.json");
  let health_path=root.join("feed_health/status.jsonl");
@@ -408,7 +419,7 @@ async fn consume(app:App)->Result<()>{
  // Keep Explorer stopped on service startup so the operator can change
  // screening targets and thresholds before explicitly starting comparisons.
  let rt=Runtime{explorer,venues,pairs:selected_pairs,coins,available_coins,interval_ms,poll_interval_ms,cutoff,max_book_age_ms,scoreboard_path,opportunities_path,available_venues,available_pairs,pair_labels,catalogue_markets,assets,latest_books:BTreeMap::new(),discovered_markets:BTreeMap::new(),database_path,discovery_started_ms:None,last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,network_path,partial:Vec::new()};
- let app=App{inner:Arc::new(Mutex::new(rt))};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
+ let app=App{inner:Arc::new(Mutex::new(rt)),papertrade};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let health_bg=app.clone();tokio::spawn(async move{if let Err(e)=consume_health(health_bg).await{eprintln!("Explorer feed-health input stopped: {e}")}});
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/scoreboard/clear",post(clear_scoreboard)).route("/api/config",post(config)).route("/api/config/max-book-age",post(set_max_book_age)).route("/api/polling/interval",post(set_polling_interval)).with_state(app);
  let addr=std::env::var("EXPLORER_BIND").unwrap_or_else(|_|"127.0.0.1:8787".into());let listener=tokio::net::TcpListener::bind(&addr).await?;println!("Explorer: http://{addr}");axum::serve(listener,router).await?;Ok(())
