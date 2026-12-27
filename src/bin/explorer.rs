@@ -1,12 +1,25 @@
 use anyhow::{Context, Result};
-use arb14_exchange_sweep::engine::{assets::AssetRegistry, explorer::{Explorer, ExplorerConfig, MarketObservation, PairKey, PairOpportunity, PairScore}, Book};
+use arb14_exchange_sweep::engine::{
+ assets::AssetRegistry,
+ explorer::{Explorer, ExplorerConfig, MarketObservation, PairKey, PairOpportunity, PairScore},
+ papertrade::PaperTradeScoreboard,
+ papertrade_runner::{run_bounce_sequence, BounceTrigger},
+ Book,
+};
 use axum::{extract::State, http::StatusCode, response::Html, routing::{get, post}, Json, Router};
 use rust_decimal::Decimal;
 use serde::Deserialize;
-use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
 use tokio::{io::{AsyncReadExt, AsyncSeekExt}, sync::Mutex};
 
-#[derive(Clone)] struct App { inner: Arc<Mutex<Runtime>> }
+#[derive(Clone)] struct PaperTradeShared {
+ scoreboard: Arc<Mutex<PaperTradeScoreboard>>,
+ seen: Arc<Mutex<BTreeSet<String>>>,
+ root: PathBuf,
+ scoreboard_path: PathBuf,
+}
+#[derive(Clone)] struct App { inner: Arc<Mutex<Runtime>>, papertrade: PaperTradeShared }
+static NEXT_PAPERTRADE_OPPORTUNITY_ID: AtomicU64 = AtomicU64::new(1);
 struct Runtime {
     explorer: Explorer, venues: BTreeSet<String>, pairs: BTreeSet<PairKey>, coins: BTreeSet<String>, available_coins: BTreeMap<String,String>,
     interval_ms: i64, poll_interval_ms: u64, cutoff: Decimal, max_book_age_ms: i64, scoreboard_path: PathBuf, opportunities_path: PathBuf, available_venues: BTreeSet<String>,
@@ -213,6 +226,36 @@ fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64){
   if r.latest_gap.as_ref().map(|old|candidate.received_at_ms>=old.received_at_ms).unwrap_or(true){r.latest_gap=Some(candidate);}
  }
 }
+async fn queue_papertrade_bounce(
+ app: App,
+ dedup_key: String,
+ gap: GapView,
+ initial_received_at_ms: i64,
+ minimum_gap_pct: Decimal,
+) {
+ let mut seen=app.papertrade.seen.lock().await;
+ if !seen.insert(dedup_key) { return; }
+ while seen.len()>20_000 {
+  if let Some(oldest)=seen.iter().next().cloned(){seen.remove(&oldest);}else{break;}
+ }
+ drop(seen);
+ let opportunity_id=format!("pt-{}-{}",initial_received_at_ms,NEXT_PAPERTRADE_OPPORTUNITY_ID.fetch_add(1,Ordering::Relaxed));
+ let trigger=BounceTrigger{
+  opportunity_id,
+  initial_received_at_ms,
+  minimum_gap_pct,
+  pair:PairKey::new(gap.pair.split('/').next().unwrap_or(""),gap.pair.split('/').nth(1).unwrap_or("")),
+  buy_venue:gap.buy_venue,
+  sell_venue:gap.sell_venue,
+  buy_market:gap.buy_market,
+  sell_market:gap.sell_market,
+ };
+ let root=app.papertrade.root.clone();
+ let scoreboard_path=app.papertrade.scoreboard_path.clone();
+ let scoreboard=app.papertrade.scoreboard.clone();
+ tokio::spawn(async move{run_bounce_sequence(root,scoreboard_path,scoreboard,trigger).await;});
+}
+
 async fn consume_health(app:App)->Result<()>{
  // The collector rewrites status.jsonl as a rolling window. Re-read the small,
  // bounded health file rather than tailing one file descriptor: this also handles
