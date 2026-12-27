@@ -168,8 +168,8 @@ async fn set_polling_interval(State(a):State<App>,Json(c):Json<PollingConfig>)->
  r.poll_interval_ms=c.interval_ms;
  StatusCode::NO_CONTENT
 }
-async fn start(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.explorer.stop();r.latest_books.clear();r.latest_gap=None;r.discovered_markets=selected_catalogue_markets(&r.catalogue_markets,&r.venues,&r.coins);r.pairs=r.discovered_markets.values().map(|row|row.pair.clone()).collect();if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not initialise Explorer pair database: {error}");return StatusCode::INTERNAL_SERVER_ERROR;}r.discovery_started_ms=Some(chrono::Utc::now().timestamp_millis());StatusCode::NO_CONTENT}
-async fn stop(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.discovery_started_ms=None;r.explorer.stop();r.latest_books.clear();r.latest_gap=None;StatusCode::NO_CONTENT}
+async fn start(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.explorer.stop();r.latest_books.clear();r.latest_gap=None;r.discovered_markets=selected_catalogue_markets(&r.catalogue_markets,&r.venues,&r.coins);r.pairs=r.discovered_markets.values().map(|row|row.pair.clone()).collect();if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not initialise Explorer pair database: {error}");return StatusCode::INTERNAL_SERVER_ERROR;}r.discovery_started_ms=Some(chrono::Utc::now().timestamp_millis());drop(r);a.papertrade.active.lock().await.clear();StatusCode::NO_CONTENT}
+async fn stop(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.discovery_started_ms=None;r.explorer.stop();r.latest_books.clear();r.latest_gap=None;drop(r);a.papertrade.active.lock().await.clear();StatusCode::NO_CONTENT}
 async fn clear_scoreboard(State(a):State<App>)->StatusCode{
  let mut r=a.inner.lock().await;
  let tmp=r.scoreboard_path.with_extension("json.tmp");
