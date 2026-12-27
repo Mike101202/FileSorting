@@ -66,7 +66,7 @@ pub struct BounceRecord {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PaperTradeScoreboard {
-    rows: BTreeMap<(PairKey, String), BounceScoreRow>,
+    rows: BTreeMap<String, BounceScoreRow>,
     #[serde(default)]
     records: Vec<BounceRecord>,
 }
@@ -151,7 +151,7 @@ impl PaperTradeScoreboard {
         let canonical_points = if canonical_gap_pct < Decimal::ZERO { -magnitude } else { magnitude };
         let awarded_points = if native_market.reversed { -canonical_points } else { canonical_points };
         let venue = venue.into();
-        let key = (pair.clone(), venue.clone());
+        let key = format!("{}:{}:{}", pair.base, pair.quote, venue);
         let row = self.rows.entry(key).or_insert_with(|| BounceScoreRow {
             pair: pair.clone(),
             venue: venue.clone(),
@@ -213,6 +213,10 @@ impl PaperTradeScoreboard {
             awarded_points,
         };
         self.records.push(record.clone());
+        if self.records.len() > 20_000 {
+            let excess = self.records.len() - 20_000;
+            self.records.drain(0..excess);
+        }
         Ok(record)
     }
 }
