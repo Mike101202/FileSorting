@@ -281,7 +281,6 @@ mod tests {
         board.record_bounce("opp-b",BounceStage::Second,p.clone(),"b",native(false),d("0.25"),d("0.20"),1_000,1_200).unwrap();
         board.record_bounce("opp-c",BounceStage::First,p.clone(),"c",native(false),d("0.25"),d("0.20"),1_000,1_100).unwrap();
         board.record_bounce("opp-c",BounceStage::Second,p,"c",native(false),d("0.19"),d("0.20"),1_000,1_200).unwrap();
-        let rows=board.rows();
         assert_eq!(board.trend_for_opportunity("opp-a","a"),Some(OpportunityTrend::Improving));
         assert_eq!(board.trend_for_opportunity("opp-b","b"),Some(OpportunityTrend::Holding));
         assert_eq!(board.trend_for_opportunity("opp-c","c"),Some(OpportunityTrend::Closing));
@@ -300,7 +299,7 @@ mod tests {
     fn stage_response_times_are_averaged_separately_including_zero_score_reads() {
         let mut board=PaperTradeScoreboard::default();
         board.record_bounce("opportunity-4",BounceStage::First,pair(),"bitrue",native(false),d("0.21"),d("0.20"),1_000,1_200).unwrap();
-        board.record_bounce(BounceStage::First,pair(),"bitrue",native(false),d("0.19"),d("0.20"),2_000,2_400).unwrap();
+        board.record_bounce("opportunity-5",BounceStage::First,pair(),"bitrue",native(false),d("0.19"),d("0.20"),2_000,2_400).unwrap();
         board.record_bounce("opportunity-4",BounceStage::Second,pair(),"bitrue",native(false),d("0.30"),d("0.20"),1_000,1_500).unwrap();
         let rows=board.rows();
         let row=&rows[0];
