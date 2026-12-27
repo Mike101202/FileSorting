@@ -27,6 +27,7 @@ pub mod route;
 pub mod route_cost;
 pub mod paper;
 pub mod papertrade;
+pub mod papertrade_runner;
 mod scan;
 pub mod transfer;
 pub mod treasury;
