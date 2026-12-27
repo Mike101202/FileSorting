@@ -48,37 +48,39 @@ struct VenueVisitor {
 impl ExchangeVisitor for VenueVisitor {
     type Output = ccxt::Result<()>;
 
-    async fn visit<E: TypedExchange + 'static>(self, mut exchange: E) -> Self::Output {
-        // One bootstrap per selected venue, not once per bounce.
-        exchange.load_markets(false, ()).await?;
-        let mut requests = self.requests;
-        while let Some(request) = requests.recv().await {
-            let started_at_ms = Utc::now().timestamp_millis();
-            let started = Instant::now();
-            let result = exchange.fetch_order_book(&request.symbol, Some(20), Params::none()).await;
-            let request_latency_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-            let received_at_ms = Utc::now().timestamp_millis();
-            let (bids, asks, error) = match result {
-                Ok(book) => (book.bids, book.asks, None),
-                Err(error) => (Vec::new(), Vec::new(), Some(error.to_string())),
-            };
-            let response = BounceResponse {
-                request_id: request.request_id,
-                opportunity_id: request.opportunity_id,
-                stage: request.stage,
-                venue: request.venue,
-                symbol: request.symbol,
-                request_started_at_ms: started_at_ms,
-                received_at_ms,
-                request_latency_ms,
-                bids,
-                asks,
-                error,
-            };
-            // The request result is still written if Explorer has stopped waiting.
-            let _ = self.responses.send(response);
+    fn visit<E: TypedExchange + 'static>(self, mut exchange: E) -> impl std::future::Future<Output = Self::Output> + Send {
+        async move {
+            // One bootstrap per selected venue, not once per bounce.
+            exchange.load_markets(false, ()).await?;
+            let mut requests = self.requests;
+            while let Some(request) = requests.recv().await {
+                let started_at_ms = Utc::now().timestamp_millis();
+                let started = Instant::now();
+                let result = exchange.fetch_order_book(&request.symbol, Some(20), Params::none()).await;
+                let request_latency_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+                let received_at_ms = Utc::now().timestamp_millis();
+                let (bids, asks, error) = match result {
+                    Ok(book) => (book.bids, book.asks, None),
+                    Err(error) => (Vec::new(), Vec::new(), Some(error.to_string())),
+                };
+                let response = BounceResponse {
+                    request_id: request.request_id,
+                    opportunity_id: request.opportunity_id,
+                    stage: request.stage,
+                    venue: request.venue,
+                    symbol: request.symbol,
+                    request_started_at_ms: started_at_ms,
+                    received_at_ms,
+                    request_latency_ms,
+                    bids,
+                    asks,
+                    error,
+                };
+                // The request result is still written if Explorer has stopped waiting.
+                let _ = self.responses.send(response);
+            }
+            Ok(())
         }
-        Ok(())
     }
 }
 
