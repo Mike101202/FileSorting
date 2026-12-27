@@ -102,6 +102,14 @@ impl PaperTradeScoreboard {
                 && record.venue == venue
                 && record.stage == BounceStage::Second
         })?;
+        // A direction flip means the originally detected trade has closed,
+        // even if the opposite direction now has a similar-sized spread.
+        if first.awarded_points != 0
+            && second.awarded_points != 0
+            && first.awarded_points.is_positive() != second.awarded_points.is_positive()
+        {
+            return Some(OpportunityTrend::Closing);
+        }
         let first_score = first.awarded_points.unsigned_abs();
         let second_score = second.awarded_points.unsigned_abs();
         Some(if second_score > first_score {
@@ -288,6 +296,23 @@ mod tests {
         assert_eq!(board.trend_for_opportunity("opp-a","a"),Some(OpportunityTrend::Improving));
         assert_eq!(board.trend_for_opportunity("opp-b","b"),Some(OpportunityTrend::Holding));
         assert_eq!(board.trend_for_opportunity("opp-c","c"),Some(OpportunityTrend::Closing));
+    }
+
+    #[test]
+    fn direction_flip_is_closing_for_the_initially_detected_opportunity() {
+        let mut board = PaperTradeScoreboard::default();
+        board.record_bounce(
+            "opp-flip", BounceStage::First, pair(), "a", native(false),
+            d("0.30"), d("0.20"), 1_000, 1_100
+        ).unwrap();
+        board.record_bounce(
+            "opp-flip", BounceStage::Second, pair(), "a", native(false),
+            d("-0.30"), d("0.20"), 1_000, 1_200
+        ).unwrap();
+        assert_eq!(
+            board.trend_for_opportunity("opp-flip", "a"),
+            Some(OpportunityTrend::Closing)
+        );
     }
 
     #[test]
