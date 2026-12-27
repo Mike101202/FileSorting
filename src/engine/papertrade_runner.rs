@@ -6,7 +6,6 @@ use crate::engine::{
     papertrade::{BounceStage, PaperTradeScoreboard},
 };
 use rust_decimal::Decimal;
-use serde::Serialize;
 use std::{path::PathBuf, str::FromStr, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 
