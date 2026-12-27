@@ -106,16 +106,33 @@ fn bounce_gap(
     buy_market: &NativeMarket,
     sell_response: &BounceResponse,
     sell_market: &NativeMarket,
+    minimum_gap_pct: Decimal,
 ) -> Result<Decimal, String> {
-    let (_, buy_ask) = canonical_top(buy_response, buy_market)
+    let (buy_bid, buy_ask) = canonical_top(buy_response, buy_market)
         .ok_or_else(|| format!("invalid buy-side book for {}", buy_response.symbol))?;
-    let (sell_bid, _) = canonical_top(sell_response, sell_market)
+    let (sell_bid, sell_ask) = canonical_top(sell_response, sell_market)
         .ok_or_else(|| format!("invalid sell-side book for {}", sell_response.symbol))?;
-    let gap = (sell_bid / buy_ask - Decimal::ONE) * Decimal::from(100);
-    // This trigger represents the forward opportunity that Explorer detected.
-    // If its direction has vanished or flipped, it earns zero rather than being
-    // misreported as a new reverse-direction opportunity.
-    Ok(gap.max(Decimal::ZERO))
+
+    // Forward: buy the canonical base asset on the original buy venue,
+    // then sell it on the original sell venue.
+    let forward_gap = (sell_bid / buy_ask - Decimal::ONE) * Decimal::from(100);
+    if forward_gap > minimum_gap_pct {
+        return Ok(forward_gap);
+    }
+
+    // Reverse: buy the canonical quote asset on the original buy venue
+    // (sell base at its bid), then sell quote for base on the original
+    // sell venue (buy base at its ask). This is independently tested against
+    // the same user-configured cutoff and is represented as a negative gap.
+    let reverse_gap = (buy_bid / sell_ask - Decimal::ONE) * Decimal::from(100);
+    if reverse_gap > minimum_gap_pct {
+        return Ok(-reverse_gap);
+    }
+
+    // Neither direction cleared the configured threshold. Keep the reading
+    // in the history with zero points; do not turn an unprofitable spread
+    // into a negative reverse opportunity.
+    Ok(Decimal::ZERO)
 }
 
 async fn persist_scoreboard(
@@ -152,7 +169,13 @@ pub async fn run_bounce_sequence(
                 break;
             }
         };
-        let gap = match bounce_gap(&buy_response, &trigger.buy_market, &sell_response, &trigger.sell_market) {
+        let gap = match bounce_gap(
+            &buy_response,
+            &trigger.buy_market,
+            &sell_response,
+            &trigger.sell_market,
+            trigger.minimum_gap_pct,
+        ) {
             Ok(gap) => gap,
             Err(error) => {
                 eprintln!("PaperTrade {} bounce gap rejected: {error}", trigger.opportunity_id);
@@ -186,5 +209,73 @@ pub async fn run_bounce_sequence(
     let board = scoreboard.lock().await;
     if let Err(error) = persist_scoreboard(&board, &scoreboard_path).await {
         eprintln!("PaperTrade scoreboard persistence failed: {error}");
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn market(reversed: bool) -> NativeMarket {
+        NativeMarket {
+            symbol: if reversed { "ETH/BTC" } else { "BTC/ETH" }.into(),
+            base: if reversed { "ETH" } else { "BTC" }.into(),
+            quote: if reversed { "BTC" } else { "ETH" }.into(),
+            reversed,
+        }
+    }
+
+    fn response(symbol: &str, bid: &str, ask: &str) -> BounceResponse {
+        BounceResponse {
+            request_id: "test".into(),
+            opportunity_id: "test".into(),
+            stage: "first".into(),
+            venue: "test".into(),
+            symbol: symbol.into(),
+            received_at_ms: 1_100,
+            bids: vec![[bid.parse().unwrap(), 1.0]],
+            asks: vec![[ask.parse().unwrap(), 1.0]],
+            error: None,
+        }
+    }
+
+    fn d(value: &str) -> Decimal { value.parse().unwrap() }
+
+    #[test]
+    fn fresh_bounce_scores_forward_direction_when_it_clears_cutoff() {
+        let buy = response("BTC/ETH", "99", "100");
+        let sell = response("BTC/ETH", "101", "102");
+        let gap = bounce_gap(&buy, &market(false), &sell, &market(false), d("0.20")).unwrap();
+        assert_eq!(gap, d("1.00"));
+    }
+
+    #[test]
+    fn fresh_bounce_scores_reverse_direction_as_negative_when_it_clears_cutoff() {
+        let original_buy = response("BTC/ETH", "101", "102");
+        let original_sell = response("BTC/ETH", "99", "100");
+        let gap = bounce_gap(
+            &original_buy, &market(false), &original_sell, &market(false), d("0.20")
+        ).unwrap();
+        assert_eq!(gap, d("-1.00"));
+    }
+
+    #[test]
+    fn neither_direction_scores_when_both_are_below_cutoff() {
+        let buy = response("BTC/ETH", "99.8", "100");
+        let sell = response("BTC/ETH", "100", "100.2");
+        let gap = bounce_gap(&buy, &market(false), &sell, &market(false), d("0.20")).unwrap();
+        assert_eq!(gap, Decimal::ZERO);
+    }
+
+    #[test]
+    fn reverse_opportunity_is_still_sign_converted_for_native_inverse_market() {
+        // canonical_top converts an ETH/BTC native book into BTC/ETH prices.
+        let original_buy = response("ETH/BTC", "0.0098", "0.0099");
+        let original_sell = response("BTC/ETH", "99", "100");
+        let gap = bounce_gap(
+            &original_buy, &market(true), &original_sell, &market(false), d("0.20")
+        ).unwrap();
+        assert!(gap < Decimal::ZERO);
     }
 }
