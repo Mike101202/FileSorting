@@ -25,6 +25,7 @@ pub mod risk;
 pub mod route;
 pub mod route_cost;
 pub mod paper;
+pub mod papertrade;
 mod scan;
 pub mod transfer;
 pub mod treasury;
