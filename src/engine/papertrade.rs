@@ -47,32 +47,10 @@ pub struct BounceScoreRow {
     pub bounce2_total_ms: u128,
 }
 
-impl BounceScoreRow {
-    /// Change in signed score from Bounce 1 to Bounce 2.
-    pub fn score_change(&self) -> i64 {
-        self.bounce2_points - self.bounce1_points
-    }
-
-    /// Compare the absolute surviving opportunity scores. A zero second score
-    /// means the opportunity no longer meets the configured minimum gap.
-    pub fn trend(&self) -> Option<OpportunityTrend> {
-        if self.bounce1_readings == 0 || self.bounce2_readings == 0 {
-            return None;
-        }
-        let first = self.bounce1_points.unsigned_abs();
-        let second = self.bounce2_points.unsigned_abs();
-        Some(if second > first {
-            OpportunityTrend::Improving
-        } else if second < first {
-            OpportunityTrend::Closing
-        } else {
-            OpportunityTrend::Holding
-        })
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BounceRecord {
+    /// Stable ID shared by both bounce stages for one initial opportunity.
+    pub opportunity_id: String,
     pub pair: PairKey,
     pub venue: String,
     pub stage: BounceStage,
@@ -107,6 +85,34 @@ impl PaperTradeScoreboard {
         &self.records
     }
 
+    /// Compare the two readings belonging to the same initial opportunity
+    /// and exchange. This avoids comparing unrelated cumulative totals.
+    pub fn trend_for_opportunity(
+        &self,
+        opportunity_id: &str,
+        venue: &str,
+    ) -> Option<OpportunityTrend> {
+        let first = self.records.iter().find(|record| {
+            record.opportunity_id == opportunity_id
+                && record.venue == venue
+                && record.stage == BounceStage::First
+        })?;
+        let second = self.records.iter().find(|record| {
+            record.opportunity_id == opportunity_id
+                && record.venue == venue
+                && record.stage == BounceStage::Second
+        })?;
+        let first_score = first.awarded_points.unsigned_abs();
+        let second_score = second.awarded_points.unsigned_abs();
+        Some(if second_score > first_score {
+            OpportunityTrend::Improving
+        } else if second_score < first_score {
+            OpportunityTrend::Closing
+        } else {
+            OpportunityTrend::Holding
+        })
+    }
+
     /// Record one completed bounce stage. The caller must calculate
     /// canonical_gap_pct from that stage's fresh exchange response, not from
     /// the initial opportunity or the normal feed's cached order book.
@@ -116,6 +122,7 @@ impl PaperTradeScoreboard {
     /// all rows use the same alphabetical canonical pair orientation.
     pub fn record_bounce(
         &mut self,
+        opportunity_id: impl Into<String>,
         stage: BounceStage,
         pair: PairKey,
         venue: impl Into<String>,
@@ -193,6 +200,7 @@ impl PaperTradeScoreboard {
         row.points = row.bounce1_points + row.bounce2_points;
 
         let record = BounceRecord {
+            opportunity_id: opportunity_id.into(),
             pair,
             venue,
             stage,
@@ -234,11 +242,12 @@ mod tests {
             (BounceStage::Second, "0.19", 0),
         ] {
             let record = board.record_bounce(
-                stage, pair(), "bitrue", native(false), d(gap), d("0.20"), 1_000, 1_250
+                "opportunity-1", stage, pair(), "bitrue", native(false), d(gap), d("0.20"), 1_000, 1_250
             ).unwrap();
             assert_eq!(record.awarded_points, expected);
         }
-        let row = &board.rows()[0];
+        let rows = board.rows();
+        let row = &rows[0];
         assert_eq!(row.bounce1_points, 1);
         assert_eq!(row.bounce2_points, 10);
         assert_eq!(row.points, 11);
@@ -250,39 +259,39 @@ mod tests {
     fn second_bounce_lower_score_marks_opportunity_as_closing() {
         let mut board = PaperTradeScoreboard::default();
         board.record_bounce(
-            BounceStage::First, pair(), "bitrue", native(false), d("0.30"), d("0.20"), 1_000, 1_100
+            "opportunity-2", BounceStage::First, pair(), "bitrue", native(false), d("0.30"), d("0.20"), 1_000, 1_100
         ).unwrap();
         board.record_bounce(
-            BounceStage::Second, pair(), "bitrue", native(false), d("0.24"), d("0.20"), 1_000, 1_180
+            "opportunity-2", BounceStage::Second, pair(), "bitrue", native(false), d("0.24"), d("0.20"), 1_000, 1_180
         ).unwrap();
-        let row = &board.rows()[0];
+        let rows = board.rows();
+        let row = &rows[0];
         assert_eq!(row.bounce1_points, 10);
         assert_eq!(row.bounce2_points, 4);
-        assert_eq!(row.score_change(), -6);
-        assert_eq!(row.trend(), Some(OpportunityTrend::Closing));
+        assert_eq!(board.trend_for_opportunity("opportunity-2", "bitrue"), Some(OpportunityTrend::Closing));
     }
 
     #[test]
     fn trend_detects_improving_holding_and_disappearing_opportunities() {
         let mut board = PaperTradeScoreboard::default();
         let p = pair();
-        board.record_bounce(BounceStage::First,p.clone(),"a",native(false),d("0.25"),d("0.20"),1_000,1_100).unwrap();
-        board.record_bounce(BounceStage::Second,p.clone(),"a",native(false),d("0.28"),d("0.20"),1_000,1_200).unwrap();
-        board.record_bounce(BounceStage::First,p.clone(),"b",native(false),d("0.25"),d("0.20"),1_000,1_100).unwrap();
-        board.record_bounce(BounceStage::Second,p.clone(),"b",native(false),d("0.25"),d("0.20"),1_000,1_200).unwrap();
-        board.record_bounce(BounceStage::First,p.clone(),"c",native(false),d("0.25"),d("0.20"),1_000,1_100).unwrap();
-        board.record_bounce(BounceStage::Second,p,"c",native(false),d("0.19"),d("0.20"),1_000,1_200).unwrap();
+        board.record_bounce("opp-a",BounceStage::First,p.clone(),"a",native(false),d("0.25"),d("0.20"),1_000,1_100).unwrap();
+        board.record_bounce("opp-a",BounceStage::Second,p.clone(),"a",native(false),d("0.28"),d("0.20"),1_000,1_200).unwrap();
+        board.record_bounce("opp-b",BounceStage::First,p.clone(),"b",native(false),d("0.25"),d("0.20"),1_000,1_100).unwrap();
+        board.record_bounce("opp-b",BounceStage::Second,p.clone(),"b",native(false),d("0.25"),d("0.20"),1_000,1_200).unwrap();
+        board.record_bounce("opp-c",BounceStage::First,p.clone(),"c",native(false),d("0.25"),d("0.20"),1_000,1_100).unwrap();
+        board.record_bounce("opp-c",BounceStage::Second,p,"c",native(false),d("0.19"),d("0.20"),1_000,1_200).unwrap();
         let rows=board.rows();
-        assert_eq!(rows.iter().find(|r|r.venue=="a").unwrap().trend(),Some(OpportunityTrend::Improving));
-        assert_eq!(rows.iter().find(|r|r.venue=="b").unwrap().trend(),Some(OpportunityTrend::Holding));
-        assert_eq!(rows.iter().find(|r|r.venue=="c").unwrap().trend(),Some(OpportunityTrend::Closing));
+        assert_eq!(board.trend_for_opportunity("opp-a","a"),Some(OpportunityTrend::Improving));
+        assert_eq!(board.trend_for_opportunity("opp-b","b"),Some(OpportunityTrend::Holding));
+        assert_eq!(board.trend_for_opportunity("opp-c","c"),Some(OpportunityTrend::Closing));
     }
 
     #[test]
     fn negative_and_reversed_pair_scores_keep_canonical_direction() {
         let mut board=PaperTradeScoreboard::default();
-        let normal=board.record_bounce(BounceStage::First,pair(),"bitrue",native(false),d("-0.30"),d("0.20"),1_000,1_100).unwrap();
-        let reversed=board.record_bounce(BounceStage::First,pair(),"bitfinex",native(true),d("0.30"),d("0.20"),1_000,1_100).unwrap();
+        let normal=board.record_bounce("opportunity-3",BounceStage::First,pair(),"bitrue",native(false),d("-0.30"),d("0.20"),1_000,1_100).unwrap();
+        let reversed=board.record_bounce("opportunity-3",BounceStage::First,pair(),"bitfinex",native(true),d("0.30"),d("0.20"),1_000,1_100).unwrap();
         assert_eq!(normal.awarded_points,-10);
         assert_eq!(reversed.awarded_points,-10);
     }
@@ -290,10 +299,11 @@ mod tests {
     #[test]
     fn stage_response_times_are_averaged_separately_including_zero_score_reads() {
         let mut board=PaperTradeScoreboard::default();
-        board.record_bounce(BounceStage::First,pair(),"bitrue",native(false),d("0.21"),d("0.20"),1_000,1_200).unwrap();
+        board.record_bounce("opportunity-4",BounceStage::First,pair(),"bitrue",native(false),d("0.21"),d("0.20"),1_000,1_200).unwrap();
         board.record_bounce(BounceStage::First,pair(),"bitrue",native(false),d("0.19"),d("0.20"),2_000,2_400).unwrap();
-        board.record_bounce(BounceStage::Second,pair(),"bitrue",native(false),d("0.30"),d("0.20"),1_000,1_500).unwrap();
-        let row=&board.rows()[0];
+        board.record_bounce("opportunity-4",BounceStage::Second,pair(),"bitrue",native(false),d("0.30"),d("0.20"),1_000,1_500).unwrap();
+        let rows=board.rows();
+        let row=&rows[0];
         assert_eq!(row.bounce1_average_ms,300);
         assert_eq!(row.bounce2_average_ms,500);
         assert_eq!(row.bounce1_readings,2);
@@ -303,7 +313,7 @@ mod tests {
     #[test]
     fn invalid_timestamp_is_rejected_without_scoring() {
         let mut board=PaperTradeScoreboard::default();
-        assert!(board.record_bounce(BounceStage::First,pair(),"bitrue",native(false),d("0.30"),d("0.20"),2_000,1_999).is_err());
+        assert!(board.record_bounce("bad-time",BounceStage::First,pair(),"bitrue",native(false),d("0.30"),d("0.20"),2_000,1_999).is_err());
         assert!(board.rows().is_empty());
     }
 }
