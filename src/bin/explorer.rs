@@ -14,7 +14,7 @@ use tokio::{io::{AsyncReadExt, AsyncSeekExt}, sync::Mutex};
 
 #[derive(Clone)] struct PaperTradeShared {
  scoreboard: Arc<Mutex<PaperTradeScoreboard>>,
- seen: Arc<Mutex<BTreeSet<String>>>,
+ active: Arc<Mutex<BTreeMap<String,String>>>,
  root: PathBuf,
  scoreboard_path: PathBuf,
 }
@@ -182,7 +182,7 @@ async fn clear_scoreboard(State(a):State<App>)->StatusCode{
  let papertrade_tmp=a.papertrade.scoreboard_path.with_extension("json.tmp");
  let papertrade_saved=serde_json::to_vec_pretty(&*papertrade).ok().map(|bytes|std::fs::write(&papertrade_tmp,bytes).and_then(|_|std::fs::rename(&papertrade_tmp,&a.papertrade.scoreboard_path)).is_ok()).unwrap_or(false);
  drop(papertrade);
- a.papertrade.seen.lock().await.clear();
+ a.papertrade.active.lock().await.clear();
  if !papertrade_saved{eprintln!("Could not clear PaperTrade scoreboard");return StatusCode::INTERNAL_SERVER_ERROR;}
  let was_active=r.discovery_started_ms.is_some()||r.explorer.is_running();r.explorer.stop();r.explorer.clear_scoreboard();r.latest_books.clear();r.latest_gap=None;r.discovered_markets=if was_active{selected_catalogue_markets(&r.catalogue_markets,&r.venues,&r.coins)}else{BTreeMap::new()};r.pairs=r.discovered_markets.values().map(|row|row.pair.clone()).collect();r.discovery_started_ms=if was_active{Some(chrono::Utc::now().timestamp_millis())}else{None};
  if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not reset Explorer pair database: {error}");return StatusCode::INTERNAL_SERVER_ERROR;}
@@ -239,17 +239,16 @@ fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64)->Option<GapView>{
 }
 async fn queue_papertrade_bounce(
  app: App,
- dedup_key: String,
  gap: GapView,
  initial_received_at_ms: i64,
  minimum_gap_pct: Decimal,
 ) {
- let mut seen=app.papertrade.seen.lock().await;
- if !seen.insert(dedup_key) { return; }
- while seen.len()>20_000 {
-  if let Some(oldest)=seen.iter().next().cloned(){seen.remove(&oldest);}else{break;}
- }
- drop(seen);
+ let pair_key=format!("{}:{}",gap.pair_key.base,gap.pair_key.quote);
+ let route_key=format!("{}>{}",gap.buy_venue,gap.sell_venue);
+ let mut active=app.papertrade.active.lock().await;
+ if active.get(&pair_key)==Some(&route_key){return;}
+ active.insert(pair_key,route_key);
+ drop(active);
  let opportunity_id=format!("pt-{}-{}",initial_received_at_ms,NEXT_PAPERTRADE_OPPORTUNITY_ID.fetch_add(1,Ordering::Relaxed));
  let trigger=BounceTrigger{
   opportunity_id,
@@ -305,7 +304,7 @@ async fn consume(app:App)->Result<()>{
  let generation_path=path.with_file_name("live_books.generation");
  let mut generation=tokio::fs::read_to_string(&generation_path).await.ok().and_then(|v|v.trim().parse::<u64>().ok()).unwrap_or(0);
  let mut tick=tokio::time::interval(Duration::from_millis(100));let mut buf=vec![0;262144];
- loop{tick.tick().await;let mut bounce_triggers:Vec<(String,GapView,i64,Decimal)>=Vec::new();
+ loop{tick.tick().await;let mut bounce_triggers:Vec<(GapView,i64,Decimal)>=Vec::new();let mut inactive_pairs:Vec<PairKey>=Vec::new();
  let current_generation=tokio::fs::read_to_string(&generation_path).await.ok().and_then(|v|v.trim().parse::<u64>().ok()).unwrap_or(generation);
  if current_generation!=generation{
   f.seek(std::io::SeekFrom::Start(0)).await?;
@@ -318,10 +317,10 @@ async fn consume(app:App)->Result<()>{
   let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;
   if let Err(error)=std::fs::remove_file(&forced_reset){eprintln!("Could not clear Explorer forced-reset marker: {error}");}
  }
- let file_len=f.metadata().await?.len();let file_pos=f.seek(std::io::SeekFrom::Current(0)).await?;if file_len<file_pos{f.seek(std::io::SeekFrom::Start(0)).await?;let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;}let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>r.max_book_age_ms||b.bids.is_empty()||b.asks.is_empty(){continue}let native_venue=b.market.venue.to_ascii_lowercase();let venue=canonical_venue_id(&native_venue);let (pair,label,reversed)=canonical_pair(&r.assets,&native_venue,&b.market.base,&b.market.quote);r.pair_labels.insert(pair.clone(),label);r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());r.last_book_by_venue.insert(venue.clone(),b.received_at_ms);let selected=(r.discovery_started_ms.is_some()||r.explorer.is_running())&&r.venues.contains(&venue)&&market_matches_targets(&pair,&r.coins);if selected{let (bid,ask)=if reversed {(Decimal::ONE/b.asks[0].price,Decimal::ONE/b.bids[0].price)}else{(b.bids[0].price,b.asks[0].price)};let native_market=arb14_exchange_sweep::engine::explorer::NativeMarket{symbol:b.market.native_symbol.clone(),base:b.market.base.clone(),quote:b.market.quote.clone(),reversed};let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid,ask,received_at_ms:b.received_at_ms,native_market:native_market.clone()};r.pairs.insert(pair.clone());let key=(pair.clone(),venue.clone());if !r.discovered_markets.contains_key(&key){r.discovered_markets.insert(key.clone(),DiscoveredMarket{pair:pair.clone(),venue:venue.clone(),native_market,first_seen_ms:b.received_at_ms});if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not persist discovered Explorer market: {error}");}}if r.explorer.is_running(){r.latest_books.insert(key,observation.clone());r.explorer.observe(observation);if let Some(gap)=refresh_gap(&mut r,&pair,now){let dedup=format!("{}:{}:{}:{}:{}",gap.pair_key.base,gap.pair_key.quote,gap.buy_venue,gap.sell_venue,gap.received_at_ms);bounce_triggers.push((dedup,gap,now,r.cutoff));}}}}}}for(dedup,gap,initial,cutoff) in bounce_triggers{queue_papertrade_bounce(app.clone(),dedup,gap,initial,cutoff).await;}let now=chrono::Utc::now().timestamp_millis();
+ let file_len=f.metadata().await?.len();let file_pos=f.seek(std::io::SeekFrom::Current(0)).await?;if file_len<file_pos{f.seek(std::io::SeekFrom::Start(0)).await?;let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;}let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>r.max_book_age_ms||b.bids.is_empty()||b.asks.is_empty(){continue}let native_venue=b.market.venue.to_ascii_lowercase();let venue=canonical_venue_id(&native_venue);let (pair,label,reversed)=canonical_pair(&r.assets,&native_venue,&b.market.base,&b.market.quote);r.pair_labels.insert(pair.clone(),label);r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());r.last_book_by_venue.insert(venue.clone(),b.received_at_ms);let selected=(r.discovery_started_ms.is_some()||r.explorer.is_running())&&r.venues.contains(&venue)&&market_matches_targets(&pair,&r.coins);if selected{let (bid,ask)=if reversed {(Decimal::ONE/b.asks[0].price,Decimal::ONE/b.bids[0].price)}else{(b.bids[0].price,b.asks[0].price)};let native_market=arb14_exchange_sweep::engine::explorer::NativeMarket{symbol:b.market.native_symbol.clone(),base:b.market.base.clone(),quote:b.market.quote.clone(),reversed};let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid,ask,received_at_ms:b.received_at_ms,native_market:native_market.clone()};r.pairs.insert(pair.clone());let key=(pair.clone(),venue.clone());if !r.discovered_markets.contains_key(&key){r.discovered_markets.insert(key.clone(),DiscoveredMarket{pair:pair.clone(),venue:venue.clone(),native_market,first_seen_ms:b.received_at_ms});if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not persist discovered Explorer market: {error}");}}if r.explorer.is_running(){r.latest_books.insert(key,observation.clone());r.explorer.observe(observation);if let Some(gap)=refresh_gap(&mut r,&pair,now){bounce_triggers.push((gap,now,r.cutoff));}else{inactive_pairs.push(pair.clone());}}}}}}if !inactive_pairs.is_empty(){let mut active=app.papertrade.active.lock().await;for pair in inactive_pairs{active.remove(&format!("{}:{}",pair.base,pair.quote));}}for(gap,initial,cutoff) in bounce_triggers{queue_papertrade_bounce(app.clone(),gap,initial,cutoff).await;}let now=chrono::Utc::now().timestamp_millis();
  let mut r=app.inner.lock().await;
  if let Some(started)=r.discovery_started_ms{if now.saturating_sub(started)>=r.interval_ms{r.discovery_started_ms=None;r.explorer.start(now);eprintln!("Explorer discovery complete: {} canonical pairs across {} exchange markets",r.pairs.len(),r.discovered_markets.len());}}
- let pairs:Vec<PairKey>=r.pairs.iter().cloned().collect();r.latest_gap=None;for pair in pairs{refresh_gap(&mut r,&pair,now);}
+ let pairs:Vec<PairKey>=r.pairs.iter().cloned().collect();r.latest_gap=None;let mut inactive=Vec::new();for pair in pairs{if refresh_gap(&mut r,&pair,now).is_none(){inactive.push(pair);}}if !inactive.is_empty(){let mut active=app.papertrade.active.lock().await;for pair in inactive{active.remove(&format!("{}:{}",pair.base,pair.quote));}}
  if r.explorer.is_running() && r.explorer.close_interval(now) {
    // Persist cumulative scores before asking the collector to purge this interval.
    let rows=r.explorer.scoreboard();
@@ -357,7 +356,7 @@ async fn consume(app:App)->Result<()>{
  let assets=AssetRegistry::load_jsonl(&assets_path).with_context(||format!("load verified asset registry: {}",assets_path.display()))?;
  let papertrade_scoreboard_path=root.join("papertrade_scoreboard.json");
  let papertrade_scoreboard=if papertrade_scoreboard_path.exists(){serde_json::from_slice::<PaperTradeScoreboard>(&std::fs::read(&papertrade_scoreboard_path)?).context("parse PaperTrade scoreboard")?}else{PaperTradeScoreboard::default()};
- let papertrade=PaperTradeShared{scoreboard:Arc::new(Mutex::new(papertrade_scoreboard)),seen:Arc::new(Mutex::new(BTreeSet::new())),root:root.clone(),scoreboard_path:papertrade_scoreboard_path};
+ let papertrade=PaperTradeShared{scoreboard:Arc::new(Mutex::new(papertrade_scoreboard)),active:Arc::new(Mutex::new(BTreeMap::new())),root:root.clone(),scoreboard_path:papertrade_scoreboard_path};
  let scoreboard_path=root.join("explorer_scoreboard.json");
  let opportunities_path=root.join("explorer_opportunities.json");
  let health_path=root.join("feed_health/status.jsonl");
