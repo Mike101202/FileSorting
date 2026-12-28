@@ -94,7 +94,11 @@ fn decimal(value: f64) -> Option<Decimal> {
 fn canonical_top(response: &BounceResponse, market: &NativeMarket) -> Option<(Decimal, Decimal)> {
     let native_bid = response.bids.iter().filter_map(|level| decimal(level[0])).max()?;
     let native_ask = response.asks.iter().filter_map(|level| decimal(level[0])).min()?;
-    if native_bid <= Decimal::ZERO || native_ask <= Decimal::ZERO { return None; }
+    // Never score a locked or crossed top of book. A fresh REST response
+    // can still be malformed or mid-update even when both sides are non-empty.
+    if native_bid <= Decimal::ZERO || native_ask <= Decimal::ZERO || native_bid >= native_ask {
+        return None;
+    }
     if market.reversed {
         Some((Decimal::ONE / native_ask, Decimal::ONE / native_bid))
     } else {
