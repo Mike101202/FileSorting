@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
+    ccxt_bounce_feed::launch_ccxt_bounce_bridge,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
     ccxt_rest_feed::launch_ccxt_rest_feeds,
     feed::{BookStore, MarketEvent},
@@ -210,6 +211,8 @@ async fn main() -> Result<()> {
         .unwrap_or(5_000);
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(channel_capacity);
     let mut tasks = launch_ccxt_feeds(&active_markets, &assets, tx.clone());
+    // PaperTrade uses separate persistent public CCXT clients for explicit fresh bounce reads.
+    tasks.push(launch_ccxt_bounce_bridge(output_root.clone()));
     tasks.extend(launch_native_feeds(&active_markets, &assets, tx.clone()));
     let rest_enabled = std::env::var("ARB_ENABLE_REST_DISCOVERY")
         .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
@@ -383,8 +386,19 @@ async fn main() -> Result<()> {
           let result=match event{
            MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid,..}=>{
             let key=book.market.clone();
+            let top_bid=book.bids.first().map(|level|level.price);
+            let top_ask=book.asks.first().map(|level|level.price);
+            let bid_levels=book.bids.len();
+            let ask_levels=book.asks.len();
             match store.snapshot(book,exchange_ts_ms,complete,checksum_valid){
-             Ok(())=>store.get(&key).cloned(),Err(e)=>{eprintln!("Rejected snapshot {} {}: {}",key.venue,key.native_symbol,e);None}
+             Ok(())=>store.get(&key).cloned(),
+             Err(e)=>{
+              eprintln!(
+               "Rejected snapshot {} {}: {} | top_bid={:?} top_ask={:?} bid_levels={} ask_levels={} exchange_ts_ms={:?}",
+               key.venue,key.native_symbol,e,top_bid,top_ask,bid_levels,ask_levels,exchange_ts_ms
+              );
+              None
+             }
             }
            },
            MarketEvent::Delta{market,exchange_ts_ms,received_at_ms,sequence,previous_sequence,bids,asks,checksum_valid,..}=>{
