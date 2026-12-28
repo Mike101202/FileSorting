@@ -56,6 +56,21 @@ struct RestPollSchedule {
     interval: Duration,
 }
 
+fn market_matches_selected_assets(
+    assets: &AssetRegistry,
+    venue: &str,
+    base_code: &str,
+    quote_code: &str,
+    selected_assets: &BTreeSet<String>,
+) -> bool {
+    if selected_assets.is_empty() {
+        return true;
+    }
+    let Some(base) = assets.canonical_market_asset(venue, base_code) else { return false; };
+    let Some(quote) = assets.canonical_market_asset(venue, quote_code) else { return false; };
+    base != quote && (selected_assets.contains(&base) || selected_assets.contains(&quote))
+}
+
 fn selected_pair_order(selected_assets: &BTreeSet<String>) -> Vec<(String, String)> {
     let coins: Vec<&String> = selected_assets.iter().collect();
     let mut pairs = Vec::with_capacity(coins.len().saturating_mul(coins.len().saturating_sub(1)) / 2);
@@ -199,15 +214,9 @@ macro_rules! rest_poller {
                 // Fiat quote markets are valid for broad discovery; selected Explorer
                 // pairs deliberately contain only two verified crypto identities.
                 .filter(|m| !assets.is_fiat(venue, &m.base))
-                .filter(|m| {
-                    if selected_assets.is_empty() { return true; }
-                    // Explorer target assets may trade against any verified quote
-                    // asset, including stablecoins and fiat. Requiring BOTH sides
-                    // to be selected silently excluded BTC/USDT, BTC/USDC, etc.
-                    let Some(base) = assets.canonical_market_asset(venue, &m.base) else { return false; };
-                    let Some(quote) = assets.canonical_market_asset(venue, &m.quote) else { return false; };
-                    base != quote && (selected_assets.contains(&base) || selected_assets.contains(&quote))
-                })
+                .filter(|m| market_matches_selected_assets(
+                    &assets, venue, &m.base, &m.quote, &selected_assets,
+                ))
                 .filter_map(|m| {
                     let native_symbol = m.id.clone()?;
                     Some(MarketSubscription {
@@ -413,3 +422,46 @@ mod schedule_tests {
         ]);
     }
 }
+
+#[cfg(test)]
+mod selected_market_tests {
+    use super::*;
+    use crate::engine::assets::{AssetClass, AssetMapping};
+
+    fn insert(assets: &mut AssetRegistry, venue: &str, code: &str, id: &str, class: AssetClass) {
+        assets.insert(AssetMapping {
+            venue: venue.into(),
+            exchange_asset_code: code.into(),
+            canonical_asset: code.into(),
+            canonical_asset_id: id.into(),
+            asset_class: class,
+            identity_verified: true,
+            market_count: 1,
+            unit_scale: Decimal::ONE,
+            contract_address: None,
+            chain: None,
+        });
+    }
+
+    #[test]
+    fn selected_target_includes_verified_stablecoin_and_fiat_quote_markets() {
+        let mut assets = AssetRegistry::default();
+        insert(&mut assets, "venue_a", "BTC", "native:btc", AssetClass::Crypto);
+        insert(&mut assets, "venue_a", "USDT", "stablecoin:usdt", AssetClass::Stablecoin);
+        insert(&mut assets, "venue_a", "USD", "fiat:usd", AssetClass::Fiat);
+        let selected = BTreeSet::from(["native:btc".to_string()]);
+        assert!(market_matches_selected_assets(&assets, "venue_a", "BTC", "USDT", &selected));
+        assert!(market_matches_selected_assets(&assets, "venue_a", "BTC", "USD", &selected));
+    }
+
+    #[test]
+    fn selected_target_does_not_join_unverified_or_unrelated_markets() {
+        let mut assets = AssetRegistry::default();
+        insert(&mut assets, "venue_a", "BTC", "native:btc", AssetClass::Crypto);
+        insert(&mut assets, "venue_a", "ETH", "native:eth", AssetClass::Crypto);
+        let selected = BTreeSet::from(["native:btc".to_string()]);
+        assert!(market_matches_selected_assets(&assets, "venue_a", "BTC", "ETH", &selected));
+        assert!(!market_matches_selected_assets(&assets, "venue_a", "DOGE", "USDT", &selected));
+    }
+}
+
