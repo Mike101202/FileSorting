@@ -174,7 +174,7 @@ impl PaperTradeScoreboard {
         // A direction flip means the originally detected trade has closed.
         if first_gap != Decimal::ZERO
             && second_gap != Decimal::ZERO
-            && first_gap.is_sign_positive() != second_gap.is_sign_positive()
+            && (first_gap > Decimal::ZERO) != (second_gap > Decimal::ZERO)
         {
             return Some(OpportunityTrend::Closing);
         }
