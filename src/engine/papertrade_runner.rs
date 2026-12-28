@@ -5,6 +5,7 @@ use crate::engine::{
     explorer::{NativeMarket, PairKey},
     papertrade::{BounceStage, PaperTradeScoreboard},
 };
+use chrono::Utc;
 use rust_decimal::Decimal;
 use std::{path::PathBuf, str::FromStr, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
@@ -158,6 +159,28 @@ pub async fn run_bounce_sequence(
             request_leg(&root, &trigger, stage, &trigger.buy_venue, &trigger.buy_market, "buy"),
             request_leg(&root, &trigger, stage, &trigger.sell_venue, &trigger.sell_market, "sell"),
         );
+        // Persist both leg outcomes before deciding whether a paired score is
+        // possible. A failed leg must not erase the successful leg's attempt.
+        {
+            let mut board = scoreboard.lock().await;
+            for (venue, market, result) in [
+                (&trigger.buy_venue, &trigger.buy_market, &buy_result),
+                (&trigger.sell_venue, &trigger.sell_market, &sell_result),
+            ] {
+                match result {
+                    Ok(response) => board.record_attempt(
+                        trigger.opportunity_id.clone(), trigger.pair.clone(), venue.clone(),
+                        stage, market.clone(), response.received_at_ms,
+                        Some(response.request_latency_ms), None,
+                    ),
+                    Err(error) => board.record_attempt(
+                        trigger.opportunity_id.clone(), trigger.pair.clone(), venue.clone(),
+                        stage, market.clone(), Utc::now().timestamp_millis(),
+                        None, Some(error.clone()),
+                    ),
+                }
+            }
+        }
         let (buy_response, sell_response) = match (buy_result, sell_result) {
             (Ok(buy), Ok(sell)) => (buy, sell),
             (buy, sell) => {
@@ -166,7 +189,9 @@ pub async fn run_bounce_sequence(
                     trigger.opportunity_id, match stage { BounceStage::First => "first", BounceStage::Second => "second" },
                     buy.err(), sell.err()
                 );
-                break;
+                // Still perform the next fresh stage. Each stage is independent
+                // and every attempt must be represented in the history.
+                continue;
             }
         };
         let gap = match bounce_gap(
