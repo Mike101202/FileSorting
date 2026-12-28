@@ -159,19 +159,30 @@ impl PaperTradeScoreboard {
                 && record.venue == venue
                 && record.stage == BounceStage::Second
         })?;
-        // A direction flip means the originally detected trade has closed,
-        // even if the opposite direction now has a similar-sized spread.
-        if first.awarded_points != 0
-            && second.awarded_points != 0
-            && first.awarded_points.is_positive() != second.awarded_points.is_positive()
+        // Trend follows the actual fresh gaps, not awarded points. A pair of
+        // below-cutoff readings can still be improving or closing.
+        let first_gap = if first.native_market.reversed {
+            -first.canonical_gap_pct
+        } else {
+            first.canonical_gap_pct
+        };
+        let second_gap = if second.native_market.reversed {
+            -second.canonical_gap_pct
+        } else {
+            second.canonical_gap_pct
+        };
+        // A direction flip means the originally detected trade has closed.
+        if first_gap != Decimal::ZERO
+            && second_gap != Decimal::ZERO
+            && first_gap.is_sign_positive() != second_gap.is_sign_positive()
         {
             return Some(OpportunityTrend::Closing);
         }
-        let first_score = first.awarded_points.unsigned_abs();
-        let second_score = second.awarded_points.unsigned_abs();
-        Some(if second_score > first_score {
+        let first_magnitude = first_gap.abs();
+        let second_magnitude = second_gap.abs();
+        Some(if second_magnitude > first_magnitude {
             OpportunityTrend::Improving
-        } else if second_score < first_score {
+        } else if second_magnitude < first_magnitude {
             OpportunityTrend::Closing
         } else {
             OpportunityTrend::Holding
@@ -378,6 +389,28 @@ mod tests {
         assert_eq!(board.trend_for_opportunity("opp-a","a"),Some(OpportunityTrend::Improving));
         assert_eq!(board.trend_for_opportunity("opp-b","b"),Some(OpportunityTrend::Holding));
         assert_eq!(board.trend_for_opportunity("opp-c","c"),Some(OpportunityTrend::Closing));
+    }
+
+    #[test]
+    fn subthreshold_readings_still_determine_trend() {
+        let mut board = PaperTradeScoreboard::default();
+        board.record_bounce(
+            "opp-subthreshold", BounceStage::First, pair(), "a", native(false),
+            d("0.19"), d("0.20"), 1_000, 1_100
+        ).unwrap();
+        board.record_bounce(
+            "opp-subthreshold", BounceStage::Second, pair(), "a", native(false),
+            d("0.05"), d("0.20"), 1_000, 1_200
+        ).unwrap();
+        assert_eq!(
+            board.trend_for_opportunity("opp-subthreshold", "a"),
+            Some(OpportunityTrend::Closing)
+        );
+        let row = &board.rows()[0];
+        assert_eq!(row.bounce1_points, 0);
+        assert_eq!(row.bounce2_points, 0);
+        assert_eq!(row.bounce1_average_gap_pct, d("0.19"));
+        assert_eq!(row.bounce2_average_gap_pct, d("0.05"));
     }
 
     #[test]
