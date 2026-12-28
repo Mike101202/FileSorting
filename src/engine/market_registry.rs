@@ -116,6 +116,27 @@ fn venue(v: &str) -> String {
         x => x.replace(' ', "").replace('.', ""),
     }
 }
+fn correct_native_market_orientation(
+    exchange: &str,
+    native_symbol: &str,
+    base: String,
+    quote: String,
+) -> (String, String) {
+    // Gate's spot market ID is the explicit BASE_QUOTE pair. Some normalized
+    // catalogue rows have been observed with base/quote metadata reversed;
+    // align those fields to the exchange-native ID before interpreting prices.
+    if venue(exchange) == "gate" {
+        if let Some((symbol_base, symbol_quote)) = native_symbol.split_once('_') {
+            if symbol_base.eq_ignore_ascii_case(&quote)
+                && symbol_quote.eq_ignore_ascii_case(&base)
+            {
+                return (quote, base);
+            }
+        }
+    }
+    (base, quote)
+}
+
 fn is_spot(v: &Value) -> bool {
     let t = s(
         v,
@@ -219,6 +240,7 @@ impl MarketRegistry {
                     "quote_currency",
                 ],
             );
+            let (base, quote) = correct_native_market_orientation(&ex, &symbol, base, quote);
             if ex.is_empty() || symbol.is_empty() || base.is_empty() || quote.is_empty() {
                 continue;
             }
@@ -444,6 +466,24 @@ impl MarketRegistry {
 #[cfg(test)]
 mod alias_tests {
     use super::ccxt_asset;
+
+    #[test]
+    fn gate_native_symbol_corrects_reversed_normalized_base_quote_metadata() {
+        let (base, quote) = super::correct_native_market_orientation(
+            "gate", "ADA_USDT", "USDT".into(), "ADA".into(),
+        );
+        assert_eq!(base, "ADA");
+        assert_eq!(quote, "USDT");
+    }
+
+    #[test]
+    fn gate_native_symbol_preserves_correct_market_orientation() {
+        let (base, quote) = super::correct_native_market_orientation(
+            "gate.io", "ADA_USDT", "ADA".into(), "USDT".into(),
+        );
+        assert_eq!(base, "ADA");
+        assert_eq!(quote, "USDT");
+    }
 
     #[test]
     fn selected_coin_filter_keeps_both_orientations_and_native_symbols() {
