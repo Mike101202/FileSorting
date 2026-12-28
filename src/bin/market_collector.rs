@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use arb14_exchange_sweep::engine::{
     assets::AssetRegistry,
     ccxt_feed::launch_ccxt_feeds,
+    ccxt_bounce_feed::launch_ccxt_bounce_bridge,
     ccxt_pro_single_feed::launch_ccxt_pro_single_symbol_feeds,
     ccxt_rest_feed::launch_ccxt_rest_feeds,
     feed::{BookStore, MarketEvent},
@@ -193,13 +194,12 @@ async fn main() -> Result<()> {
         .unwrap_or("normalized_market_data/exchange_asset_registry.jsonl");
     let markets = MarketRegistry::load_jsonl(market_path)?;
     let assets = AssetRegistry::load_jsonl(asset_path)?;
-    // Keep the WebSocket/native collector universe broad. REST is sequential
-    // and cannot rotate the entire catalogue quickly, so prioritise the saved
-    // Explorer unordered coin pairs without changing the WS subscriptions.
+    // Keep the WebSocket/native collector universe broad. REST rotates through
+    // verified native markets involving any selected Explorer target asset,
+    // including that asset's stablecoin and fiat quote markets.
     let collector_filter = BTreeSet::new();
     let explorer_filter = load_explorer_rest_selection(&output_root);
-    eprintln!("REST_EXPLORER_SELECTION selected_assets={} selected_unordered_pairs={}",
-        explorer_filter.len(), explorer_filter.len().saturating_mul(explorer_filter.len().saturating_sub(1)) / 2);
+    eprintln!("REST_EXPLORER_SELECTION selected_target_assets={}", explorer_filter.len());
     let active_markets = markets.filtered_for_selected_coins(&assets, &collector_filter);
     eprintln!("MARKET_FEED_UNIVERSE catalogue_markets={} subscribed_markets={}",
         markets.len(), active_markets.len());
@@ -210,6 +210,8 @@ async fn main() -> Result<()> {
         .unwrap_or(5_000);
     let (tx, mut rx) = mpsc::channel::<MarketEvent>(channel_capacity);
     let mut tasks = launch_ccxt_feeds(&active_markets, &assets, tx.clone());
+    // PaperTrade uses separate persistent public CCXT clients for explicit fresh bounce reads.
+    tasks.push(launch_ccxt_bounce_bridge(output_root.clone()));
     tasks.extend(launch_native_feeds(&active_markets, &assets, tx.clone()));
     let rest_enabled = std::env::var("ARB_ENABLE_REST_DISCOVERY")
         .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
@@ -383,8 +385,19 @@ async fn main() -> Result<()> {
           let result=match event{
            MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid,..}=>{
             let key=book.market.clone();
+            let top_bid=book.bids.first().map(|level|level.price);
+            let top_ask=book.asks.first().map(|level|level.price);
+            let bid_levels=book.bids.len();
+            let ask_levels=book.asks.len();
             match store.snapshot(book,exchange_ts_ms,complete,checksum_valid){
-             Ok(())=>store.get(&key).cloned(),Err(e)=>{eprintln!("Rejected snapshot {} {}: {}",key.venue,key.native_symbol,e);None}
+             Ok(())=>store.get(&key).cloned(),
+             Err(e)=>{
+              eprintln!(
+               "Rejected snapshot {} {}: {} | top_bid={:?} top_ask={:?} bid_levels={} ask_levels={} exchange_ts_ms={:?}",
+               key.venue,key.native_symbol,e,top_bid,top_ask,bid_levels,ask_levels,exchange_ts_ms
+              );
+              None
+             }
             }
            },
            MarketEvent::Delta{market,exchange_ts_ms,received_at_ms,sequence,previous_sequence,bids,asks,checksum_valid,..}=>{

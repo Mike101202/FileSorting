@@ -148,7 +148,10 @@ macro_rules! ccxt_single_symbol_stream {
                         market: sub.market.clone(), category: "invalid_websocket_book".into(),
                         detail: format!("{}: {e}", sub.ccxt_symbol), received_at_ms: received,
                     }).await.map_err(|e| fault(venue, "event_channel", e))?;
-                    continue;
+                    // A malformed/crossed snapshot means this local WS book is
+                    // no longer trustworthy. Reconnect and obtain a fresh
+                    // exchange snapshot instead of looping on the same bad state.
+                    return Err(fault(venue, "invalid_order_book", format!("{}: {e}", sub.ccxt_symbol)));
                 }
                 let raw_payload = Some(serde_json::json!({
                     "source":"ccxt_pro_watch_order_book",

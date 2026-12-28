@@ -780,6 +780,38 @@ fn object_updates(v: &Value) -> Vec<LevelUpdate> {
         })
         .collect()
 }
+#[cfg(test)]
+mod kraken_checksum_tests {
+    use super::*;
+    use std::str::FromStr;
+
+    #[test]
+    fn kraken_v2_checksum_matches_official_precision_sensitive_example() {
+        let asks = [
+            ("45285.2", "0.00100000"), ("45286.4", "1.54571953"),
+            ("45286.6", "1.54571109"), ("45289.6", "1.54560911"),
+            ("45290.2", "0.15890660"), ("45291.8", "1.54553491"),
+            ("45294.7", "0.04454749"), ("45296.1", "0.35380000"),
+            ("45297.5", "0.09945542"), ("45299.5", "0.18772827"),
+        ];
+        let bids = [
+            ("45283.5", "0.10000000"), ("45283.4", "1.54582015"),
+            ("45282.1", "0.10000000"), ("45281.0", "0.10000000"),
+            ("45280.3", "1.54592586"), ("45279.0", "0.07990000"),
+            ("45277.6", "0.03310103"), ("45277.5", "0.30000000"),
+            ("45277.3", "1.54602737"), ("45276.6", "0.15445238"),
+        ];
+        let asks: BTreeMap<Decimal, Decimal> = asks.into_iter()
+            .map(|(p, q)| (Decimal::from_str(p).unwrap(), Decimal::from_str(q).unwrap()))
+            .collect();
+        let bids: BTreeMap<Decimal, Decimal> = bids.into_iter()
+            .map(|(p, q)| (Decimal::from_str(p).unwrap(), Decimal::from_str(q).unwrap()))
+            .collect();
+        assert_eq!(kraken_checksum(&bids, &asks), 3_310_070_434);
+        assert_eq!(checksum_level(Decimal::from_str("0.10000000").unwrap()), "10000000");
+    }
+}
+
 fn kraken_checksum(bids: &BTreeMap<Decimal, Decimal>, asks: &BTreeMap<Decimal, Decimal>) -> u32 {
     let mut input = String::new();
     // Kraken v2 checksum order: best 10 asks, then best 10 bids.
