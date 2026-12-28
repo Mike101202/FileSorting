@@ -404,8 +404,9 @@ impl MarketRegistry {
             })
             .collect()
     }
-    /// Keep only spot markets whose two assets are both in the user's verified
-    /// selected-coin set. Native symbols and native asset codes are unchanged.
+    /// Keep spot markets involving at least one selected target asset.
+    /// The other side may be any verified crypto, stablecoin, tokenized asset,
+    /// or fiat quote. Native symbols and native asset codes remain unchanged.
     pub fn filtered_for_selected_coins(
         &self,
         assets: &AssetRegistry,
@@ -418,9 +419,9 @@ impl MarketRegistry {
             if !market.spot || !market.tradable {
                 return None;
             }
-            let base = assets.canonical_crypto(&market.venue, &market.base)?;
-            let quote = assets.canonical_crypto(&market.venue, &market.quote)?;
-            if base == quote || !selected.contains(base) || !selected.contains(quote) {
+            let base = assets.canonical_market_asset(&market.venue, &market.base)?;
+            let quote = assets.canonical_market_asset(&market.venue, &market.quote)?;
+            if base == quote || (!selected.contains(&base) && !selected.contains(&quote)) {
                 return None;
             }
             Some((key.clone(), market.clone()))
@@ -475,10 +476,10 @@ mod alias_tests {
         ])};
         let selected = BTreeSet::from(["asset:btc".to_string(), "asset:eth".to_string()]);
         let filtered = markets.filtered_for_selected_coins(&assets, &selected);
-        assert_eq!(filtered.len(), 2);
+        assert_eq!(filtered.len(), 3);
         assert!(filtered.get("venue_a", "BTCETH").is_some());
         assert!(filtered.get("venue_a", "ETHBTC").is_some());
-        assert!(filtered.get("venue_a", "BTCUSDT").is_none());
+        assert!(filtered.get("venue_a", "BTCUSDT").is_some());
     }
 
     #[test]
