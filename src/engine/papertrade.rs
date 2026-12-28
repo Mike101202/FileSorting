@@ -43,6 +43,11 @@ pub struct BounceScoreRow {
     /// Average detection-to-receipt time, independently maintained by stage.
     pub bounce1_average_ms: u64,
     pub bounce2_average_ms: u64,
+    /// Average signed, venue-normalized fresh gap, including below-cutoff readings.
+    #[serde(default)]
+    pub bounce1_average_gap_pct: Decimal,
+    #[serde(default)]
+    pub bounce2_average_gap_pct: Decimal,
     pub bounce1_total_ms: u128,
     pub bounce2_total_ms: u128,
 }
@@ -226,11 +231,13 @@ impl PaperTradeScoreboard {
             bounce2_readings: 0,
             bounce1_average_ms: 0,
             bounce2_average_ms: 0,
+            bounce1_average_gap_pct: Decimal::ZERO,
+            bounce2_average_gap_pct: Decimal::ZERO,
             bounce1_total_ms: 0,
             bounce2_total_ms: 0,
         });
 
-        let (stage_points, positive, negative, readings, total_ms, average_ms) = match stage {
+        let (stage_points, positive, negative, readings, total_ms, average_ms, average_gap_pct) = match stage {
             BounceStage::First => (
                 &mut row.bounce1_points,
                 &mut row.bounce1_positive_points,
@@ -238,6 +245,7 @@ impl PaperTradeScoreboard {
                 &mut row.bounce1_readings,
                 &mut row.bounce1_total_ms,
                 &mut row.bounce1_average_ms,
+                &mut row.bounce1_average_gap_pct,
             ),
             BounceStage::Second => (
                 &mut row.bounce2_points,
@@ -246,8 +254,12 @@ impl PaperTradeScoreboard {
                 &mut row.bounce2_readings,
                 &mut row.bounce2_total_ms,
                 &mut row.bounce2_average_ms,
+                &mut row.bounce2_average_gap_pct,
             ),
         };
+        let directional_gap = if native_market.reversed { -canonical_gap_pct } else { canonical_gap_pct };
+        *average_gap_pct = ((*average_gap_pct * Decimal::from(*readings)) + directional_gap)
+            / Decimal::from(*readings + 1);
         *stage_points += awarded_points;
         if awarded_points > 0 {
             *positive += awarded_points;
