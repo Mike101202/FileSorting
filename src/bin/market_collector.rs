@@ -194,13 +194,12 @@ async fn main() -> Result<()> {
         .unwrap_or("normalized_market_data/exchange_asset_registry.jsonl");
     let markets = MarketRegistry::load_jsonl(market_path)?;
     let assets = AssetRegistry::load_jsonl(asset_path)?;
-    // Keep the WebSocket/native collector universe broad. REST is sequential
-    // and cannot rotate the entire catalogue quickly, so prioritise the saved
-    // Explorer unordered coin pairs without changing the WS subscriptions.
+    // Keep the WebSocket/native collector universe broad. REST rotates through
+    // verified native markets involving any selected Explorer target asset,
+    // including that asset's stablecoin and fiat quote markets.
     let collector_filter = BTreeSet::new();
     let explorer_filter = load_explorer_rest_selection(&output_root);
-    eprintln!("REST_EXPLORER_SELECTION selected_assets={} selected_unordered_pairs={}",
-        explorer_filter.len(), explorer_filter.len().saturating_mul(explorer_filter.len().saturating_sub(1)) / 2);
+    eprintln!("REST_EXPLORER_SELECTION selected_target_assets={}", explorer_filter.len());
     let active_markets = markets.filtered_for_selected_coins(&assets, &collector_filter);
     eprintln!("MARKET_FEED_UNIVERSE catalogue_markets={} subscribed_markets={}",
         markets.len(), active_markets.len());
