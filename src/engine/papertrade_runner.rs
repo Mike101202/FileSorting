@@ -274,6 +274,15 @@ mod tests {
     fn d(value: &str) -> Decimal { value.parse().unwrap() }
 
     #[test]
+    fn crossed_fresh_bounce_book_is_rejected() {
+        let crossed = response("BTC/ETH", "101", "100");
+        let valid = response("BTC/ETH", "99", "100");
+        assert!(bounce_gap(
+            &crossed, &market(false), &valid, &market(false), d("0.20")
+        ).is_err());
+    }
+
+    #[test]
     fn fresh_bounce_scores_forward_direction_when_it_clears_cutoff() {
         let buy = response("BTC/ETH", "99", "100");
         let sell = response("BTC/ETH", "101", "102");
