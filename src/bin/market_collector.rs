@@ -386,8 +386,19 @@ async fn main() -> Result<()> {
           let result=match event{
            MarketEvent::Snapshot{book,exchange_ts_ms,complete,checksum_valid,..}=>{
             let key=book.market.clone();
+            let top_bid=book.bids.first().map(|level|level.price);
+            let top_ask=book.asks.first().map(|level|level.price);
+            let bid_levels=book.bids.len();
+            let ask_levels=book.asks.len();
             match store.snapshot(book,exchange_ts_ms,complete,checksum_valid){
-             Ok(())=>store.get(&key).cloned(),Err(e)=>{eprintln!("Rejected snapshot {} {}: {}",key.venue,key.native_symbol,e);None}
+             Ok(())=>store.get(&key).cloned(),
+             Err(e)=>{
+              eprintln!(
+               "Rejected snapshot {} {}: {} | top_bid={:?} top_ask={:?} bid_levels={} ask_levels={} exchange_ts_ms={:?}",
+               key.venue,key.native_symbol,e,top_bid,top_ask,bid_levels,ask_levels,exchange_ts_ms
+              );
+              None
+             }
             }
            },
            MarketEvent::Delta{market,exchange_ts_ms,received_at_ms,sequence,previous_sequence,bids,asks,checksum_valid,..}=>{
