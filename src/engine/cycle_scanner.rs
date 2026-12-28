@@ -9,7 +9,7 @@
 use super::model::{Book, BookHealth, VenueFee};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io, path::Path};
 
 fn default_future_skew() -> i64 { 1_000 }
 fn default_history() -> usize { 2_000 }
@@ -392,6 +392,22 @@ pub struct CycleScoreboard {
 }
 
 impl CycleScoreboard {
+    pub fn load(path: impl AsRef<Path>) -> io::Result<Self> {
+        let raw = fs::read_to_string(path)?;
+        serde_json::from_str(&raw)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    }
+
+    pub fn save_atomic(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+        let temporary = path.with_extension("json.tmp");
+        let raw = serde_json::to_vec_pretty(self)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        fs::write(&temporary, raw)?;
+        fs::rename(temporary, path)
+    }
+
     pub fn record(&mut self, outcome: &CycleOutcome, cfg: &CycleScannerConfig) {
         let row = self.rows.entry(outcome.cycle_id.clone()).or_insert_with(|| CycleScoreRow {
             cycle_id: outcome.cycle_id.clone(), ..CycleScoreRow::default()
@@ -485,6 +501,21 @@ mod tests {
         CycleScannerConfig { cycles: vec![cycle()], min_net_product: d("1.0020"),
             max_book_age_ms: 20_000, max_future_skew_ms: 1_000,
             max_history_per_cycle: 2_000, require_verified_fees: true }
+    }
+
+    #[test]
+    fn checked_in_configuration_matches_supplied_cycle() {
+        let cfg: CycleScannerConfig = serde_json::from_str(
+            include_str!("../../config/three_way_cycles.json")
+        ).unwrap();
+        cfg.validate().unwrap();
+        assert_eq!(cfg.cycles.len(), 1);
+        assert_eq!(cfg.cycles[0].legs[0].venue, "gate");
+        assert_eq!(cfg.cycles[0].legs[1].venue, "kucoin");
+        assert_eq!(cfg.cycles[0].legs[2].venue, "toobit");
+        assert_eq!(cfg.min_net_product, d("1.0020"));
+        assert_eq!(cfg.max_future_skew_ms, 1_000);
+        assert!(cfg.require_verified_fees);
     }
 
     #[test]
