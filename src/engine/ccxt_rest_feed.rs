@@ -47,12 +47,9 @@ fn fault(venue: &str, category: &str, detail: impl ToString) -> AdapterFault {
     }
 }
 
-/// One shared clock and deterministic unordered-pair order for all REST venues.
-/// Each venue owns one CCXT client, so a slow venue can skip missed ticks without
-/// creating overlapping requests or bypassing that client's rate limiter.
+/// Per-venue REST polling configuration. Each venue owns one CCXT client
+/// and rotates through its selected native markets sequentially.
 struct RestPollSchedule {
-    pair_order: Vec<(String, String)>,
-    started_at: Instant,
     interval: Duration,
 }
 
@@ -69,17 +66,6 @@ fn market_matches_selected_assets(
     let Some(base) = assets.canonical_market_asset(venue, base_code) else { return false; };
     let Some(quote) = assets.canonical_market_asset(venue, quote_code) else { return false; };
     base != quote && (selected_assets.contains(&base) || selected_assets.contains(&quote))
-}
-
-fn selected_pair_order(selected_assets: &BTreeSet<String>) -> Vec<(String, String)> {
-    let coins: Vec<&String> = selected_assets.iter().collect();
-    let mut pairs = Vec::with_capacity(coins.len().saturating_mul(coins.len().saturating_sub(1)) / 2);
-    for i in 0..coins.len() {
-        for j in (i + 1)..coins.len() {
-            pairs.push((coins[i].clone(), coins[j].clone()));
-        }
-    }
-    pairs
 }
 
 fn explorer_pair_poll_interval_ms() -> u64 {
@@ -236,12 +222,10 @@ macro_rules! rest_poller {
             }
 
             let delay = Duration::from_millis(poll_interval_ms(venue));
-            if schedule.pair_order.is_empty() {
-                eprintln!("FEED_READY venue={} mode=ccxt_rest_round_robin active_spot_markets={}", venue, subs.len());
-            } else {
-                eprintln!("FEED_READY venue={} mode=ccxt_rest_pair_batch active_spot_markets={} unordered_pairs={} pair_interval_ms={}",
-                    venue, subs.len(), schedule.pair_order.len(), schedule.interval.as_millis());
-            }
+            eprintln!(
+                "FEED_READY venue={} mode=ccxt_rest_target_market_rotation active_spot_markets={} selected_target_assets={} request_start_interval_ms={}",
+                venue, subs.len(), selected_assets.len(), schedule.interval.as_millis()
+            );
 
             // Poll every verified native market involving at least one selected
             // target asset. The UI interval is a start-to-start target, not an
@@ -352,8 +336,6 @@ pub fn launch_ccxt_rest_feeds(
 ) -> Vec<JoinHandle<()>> {
     let mut handles = Vec::new();
     let schedule = Arc::new(RestPollSchedule {
-        pair_order: selected_pair_order(selected_assets),
-        started_at: Instant::now(),
         interval: Duration::from_millis(explorer_pair_poll_interval_ms()),
     });
     macro_rules! launch {
