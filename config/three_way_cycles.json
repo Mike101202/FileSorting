@@ -4,6 +4,5 @@
   "max_book_age_ms": 20000,
   "max_future_skew_ms": 1000,
   "require_verified_fees": true,
-  "max_history_per_cycle": 2000,
-  "max_cycles_per_scan": 10000
+  "max_history_per_cycle": 2000
 }
