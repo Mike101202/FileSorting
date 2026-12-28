@@ -274,9 +274,10 @@ async fn queue_papertrade_bounce(
   match serde_json::to_vec_pretty(&*board) {
    Ok(bytes)=>{
     let tmp=scoreboard_path.with_extension("json.tmp");
-    if let Err(error)=tokio::fs::write(&tmp,bytes).await
-      .and_then(|_|async { tokio::fs::rename(&tmp,&scoreboard_path).await }.await) {
-     eprintln!("PaperTrade opportunity registration persistence failed: {error}");
+    if let Err(error)=tokio::fs::write(&tmp,bytes).await {
+     eprintln!("PaperTrade opportunity registration write failed: {error}");
+    } else if let Err(error)=tokio::fs::rename(&tmp,&scoreboard_path).await {
+     eprintln!("PaperTrade opportunity registration rename failed: {error}");
     }
    }
    Err(error)=>eprintln!("PaperTrade opportunity registration serialization failed: {error}"),
