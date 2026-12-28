@@ -64,17 +64,33 @@ pub struct BounceRecord {
     pub awarded_points: i64,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BounceAttempt {
+    pub opportunity_id: String,
+    pub pair: PairKey,
+    pub venue: String,
+    pub stage: BounceStage,
+    pub native_market: NativeMarket,
+    pub completed_at_ms: i64,
+    pub request_latency_ms: Option<u64>,
+    pub success: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PaperTradeScoreboard {
     rows: BTreeMap<String, BounceScoreRow>,
     #[serde(default)]
     records: Vec<BounceRecord>,
+    #[serde(default)]
+    attempts: Vec<BounceAttempt>,
 }
 
 impl PaperTradeScoreboard {
     pub fn clear(&mut self) {
         self.rows.clear();
         self.records.clear();
+        self.attempts.clear();
     }
 
     pub fn rows(&self) -> Vec<BounceScoreRow> {
@@ -83,6 +99,42 @@ impl PaperTradeScoreboard {
 
     pub fn records(&self) -> &[BounceRecord] {
         &self.records
+    }
+
+    pub fn attempts(&self) -> &[BounceAttempt] {
+        &self.attempts
+    }
+
+    /// Record every exchange-leg attempt, including failures and timeouts.
+    /// Successful attempts are retained here as well as in the scored records,
+    /// so the attempt totals can be reconciled with the scored reading totals.
+    pub fn record_attempt(
+        &mut self,
+        opportunity_id: impl Into<String>,
+        pair: PairKey,
+        venue: impl Into<String>,
+        stage: BounceStage,
+        native_market: NativeMarket,
+        completed_at_ms: i64,
+        request_latency_ms: Option<u64>,
+        error: Option<String>,
+    ) {
+        let attempt = BounceAttempt {
+            opportunity_id: opportunity_id.into(),
+            pair,
+            venue: venue.into(),
+            stage,
+            native_market,
+            completed_at_ms,
+            request_latency_ms,
+            success: error.is_none(),
+            error,
+        };
+        self.attempts.push(attempt);
+        if self.attempts.len() > 40_000 {
+            let excess = self.attempts.len() - 40_000;
+            self.attempts.drain(0..excess);
+        }
     }
 
     /// Compare the two readings belonging to the same initial opportunity
