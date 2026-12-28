@@ -201,9 +201,12 @@ macro_rules! rest_poller {
                 .filter(|m| !assets.is_fiat(venue, &m.base))
                 .filter(|m| {
                     if selected_assets.is_empty() { return true; }
-                    let Some(base) = assets.canonical_crypto(venue, &m.base) else { return false; };
-                    let Some(quote) = assets.canonical_crypto(venue, &m.quote) else { return false; };
-                    base != quote && selected_assets.contains(base) && selected_assets.contains(quote)
+                    // Explorer target assets may trade against any verified quote
+                    // asset, including stablecoins and fiat. Requiring BOTH sides
+                    // to be selected silently excluded BTC/USDT, BTC/USDC, etc.
+                    let Some(base) = assets.canonical_market_asset(venue, &m.base) else { return false; };
+                    let Some(quote) = assets.canonical_market_asset(venue, &m.quote) else { return false; };
+                    base != quote && (selected_assets.contains(&base) || selected_assets.contains(&quote))
                 })
                 .filter_map(|m| {
                     let native_symbol = m.id.clone()?;
@@ -231,61 +234,27 @@ macro_rules! rest_poller {
                     venue, subs.len(), schedule.pair_order.len(), schedule.interval.as_millis());
             }
 
-            // Group every native market that represents each verified unordered pair.
-            // Native symbols and base/quote orientation remain untouched in MarketKey.
-            let mut pair_subscriptions = BTreeMap::<(String, String), Vec<usize>>::new();
-            if !schedule.pair_order.is_empty() {
-                for (index, sub) in subs.iter().enumerate() {
-                    let Some(base) = assets.canonical_crypto(venue, &sub.market.base) else { continue; };
-                    let Some(quote) = assets.canonical_crypto(venue, &sub.market.quote) else { continue; };
-                    let pair = if base <= quote {
-                        (base.to_owned(), quote.to_owned())
-                    } else {
-                        (quote.to_owned(), base.to_owned())
-                    };
-                    pair_subscriptions.entry(pair).or_default().push(index);
-                }
-            }
-
-            // Measure actual elapsed time between request starts for this venue,
-            // including request latency, sequential markets and any backoff.
+            // Poll every verified native market involving at least one selected
+            // target asset. The UI interval is a start-to-start target, not an
+            // extra delay added after each request completes.
             let mut last_request_started: Option<Instant> = None;
+            let mut cursor = 0usize;
+            let mut interval_ms = explorer_pair_poll_interval_ms();
+            let mut next_tick = tokio::time::Instant::now();
+            loop {
+                interval_ms = explorer_pair_poll_interval_ms();
+                tokio::time::sleep_until(next_tick).await;
+                let sub = &subs[cursor % subs.len()];
+                cursor = cursor.wrapping_add(1);
+                poll_market!(&mut exchange, &tx, venue, sub, interval_ms, &mut last_request_started);
 
-            // Keep the existing broad-discovery rotation when no coin selection is set.
-            if schedule.pair_order.is_empty() {
-                let mut cursor = 0usize;
-                loop {
-                    let sub = &subs[cursor % subs.len()];
-                    cursor = cursor.wrapping_add(1);
-                    poll_market!(&mut exchange, &tx, venue, sub, delay.as_millis().min(u64::MAX as u128) as u64, &mut last_request_started);
-                    tokio::time::sleep(delay).await;
-                }
-            } else {
-                // All REST venue workers share the same epoch and pair ordering.
-                // A slow venue never queues old pair requests: missed ticks are skipped.
-                let mut interval_ms = explorer_pair_poll_interval_ms();
-                let mut next_tick = tokio::time::Instant::from_std(schedule.started_at)
-                    + Duration::from_millis(interval_ms);
-                let mut tick_number = 0u64;
-                loop {
-                    tokio::time::sleep_until(next_tick).await;
-                    let current_interval_ms = explorer_pair_poll_interval_ms();
-                    if current_interval_ms != interval_ms {
-                        interval_ms = current_interval_ms;
-                        next_tick = tokio::time::Instant::now() + Duration::from_millis(interval_ms);
-                    }
-                    tick_number = tick_number.saturating_add(1);
-                    let pair_index = tick_number.saturating_sub(1) as usize % schedule.pair_order.len();
-                    if let Some(indices) = pair_subscriptions.get(&schedule.pair_order[pair_index]) {
-                        for index in indices {
-                            poll_market!(&mut exchange, &tx, venue, &subs[*index], interval_ms, &mut last_request_started);
-                        }
-                    }
-                    let now = tokio::time::Instant::now();
-                    next_tick += Duration::from_millis(interval_ms);
-                    if next_tick <= now {
-                        next_tick = now + Duration::from_millis(interval_ms);
-                    }
+                // Schedule from the previous request-start deadline. If the
+                // exchange call ran long, skip missed ticks and resume now;
+                // never add a full interval on top of request latency.
+                next_tick += Duration::from_millis(interval_ms);
+                let now = tokio::time::Instant::now();
+                if next_tick < now {
+                    next_tick = now;
                 }
             }
         }
