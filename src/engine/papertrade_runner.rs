@@ -72,6 +72,19 @@ async fn request_leg(
                     if response.bids.is_empty() || response.asks.is_empty() {
                         return Err(format!("{} {symbol}: empty order book", venue));
                     }
+                    let best_bid = response.bids.iter().map(|level| level[0])
+                        .filter(|price| price.is_finite() && *price > 0.0)
+                        .fold(None, |best: Option<f64>, price| Some(best.map_or(price, |old| old.max(price))));
+                    let best_ask = response.asks.iter().map(|level| level[0])
+                        .filter(|price| price.is_finite() && *price > 0.0)
+                        .fold(None, |best: Option<f64>, price| Some(best.map_or(price, |old| old.min(price))));
+                    match (best_bid, best_ask) {
+                        (Some(bid), Some(ask)) if bid < ask => {}
+                        (Some(bid), Some(ask)) => return Err(format!(
+                            "{} {symbol}: crossed or locked bounce book (bid {bid} >= ask {ask})", venue
+                        )),
+                        _ => return Err(format!("{} {symbol}: no finite positive top-of-book prices", venue)),
+                    }
                     return Ok(response);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
