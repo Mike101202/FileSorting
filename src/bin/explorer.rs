@@ -249,7 +249,7 @@ async fn queue_papertrade_bounce(
  let route_key=format!("{}>{}",gap.buy_venue,gap.sell_venue);
  let mut active=app.papertrade.active.lock().await;
  if active.get(&pair_key)==Some(&route_key){return;}
- active.insert(pair_key,route_key);
+ active.insert(pair_key.clone(),route_key.clone());
  drop(active);
  let opportunity_id=format!("pt-{}-{}",initial_received_at_ms,NEXT_PAPERTRADE_OPPORTUNITY_ID.fetch_add(1,Ordering::Relaxed));
  let trigger=BounceTrigger{
