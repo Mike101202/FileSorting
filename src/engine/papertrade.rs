@@ -297,6 +297,24 @@ mod tests {
     fn d(value: &str) -> Decimal { value.parse().unwrap() }
 
     #[test]
+    fn failed_exchange_leg_attempts_are_retained_without_scoring() {
+        let mut board = PaperTradeScoreboard::default();
+        board.record_attempt(
+            "opp-failed", pair(), "kucoin", BounceStage::First, native(false),
+            1_250, None, Some("request timed out".into())
+        );
+        board.record_attempt(
+            "opp-failed", pair(), "toobit", BounceStage::First, native(false),
+            1_200, Some(100), None
+        );
+        assert_eq!(board.attempts().len(), 2);
+        assert!(!board.attempts()[0].success);
+        assert_eq!(board.attempts()[0].error.as_deref(), Some("request timed out"));
+        assert!(board.attempts()[1].success);
+        assert!(board.rows().is_empty());
+    }
+
+    #[test]
     fn each_bounce_stage_scores_against_the_live_cutoff_independently() {
         let mut board = PaperTradeScoreboard::default();
         for (stage, gap, expected) in [
