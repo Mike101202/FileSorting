@@ -124,7 +124,7 @@ fn bounce_gap(
     buy_market: &NativeMarket,
     sell_response: &BounceResponse,
     sell_market: &NativeMarket,
-    minimum_gap_pct: Decimal,
+    _minimum_gap_pct: Decimal,
 ) -> Result<Decimal, String> {
     let (buy_bid, buy_ask) = canonical_top(buy_response, buy_market)
         .ok_or_else(|| format!("invalid buy-side book for {}", buy_response.symbol))?;
@@ -134,23 +134,18 @@ fn bounce_gap(
     // Forward: buy the canonical base asset on the original buy venue,
     // then sell it on the original sell venue.
     let forward_gap = (sell_bid / buy_ask - Decimal::ONE) * Decimal::from(100);
-    if forward_gap > minimum_gap_pct {
-        return Ok(forward_gap);
-    }
 
-    // Reverse: buy the canonical quote asset on the original buy venue
-    // (sell base at its bid), then sell quote for base on the original
-    // sell venue (buy base at its ask). This is independently tested against
-    // the same user-configured cutoff and is represented as a negative gap.
+    // Reverse is a separate executable direction: sell the canonical base
+    // on the original buy venue, then buy it back on the original sell venue.
+    // Keep the strongest actual direction even below the scoring cutoff.
+    // The scoreboard applies the cutoff when awarding points; suppressing the
+    // raw gap here made every below-cutoff bounce look exactly like zero.
     let reverse_gap = (buy_bid / sell_ask - Decimal::ONE) * Decimal::from(100);
-    if reverse_gap > minimum_gap_pct {
-        return Ok(-reverse_gap);
+    if reverse_gap > forward_gap.abs() {
+        Ok(-reverse_gap)
+    } else {
+        Ok(forward_gap)
     }
-
-    // Neither direction cleared the configured threshold. Keep the reading
-    // in the history with zero points; do not turn an unprofitable spread
-    // into a negative reverse opportunity.
-    Ok(Decimal::ZERO)
 }
 
 async fn persist_scoreboard(
