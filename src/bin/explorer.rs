@@ -262,10 +262,38 @@ async fn queue_papertrade_bounce(
   buy_market:gap.buy_market,
   sell_market:gap.sell_market,
  };
+ // Register both participating venues immediately. The pair must remain visible
+ // even if either fresh bounce request fails or returns an invalid order book.
  let root=app.papertrade.root.clone();
  let scoreboard_path=app.papertrade.scoreboard_path.clone();
  let scoreboard=app.papertrade.scoreboard.clone();
- tokio::spawn(async move{run_bounce_sequence(root,scoreboard_path,scoreboard,trigger).await;});
+ {
+  let mut board=scoreboard.lock().await;
+  board.register_pair(trigger.pair.clone(),trigger.buy_venue.clone());
+  board.register_pair(trigger.pair.clone(),trigger.sell_venue.clone());
+  match serde_json::to_vec_pretty(&*board) {
+   Ok(bytes)=>{
+    let tmp=scoreboard_path.with_extension("json.tmp");
+    if let Err(error)=tokio::fs::write(&tmp,bytes).await
+      .and_then(|_|async { tokio::fs::rename(&tmp,&scoreboard_path).await }.await) {
+     eprintln!("PaperTrade opportunity registration persistence failed: {error}");
+    }
+   }
+   Err(error)=>eprintln!("PaperTrade opportunity registration serialization failed: {error}"),
+  }
+ }
+ let active=app.papertrade.active.clone();
+ let active_pair_key=pair_key;
+ let active_route_key=route_key;
+ tokio::spawn(async move{
+  run_bounce_sequence(root,scoreboard_path,scoreboard,trigger).await;
+  // Release the route so a later qualifying observation can be tested again.
+  // Do not erase a newer route that may have replaced this one meanwhile.
+  let mut in_flight=active.lock().await;
+  if in_flight.get(&active_pair_key)==Some(&active_route_key){
+   in_flight.remove(&active_pair_key);
+  }
+ });
 }
 
 async fn consume_health(app:App)->Result<()>{
