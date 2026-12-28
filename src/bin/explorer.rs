@@ -128,6 +128,7 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
      }
  }
  let selected_pairs_with_multiple_venues = pair_venues.values().filter(|v| v.len() >= 2).count();
+ let papertrade_attempts = { let board=a.papertrade.scoreboard.lock().await; let attempts=board.attempts(); serde_json::json!({"total":attempts.len(),"failed":attempts.iter().filter(|attempt|!attempt.success).count(),"successful":attempts.iter().filter(|attempt|attempt.success).count(),"last_failures":attempts.iter().rev().filter(|attempt|!attempt.success).take(5).map(|attempt|serde_json::json!({"venue":attempt.venue,"pair":attempt.pair,"stage":attempt.stage,"error":attempt.error,"completed_at_ms":attempt.completed_at_ms})).collect::<Vec<_>>()})};
  Json(serde_json::json!({"running":r.discovery_started_ms.is_some()||r.explorer.is_running(),"discovering":r.discovery_started_ms.is_some(),"interval_ms":r.interval_ms,"poll_interval_ms":r.poll_interval_ms,"minimum_gap_pct":r.cutoff,"max_book_age_ms":r.max_book_age_ms,
  "interval_elapsed_ms":elapsed,"interval_progress_pct":progress,"network":network,"feed_health":feed_health,"selected_pair_count":r.pairs.len(),"discovered_market_count":r.discovered_markets.len(),"discovered_markets":r.discovered_markets.values().collect::<Vec<_>>(),"selected_pair_book_count":selected_pair_book_count,"selected_pairs_with_multiple_venues":selected_pairs_with_multiple_venues,
  "selected_venues":r.venues,"selected_coins":r.coins,"available_coins":r.available_coins.iter().map(|(id,label)|serde_json::json!({"id":id,"label":label})).collect::<Vec<_>>(),
@@ -135,7 +136,7 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
  "awarded_opportunities":r.explorer.awarded_opportunities().iter().cloned().map(|row|display_opportunity(row,&r.pair_labels)).collect::<Vec<_>>(),
  "scoreboard":r.explorer.scoreboard().into_iter().map(|row|display_score(row,&r.pair_labels)).collect::<Vec<_>>(),
  "papertrade_scoreboard":a.papertrade.scoreboard.lock().await.rows().into_iter().map(|mut row|{row.pair=display_pair(&row.pair,&r.pair_labels);row}).collect::<Vec<_>>(),
- "papertrade_attempts":{let board=a.papertrade.scoreboard.lock().await;let attempts=board.attempts();serde_json::json!({"total":attempts.len(),"failed":attempts.iter().filter(|attempt|!attempt.success).count(),"successful":attempts.iter().filter(|attempt|attempt.success).count(),"last_failures":attempts.iter().rev().filter(|attempt|!attempt.success).take(5).map(|attempt|serde_json::json!({"venue":attempt.venue,"pair":attempt.pair,"stage":attempt.stage,"error":attempt.error,"completed_at_ms":attempt.completed_at_ms})).collect::<Vec<_>>()})}}))
+ "papertrade_attempts":papertrade_attempts}))
 }
 async fn set_max_book_age(State(a):State<App>,Json(c):Json<MaxBookAgeConfig>)->StatusCode{
  if !(100..=300_000).contains(&c.max_book_age_ms){return StatusCode::BAD_REQUEST}
