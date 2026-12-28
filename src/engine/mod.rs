@@ -32,9 +32,11 @@ mod scan;
 pub mod transfer;
 pub mod treasury;
 pub mod three_venue_scan;
+pub mod cycle_scanner;
 mod venues;
 
 pub use model::{Book, BookHealth, FeeRate, Level, MarketKey, Opportunity, RouteLeg, VenueFee};
 pub use scan::{cross_exchange_opportunities, triangular_opportunities};
 pub use three_venue_scan::three_venue_cycle_opportunities;
+pub use cycle_scanner::{evaluate_cycle as evaluate_three_leg_cycle, CycleConfig, CycleOutcome, CycleScannerConfig, CycleScoreboard};
 pub use venues::{planned_venues, AdapterKind, Venue};
