@@ -164,9 +164,12 @@ fn evaluate_leg(
     cfg: &CycleScannerConfig,
     now_ms: i64,
 ) -> Result<CycleLegResult, String> {
-    let fee = fees.get(&leg.venue)
-        .and_then(VenueFee::verified_taker)
-        .ok_or_else(|| format!("{}: no verified taker fee", leg.venue))?;
+    let fee_record = fees.get(&leg.venue)
+        .and_then(|venue_fee| venue_fee.taker.as_ref())
+        .filter(|fee| !cfg.require_verified_fees || fee.verified)
+        .ok_or_else(|| format!("{}: no acceptable taker fee", leg.venue))?;
+    let fee = fee_record.rate;
+    let fee_verified = fee_record.verified;
     if fee < Decimal::ZERO || fee >= Decimal::ONE {
         return Err(format!("{}: invalid taker fee rate {}", leg.venue, fee));
     }
@@ -207,7 +210,7 @@ fn evaluate_leg(
         input_notional_usd: None,
         min_order_usd: leg.min_order_usd,
         available: true,
-        fee_verified: true,
+        fee_verified,
         reason: None,
     })
 }
