@@ -43,6 +43,11 @@ pub struct BounceScoreRow {
     /// Average detection-to-receipt time, independently maintained by stage.
     pub bounce1_average_ms: u64,
     pub bounce2_average_ms: u64,
+    /// Average signed, venue-normalized fresh gap, including below-cutoff readings.
+    #[serde(default)]
+    pub bounce1_average_gap_pct: Decimal,
+    #[serde(default)]
+    pub bounce2_average_gap_pct: Decimal,
     pub bounce1_total_ms: u128,
     pub bounce2_total_ms: u128,
 }
@@ -105,6 +110,32 @@ impl PaperTradeScoreboard {
         &self.attempts
     }
 
+    /// Register both venues as soon as an Explorer opportunity triggers PaperTrade.
+    /// This keeps the pair visible even when a bounce request fails or returns no usable book.
+    pub fn register_pair(&mut self, pair: PairKey, venue: impl Into<String>) {
+        let venue = venue.into();
+        let key = format!("{}:{}:{}", pair.base, pair.quote, venue);
+        self.rows.entry(key).or_insert_with(|| BounceScoreRow {
+            pair,
+            venue,
+            points: 0,
+            bounce1_points: 0,
+            bounce2_points: 0,
+            bounce1_positive_points: 0,
+            bounce1_negative_points: 0,
+            bounce2_positive_points: 0,
+            bounce2_negative_points: 0,
+            bounce1_readings: 0,
+            bounce2_readings: 0,
+            bounce1_average_ms: 0,
+            bounce2_average_ms: 0,
+            bounce1_average_gap_pct: Decimal::ZERO,
+            bounce2_average_gap_pct: Decimal::ZERO,
+            bounce1_total_ms: 0,
+            bounce2_total_ms: 0,
+        });
+    }
+
     /// Record every exchange-leg attempt, including failures and timeouts.
     /// Successful attempts are retained here as well as in the scored records,
     /// so the attempt totals can be reconciled with the scored reading totals.
@@ -154,19 +185,30 @@ impl PaperTradeScoreboard {
                 && record.venue == venue
                 && record.stage == BounceStage::Second
         })?;
-        // A direction flip means the originally detected trade has closed,
-        // even if the opposite direction now has a similar-sized spread.
-        if first.awarded_points != 0
-            && second.awarded_points != 0
-            && first.awarded_points.is_positive() != second.awarded_points.is_positive()
+        // Trend follows the actual fresh gaps, not awarded points. A pair of
+        // below-cutoff readings can still be improving or closing.
+        let first_gap = if first.native_market.reversed {
+            -first.canonical_gap_pct
+        } else {
+            first.canonical_gap_pct
+        };
+        let second_gap = if second.native_market.reversed {
+            -second.canonical_gap_pct
+        } else {
+            second.canonical_gap_pct
+        };
+        // A direction flip means the originally detected trade has closed.
+        if first_gap != Decimal::ZERO
+            && second_gap != Decimal::ZERO
+            && (first_gap > Decimal::ZERO) != (second_gap > Decimal::ZERO)
         {
             return Some(OpportunityTrend::Closing);
         }
-        let first_score = first.awarded_points.unsigned_abs();
-        let second_score = second.awarded_points.unsigned_abs();
-        Some(if second_score > first_score {
+        let first_magnitude = first_gap.abs();
+        let second_magnitude = second_gap.abs();
+        Some(if second_magnitude > first_magnitude {
             OpportunityTrend::Improving
-        } else if second_score < first_score {
+        } else if second_magnitude < first_magnitude {
             OpportunityTrend::Closing
         } else {
             OpportunityTrend::Holding
@@ -226,11 +268,13 @@ impl PaperTradeScoreboard {
             bounce2_readings: 0,
             bounce1_average_ms: 0,
             bounce2_average_ms: 0,
+            bounce1_average_gap_pct: Decimal::ZERO,
+            bounce2_average_gap_pct: Decimal::ZERO,
             bounce1_total_ms: 0,
             bounce2_total_ms: 0,
         });
 
-        let (stage_points, positive, negative, readings, total_ms, average_ms) = match stage {
+        let (stage_points, positive, negative, readings, total_ms, average_ms, average_gap_pct) = match stage {
             BounceStage::First => (
                 &mut row.bounce1_points,
                 &mut row.bounce1_positive_points,
@@ -238,6 +282,7 @@ impl PaperTradeScoreboard {
                 &mut row.bounce1_readings,
                 &mut row.bounce1_total_ms,
                 &mut row.bounce1_average_ms,
+                &mut row.bounce1_average_gap_pct,
             ),
             BounceStage::Second => (
                 &mut row.bounce2_points,
@@ -246,8 +291,12 @@ impl PaperTradeScoreboard {
                 &mut row.bounce2_readings,
                 &mut row.bounce2_total_ms,
                 &mut row.bounce2_average_ms,
+                &mut row.bounce2_average_gap_pct,
             ),
         };
+        let directional_gap = if native_market.reversed { -canonical_gap_pct } else { canonical_gap_pct };
+        *average_gap_pct = ((*average_gap_pct * Decimal::from(*readings)) + directional_gap)
+            / Decimal::from(*readings + 1);
         *stage_points += awarded_points;
         if awarded_points > 0 {
             *positive += awarded_points;
@@ -295,6 +344,20 @@ mod tests {
         }
     }
     fn d(value: &str) -> Decimal { value.parse().unwrap() }
+
+    #[test]
+    fn opportunity_registration_creates_zero_score_rows_before_bounce_results() {
+        let mut board = PaperTradeScoreboard::default();
+        board.register_pair(pair(), "kucoin");
+        board.register_pair(pair(), "toobit");
+        let rows = board.rows();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.points == 0));
+        assert!(rows.iter().all(|row| row.bounce1_readings == 0 && row.bounce2_readings == 0));
+        // Re-registering the same opportunity route must not reset accumulated scores.
+        board.register_pair(pair(), "kucoin");
+        assert_eq!(board.rows().len(), 2);
+    }
 
     #[test]
     fn failed_exchange_leg_attempts_are_retained_without_scoring() {
@@ -366,6 +429,28 @@ mod tests {
         assert_eq!(board.trend_for_opportunity("opp-a","a"),Some(OpportunityTrend::Improving));
         assert_eq!(board.trend_for_opportunity("opp-b","b"),Some(OpportunityTrend::Holding));
         assert_eq!(board.trend_for_opportunity("opp-c","c"),Some(OpportunityTrend::Closing));
+    }
+
+    #[test]
+    fn subthreshold_readings_still_determine_trend() {
+        let mut board = PaperTradeScoreboard::default();
+        board.record_bounce(
+            "opp-subthreshold", BounceStage::First, pair(), "a", native(false),
+            d("0.19"), d("0.20"), 1_000, 1_100
+        ).unwrap();
+        board.record_bounce(
+            "opp-subthreshold", BounceStage::Second, pair(), "a", native(false),
+            d("0.05"), d("0.20"), 1_000, 1_200
+        ).unwrap();
+        assert_eq!(
+            board.trend_for_opportunity("opp-subthreshold", "a"),
+            Some(OpportunityTrend::Closing)
+        );
+        let row = &board.rows()[0];
+        assert_eq!(row.bounce1_points, 0);
+        assert_eq!(row.bounce2_points, 0);
+        assert_eq!(row.bounce1_average_gap_pct, d("0.19"));
+        assert_eq!(row.bounce2_average_gap_pct, d("0.05"));
     }
 
     #[test]

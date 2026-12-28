@@ -124,7 +124,7 @@ fn bounce_gap(
     buy_market: &NativeMarket,
     sell_response: &BounceResponse,
     sell_market: &NativeMarket,
-    minimum_gap_pct: Decimal,
+    _minimum_gap_pct: Decimal,
 ) -> Result<Decimal, String> {
     let (buy_bid, buy_ask) = canonical_top(buy_response, buy_market)
         .ok_or_else(|| format!("invalid buy-side book for {}", buy_response.symbol))?;
@@ -133,24 +133,20 @@ fn bounce_gap(
 
     // Forward: buy the canonical base asset on the original buy venue,
     // then sell it on the original sell venue.
-    let forward_gap = (sell_bid / buy_ask - Decimal::ONE) * Decimal::from(100);
-    if forward_gap > minimum_gap_pct {
-        return Ok(forward_gap);
-    }
+    let forward_gap = ((sell_bid / buy_ask - Decimal::ONE) * Decimal::from(100))
+        .max(Decimal::ZERO);
 
-    // Reverse: buy the canonical quote asset on the original buy venue
-    // (sell base at its bid), then sell quote for base on the original
-    // sell venue (buy base at its ask). This is independently tested against
-    // the same user-configured cutoff and is represented as a negative gap.
-    let reverse_gap = (buy_bid / sell_ask - Decimal::ONE) * Decimal::from(100);
-    if reverse_gap > minimum_gap_pct {
-        return Ok(-reverse_gap);
+    // Reverse is a separate executable direction: sell the canonical base
+    // on the original buy venue, then buy it back on the original sell venue.
+    // Keep the strongest positive raw gap even below the scoring cutoff.
+    // The scoreboard applies the cutoff when awarding points.
+    let reverse_gap = ((buy_bid / sell_ask - Decimal::ONE) * Decimal::from(100))
+        .max(Decimal::ZERO);
+    if reverse_gap > forward_gap {
+        Ok(-reverse_gap)
+    } else {
+        Ok(forward_gap)
     }
-
-    // Neither direction cleared the configured threshold. Keep the reading
-    // in the history with zero points; do not turn an unprofitable spread
-    // into a negative reverse opportunity.
-    Ok(Decimal::ZERO)
 }
 
 async fn persist_scoreboard(
@@ -316,9 +312,19 @@ mod tests {
     #[test]
     fn neither_direction_scores_when_both_are_below_cutoff() {
         let buy = response("BTC/ETH", "99.8", "100");
-        let sell = response("BTC/ETH", "100", "100.2");
+        let sell = response("BTC/ETH", "100.1", "100.2");
         let gap = bounce_gap(&buy, &market(false), &sell, &market(false), d("0.20")).unwrap();
-        assert_eq!(gap, Decimal::ZERO);
+        assert_eq!(gap, d("0.10"));
+    }
+
+    #[test]
+    fn reverse_below_cutoff_is_retained_as_a_negative_gap() {
+        let original_buy = response("BTC/ETH", "100.1", "100.2");
+        let original_sell = response("BTC/ETH", "99.8", "100.0");
+        let gap = bounce_gap(
+            &original_buy, &market(false), &original_sell, &market(false), d("0.20")
+        ).unwrap();
+        assert_eq!(gap, d("-0.10"));
     }
 
     #[test]

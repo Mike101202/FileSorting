@@ -69,3 +69,6 @@ There is no login or authentication on this control page. Do not expose it to th
 ## Fee cutoff
 
 The cutoff is an operator-configured percentage. It is not yet calculated automatically from per-account exchange fee schedules. The current fee register contains estimates marked unverified, so it must not be treated as an authoritative fee source.
+
+
+REST target-market selection rotates through every verified native market containing at least one selected target asset. The other side may be any verified crypto, stablecoin, tokenized asset, or fiat quote. The configured polling interval is a request-start-to-request-start target per exchange; request latency is not added as an extra full interval.

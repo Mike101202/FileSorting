@@ -47,24 +47,25 @@ fn fault(venue: &str, category: &str, detail: impl ToString) -> AdapterFault {
     }
 }
 
-/// One shared clock and deterministic unordered-pair order for all REST venues.
-/// Each venue owns one CCXT client, so a slow venue can skip missed ticks without
-/// creating overlapping requests or bypassing that client's rate limiter.
+/// Per-venue REST polling configuration. Each venue owns one CCXT client
+/// and rotates through its selected native markets sequentially.
 struct RestPollSchedule {
-    pair_order: Vec<(String, String)>,
-    started_at: Instant,
     interval: Duration,
 }
 
-fn selected_pair_order(selected_assets: &BTreeSet<String>) -> Vec<(String, String)> {
-    let coins: Vec<&String> = selected_assets.iter().collect();
-    let mut pairs = Vec::with_capacity(coins.len().saturating_mul(coins.len().saturating_sub(1)) / 2);
-    for i in 0..coins.len() {
-        for j in (i + 1)..coins.len() {
-            pairs.push((coins[i].clone(), coins[j].clone()));
-        }
+fn market_matches_selected_assets(
+    assets: &AssetRegistry,
+    venue: &str,
+    base_code: &str,
+    quote_code: &str,
+    selected_assets: &BTreeSet<String>,
+) -> bool {
+    if selected_assets.is_empty() {
+        return true;
     }
-    pairs
+    let Some(base) = assets.canonical_market_asset(venue, base_code) else { return false; };
+    let Some(quote) = assets.canonical_market_asset(venue, quote_code) else { return false; };
+    base != quote && (selected_assets.contains(&base) || selected_assets.contains(&quote))
 }
 
 fn explorer_pair_poll_interval_ms() -> u64 {
@@ -199,12 +200,9 @@ macro_rules! rest_poller {
                 // Fiat quote markets are valid for broad discovery; selected Explorer
                 // pairs deliberately contain only two verified crypto identities.
                 .filter(|m| !assets.is_fiat(venue, &m.base))
-                .filter(|m| {
-                    if selected_assets.is_empty() { return true; }
-                    let Some(base) = assets.canonical_crypto(venue, &m.base) else { return false; };
-                    let Some(quote) = assets.canonical_crypto(venue, &m.quote) else { return false; };
-                    base != quote && selected_assets.contains(base) && selected_assets.contains(quote)
-                })
+                .filter(|m| market_matches_selected_assets(
+                    &assets, venue, &m.base, &m.quote, &selected_assets,
+                ))
                 .filter_map(|m| {
                     let native_symbol = m.id.clone()?;
                     Some(MarketSubscription {
@@ -224,68 +222,32 @@ macro_rules! rest_poller {
             }
 
             let delay = Duration::from_millis(poll_interval_ms(venue));
-            if schedule.pair_order.is_empty() {
-                eprintln!("FEED_READY venue={} mode=ccxt_rest_round_robin active_spot_markets={}", venue, subs.len());
-            } else {
-                eprintln!("FEED_READY venue={} mode=ccxt_rest_pair_batch active_spot_markets={} unordered_pairs={} pair_interval_ms={}",
-                    venue, subs.len(), schedule.pair_order.len(), schedule.interval.as_millis());
-            }
+            eprintln!(
+                "FEED_READY venue={} mode=ccxt_rest_target_market_rotation active_spot_markets={} selected_target_assets={} request_start_interval_ms={}",
+                venue, subs.len(), selected_assets.len(), schedule.interval.as_millis()
+            );
 
-            // Group every native market that represents each verified unordered pair.
-            // Native symbols and base/quote orientation remain untouched in MarketKey.
-            let mut pair_subscriptions = BTreeMap::<(String, String), Vec<usize>>::new();
-            if !schedule.pair_order.is_empty() {
-                for (index, sub) in subs.iter().enumerate() {
-                    let Some(base) = assets.canonical_crypto(venue, &sub.market.base) else { continue; };
-                    let Some(quote) = assets.canonical_crypto(venue, &sub.market.quote) else { continue; };
-                    let pair = if base <= quote {
-                        (base.to_owned(), quote.to_owned())
-                    } else {
-                        (quote.to_owned(), base.to_owned())
-                    };
-                    pair_subscriptions.entry(pair).or_default().push(index);
-                }
-            }
-
-            // Measure actual elapsed time between request starts for this venue,
-            // including request latency, sequential markets and any backoff.
+            // Poll every verified native market involving at least one selected
+            // target asset. The UI interval is a start-to-start target, not an
+            // extra delay added after each request completes.
             let mut last_request_started: Option<Instant> = None;
+            let mut cursor = 0usize;
+            let mut interval_ms = explorer_pair_poll_interval_ms();
+            let mut next_tick = tokio::time::Instant::now();
+            loop {
+                interval_ms = explorer_pair_poll_interval_ms();
+                tokio::time::sleep_until(next_tick).await;
+                let sub = &subs[cursor % subs.len()];
+                cursor = cursor.wrapping_add(1);
+                poll_market!(&mut exchange, &tx, venue, sub, interval_ms, &mut last_request_started);
 
-            // Keep the existing broad-discovery rotation when no coin selection is set.
-            if schedule.pair_order.is_empty() {
-                let mut cursor = 0usize;
-                loop {
-                    let sub = &subs[cursor % subs.len()];
-                    cursor = cursor.wrapping_add(1);
-                    poll_market!(&mut exchange, &tx, venue, sub, delay.as_millis().min(u64::MAX as u128) as u64, &mut last_request_started);
-                    tokio::time::sleep(delay).await;
-                }
-            } else {
-                // All REST venue workers share the same epoch and pair ordering.
-                // A slow venue never queues old pair requests: missed ticks are skipped.
-                let mut interval_ms = explorer_pair_poll_interval_ms();
-                let mut next_tick = tokio::time::Instant::from_std(schedule.started_at)
-                    + Duration::from_millis(interval_ms);
-                let mut tick_number = 0u64;
-                loop {
-                    tokio::time::sleep_until(next_tick).await;
-                    let current_interval_ms = explorer_pair_poll_interval_ms();
-                    if current_interval_ms != interval_ms {
-                        interval_ms = current_interval_ms;
-                        next_tick = tokio::time::Instant::now() + Duration::from_millis(interval_ms);
-                    }
-                    tick_number = tick_number.saturating_add(1);
-                    let pair_index = tick_number.saturating_sub(1) as usize % schedule.pair_order.len();
-                    if let Some(indices) = pair_subscriptions.get(&schedule.pair_order[pair_index]) {
-                        for index in indices {
-                            poll_market!(&mut exchange, &tx, venue, &subs[*index], interval_ms, &mut last_request_started);
-                        }
-                    }
-                    let now = tokio::time::Instant::now();
-                    next_tick += Duration::from_millis(interval_ms);
-                    if next_tick <= now {
-                        next_tick = now + Duration::from_millis(interval_ms);
-                    }
+                // Schedule from the previous request-start deadline. If the
+                // exchange call ran long, skip missed ticks and resume now;
+                // never add a full interval on top of request latency.
+                next_tick += Duration::from_millis(interval_ms);
+                let now = tokio::time::Instant::now();
+                if next_tick < now {
+                    next_tick = now;
                 }
             }
         }
@@ -374,15 +336,19 @@ pub fn launch_ccxt_rest_feeds(
 ) -> Vec<JoinHandle<()>> {
     let mut handles = Vec::new();
     let schedule = Arc::new(RestPollSchedule {
-        pair_order: selected_pair_order(selected_assets),
-        started_at: Instant::now(),
         interval: Duration::from_millis(explorer_pair_poll_interval_ms()),
     });
     macro_rules! launch {
         ($venue:literal, $runner:ident) => {{
-            let mode = if schedule.pair_order.is_empty() { "ccxt_rest_round_robin" } else { "ccxt_rest_pair_batch" };
-            eprintln!("FEED_PLAN venue={} mode={} interval_ms={} market_source=live_ccxt_catalogue",
-                $venue, mode, if schedule.pair_order.is_empty() { poll_interval_ms($venue) } else { schedule.interval.as_millis() as u64 });
+            let mode = if selected_assets.is_empty() {
+                "ccxt_rest_broad_rotation"
+            } else {
+                "ccxt_rest_target_market_rotation"
+            };
+            eprintln!(
+                "FEED_PLAN venue={} mode={} selected_target_assets={} request_start_interval_ms={} market_source=live_ccxt_catalogue",
+                $venue, mode, selected_assets.len(), schedule.interval.as_millis()
+            );
             handles.push(tokio::spawn(supervise(
                 $venue.to_string(), assets.clone(), selected_assets.clone(), schedule.clone(), tx.clone(), $runner
             )));
@@ -407,40 +373,44 @@ pub fn launch_ccxt_rest_feeds(
 }
 
 #[cfg(test)]
-mod schedule_tests {
-    use super::selected_pair_order;
-    use std::collections::BTreeSet;
+mod selected_market_tests {
+    use super::*;
+    use crate::engine::assets::{AssetClass, AssetMapping};
 
-    #[test]
-    fn seven_selected_coins_produce_twenty_one_unordered_pairs() {
-        let coins = BTreeSet::from([
-            "native:btc".to_string(),
-            "native:eth".to_string(),
-            "native:sol".to_string(),
-            "native:ada".to_string(),
-            "native:xrp".to_string(),
-            "native:ltc".to_string(),
-            "native:dot".to_string(),
-        ]);
-        let pairs = selected_pair_order(&coins);
-        assert_eq!(pairs.len(), 21);
-        let unique: BTreeSet<_> = pairs.iter().cloned().collect();
-        assert_eq!(unique.len(), 21);
-        assert!(pairs.iter().all(|(a, b)| a < b));
+    fn insert(assets: &mut AssetRegistry, venue: &str, code: &str, id: &str, class: AssetClass) {
+        assets.insert(AssetMapping {
+            venue: venue.into(),
+            exchange_asset_code: code.into(),
+            canonical_asset: code.into(),
+            canonical_asset_id: id.into(),
+            asset_class: class,
+            identity_verified: true,
+            market_count: 1,
+            unit_scale: Decimal::ONE,
+            contract_address: None,
+            chain: None,
+        });
     }
 
     #[test]
-    fn selected_pair_order_is_deterministic_and_does_not_duplicate_inverse_pairs() {
-        let coins = BTreeSet::from([
-            "native:btc".to_string(),
-            "native:eth".to_string(),
-            "native:xrp".to_string(),
-        ]);
-        let pairs = selected_pair_order(&coins);
-        assert_eq!(pairs, vec![
-            ("native:btc".into(), "native:eth".into()),
-            ("native:btc".into(), "native:xrp".into()),
-            ("native:eth".into(), "native:xrp".into()),
-        ]);
+    fn selected_target_includes_verified_stablecoin_and_fiat_quote_markets() {
+        let mut assets = AssetRegistry::default();
+        insert(&mut assets, "venue_a", "BTC", "native:btc", AssetClass::Crypto);
+        insert(&mut assets, "venue_a", "USDT", "stablecoin:usdt", AssetClass::Stablecoin);
+        insert(&mut assets, "venue_a", "USD", "fiat:usd", AssetClass::Fiat);
+        let selected = BTreeSet::from(["native:btc".to_string()]);
+        assert!(market_matches_selected_assets(&assets, "venue_a", "BTC", "USDT", &selected));
+        assert!(market_matches_selected_assets(&assets, "venue_a", "BTC", "USD", &selected));
+    }
+
+    #[test]
+    fn selected_target_does_not_join_unverified_or_unrelated_markets() {
+        let mut assets = AssetRegistry::default();
+        insert(&mut assets, "venue_a", "BTC", "native:btc", AssetClass::Crypto);
+        insert(&mut assets, "venue_a", "ETH", "native:eth", AssetClass::Crypto);
+        let selected = BTreeSet::from(["native:btc".to_string()]);
+        assert!(market_matches_selected_assets(&assets, "venue_a", "BTC", "ETH", &selected));
+        assert!(!market_matches_selected_assets(&assets, "venue_a", "DOGE", "USDT", &selected));
     }
 }
+
