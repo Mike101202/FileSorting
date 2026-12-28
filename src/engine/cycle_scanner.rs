@@ -526,15 +526,15 @@ mod tests {
         }
     }
     fn fees() -> BTreeMap<String, VenueFee> {
-        ["gate", "kucoin", "toobit"].into_iter().map(|v| (v.into(), VenueFee {
+        ["venue_a", "venue_b", "venue_c"].into_iter().map(|v| (v.into(), VenueFee {
             maker: None, taker: Some(FeeRate { rate: d("0.001"), verified: true })
         })).collect()
     }
     fn cycle() -> CycleConfig {
-        CycleConfig { name: "BTC-LTC-USDT:gate->kucoin->toobit".into(), legs: vec![
-            CycleLegConfig { venue: "gate".into(), sell_asset: "BTC".into(), buy_asset: "LTC".into(), min_order_usd: d("3") },
-            CycleLegConfig { venue: "kucoin".into(), sell_asset: "LTC".into(), buy_asset: "USDT".into(), min_order_usd: d("5") },
-            CycleLegConfig { venue: "toobit".into(), sell_asset: "USDT".into(), buy_asset: "BTC".into(), min_order_usd: d("1") },
+        CycleConfig { name: "ASSET_A-ASSET_B-ASSET_C:venue_a->venue_b->venue_c".into(), legs: vec![
+            CycleLegConfig { venue: "venue_a".into(), sell_asset: "ASSET_A".into(), buy_asset: "ASSET_B".into(), min_order_usd: d("3") },
+            CycleLegConfig { venue: "venue_b".into(), sell_asset: "ASSET_B".into(), buy_asset: "ASSET_C".into(), min_order_usd: d("5") },
+            CycleLegConfig { venue: "venue_c".into(), sell_asset: "ASSET_C".into(), buy_asset: "ASSET_A".into(), min_order_usd: d("1") },
         ]}
     }
     fn config() -> CycleScannerConfig {
@@ -556,23 +556,23 @@ mod tests {
     }
 
     #[test]
-    fn supplied_gate_kucoin_toobit_cycle_validates_and_closes() {
+    fn generated_asset_cycle_validates_and_closes() {
         assert!(validate_cycle(&cycle()).is_ok());
-        assert_eq!(cycle().legs[0].sell_asset, "BTC");
-        assert_eq!(cycle().legs[2].buy_asset, "BTC");
+        assert_eq!(cycle().legs[0].sell_asset, "ASSET_A");
+        assert_eq!(cycle().legs[2].buy_asset, "ASSET_A");
     }
 
     #[test]
     fn inverse_last_leg_uses_btc_usdt_ask() {
         let books = vec![
-            mk_book("gate","BTC/LTC","BTC","LTC","20","21",10_000),
-            mk_book("kucoin","LTC/USDT","LTC","USDT","100","101",10_000),
-            mk_book("toobit","BTC/USDT","BTC","USDT","50_000","50_100",10_000),
+            mk_book("venue_a","ASSET_A/ASSET_B","ASSET_A","ASSET_B","20","21",10_000),
+            mk_book("venue_b","ASSET_B/ASSET_C","ASSET_B","ASSET_C","100","101",10_000),
+            mk_book("venue_c","ASSET_A/ASSET_C","ASSET_A","ASSET_C","50_000","50_100",10_000),
         ];
         let mut cfg = config();
         cfg.min_net_product = Decimal::ZERO;
         let result = evaluate_cycle(&cycle(), &books, &fees(), &BTreeMap::from([
-            ("BTC".into(), d("50000")), ("LTC".into(), d("100")), ("USDT".into(), d("1"))
+            ("ASSET_A".into(), d("50000")), ("ASSET_B".into(), d("100")), ("ASSET_C".into(), d("1"))
         ]), &cfg, 10_000);
         assert!(result.evaluation_valid);
         assert!(result.legs[2].used_inverse_ask);
@@ -582,9 +582,9 @@ mod tests {
     #[test]
     fn stale_or_too_far_future_books_are_rejected() {
         let books = vec![
-            mk_book("gate","BTC/LTC","BTC","LTC","20","21",1),
-            mk_book("kucoin","LTC/USDT","LTC","USDT","100","101",10_000),
-            mk_book("toobit","BTC/USDT","BTC","USDT","50000","50100",10_000),
+            mk_book("venue_a","ASSET_A/ASSET_B","ASSET_A","ASSET_B","20","21",1),
+            mk_book("venue_b","ASSET_B/ASSET_C","ASSET_B","ASSET_C","100","101",10_000),
+            mk_book("venue_c","ASSET_A/ASSET_C","ASSET_A","ASSET_C","50000","50100",10_000),
         ];
         let result = evaluate_cycle(&cycle(), &books, &fees(), &BTreeMap::new(), &config(), 10_000);
         assert!(!result.evaluation_valid);
@@ -625,9 +625,9 @@ mod tests {
     #[test]
     fn automatic_generator_only_emits_three_distinct_venue_cycles() {
         let books = vec![
-            mk_book("gate","BTC/LTC","BTC","LTC","20","21",10_000),
-            mk_book("kucoin","LTC/USDT","LTC","USDT","100","101",10_000),
-            mk_book("toobit","BTC/USDT","BTC","USDT","50000","50100",10_000),
+            mk_book("venue_a","ASSET_A/ASSET_B","ASSET_A","ASSET_B","20","21",10_000),
+            mk_book("venue_b","ASSET_B/ASSET_C","ASSET_B","ASSET_C","100","101",10_000),
+            mk_book("venue_c","ASSET_A/ASSET_C","ASSET_A","ASSET_C","50000","50100",10_000),
         ];
         let generated = generate_cycles(&books, &fees(), &config(), 10_000, 100);
         assert!(generated.iter().any(|c| validate_cycle(c).is_ok()
