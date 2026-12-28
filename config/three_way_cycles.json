@@ -1,0 +1,31 @@
+{
+  "cycles": [
+    {
+      "name": "BTC-LTC-USDT:gate->kucoin->toobit",
+      "legs": [
+        {
+          "venue": "gate",
+          "sell_asset": "BTC",
+          "buy_asset": "LTC",
+          "min_order_usd": "3"
+        },
+        {
+          "venue": "kucoin",
+          "sell_asset": "LTC",
+          "buy_asset": "USDT",
+          "min_order_usd": "5"
+        },
+        {
+          "venue": "toobit",
+          "sell_asset": "USDT",
+          "buy_asset": "BTC",
+          "min_order_usd": "1"
+        }
+      ]
+    }
+  ],
+  "min_net_product": "1.0020",
+  "max_book_age_ms": 20000,
+  "max_future_skew_ms": 1000,
+  "require_verified_fees": true
+}
