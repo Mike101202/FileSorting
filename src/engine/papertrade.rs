@@ -110,6 +110,32 @@ impl PaperTradeScoreboard {
         &self.attempts
     }
 
+    /// Register both venues as soon as an Explorer opportunity triggers PaperTrade.
+    /// This keeps the pair visible even when a bounce request fails or returns no usable book.
+    pub fn register_pair(&mut self, pair: PairKey, venue: impl Into<String>) {
+        let venue = venue.into();
+        let key = format!("{}:{}:{}", pair.base, pair.quote, venue);
+        self.rows.entry(key).or_insert_with(|| BounceScoreRow {
+            pair,
+            venue,
+            points: 0,
+            bounce1_points: 0,
+            bounce2_points: 0,
+            bounce1_positive_points: 0,
+            bounce1_negative_points: 0,
+            bounce2_positive_points: 0,
+            bounce2_negative_points: 0,
+            bounce1_readings: 0,
+            bounce2_readings: 0,
+            bounce1_average_ms: 0,
+            bounce2_average_ms: 0,
+            bounce1_average_gap_pct: Decimal::ZERO,
+            bounce2_average_gap_pct: Decimal::ZERO,
+            bounce1_total_ms: 0,
+            bounce2_total_ms: 0,
+        });
+    }
+
     /// Record every exchange-leg attempt, including failures and timeouts.
     /// Successful attempts are retained here as well as in the scored records,
     /// so the attempt totals can be reconciled with the scored reading totals.
@@ -318,6 +344,20 @@ mod tests {
         }
     }
     fn d(value: &str) -> Decimal { value.parse().unwrap() }
+
+    #[test]
+    fn opportunity_registration_creates_zero_score_rows_before_bounce_results() {
+        let mut board = PaperTradeScoreboard::default();
+        board.register_pair(pair(), "kucoin");
+        board.register_pair(pair(), "toobit");
+        let rows = board.rows();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.points == 0));
+        assert!(rows.iter().all(|row| row.bounce1_readings == 0 && row.bounce2_readings == 0));
+        // Re-registering the same opportunity route must not reset accumulated scores.
+        board.register_pair(pair(), "kucoin");
+        assert_eq!(board.rows().len(), 2);
+    }
 
     #[test]
     fn failed_exchange_leg_attempts_are_retained_without_scoring() {
