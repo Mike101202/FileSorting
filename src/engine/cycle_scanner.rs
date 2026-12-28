@@ -32,6 +32,7 @@ pub struct CycleConfig {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CycleScannerConfig {
+    #[serde(default)]
     pub cycles: Vec<CycleConfig>,
     pub min_net_product: Decimal,
     pub max_book_age_ms: i64,
@@ -414,11 +415,28 @@ impl CycleScoreboard {
         });
         row.record(outcome, cfg.max_history_per_cycle, cfg.max_book_age_ms);
     }
+    /// Evaluate only explicitly configured cycles. Kept for deterministic
+    /// fixtures and targeted diagnostics; production discovery uses scan_discovered.
     pub fn evaluate_all(
         &mut self, cfg: &CycleScannerConfig, books: &[Book],
         fees: &BTreeMap<String, VenueFee>, usd_prices: &BTreeMap<String, Decimal>, now_ms: i64,
     ) -> Vec<CycleOutcome> {
         let outcomes: Vec<_> = cfg.cycles.iter()
+            .map(|cycle| evaluate_cycle(cycle, books, fees, usd_prices, cfg, now_ms))
+            .collect();
+        for outcome in &outcomes { self.record(outcome, cfg); }
+        outcomes
+    }
+
+    /// Discover and evaluate every eligible three-venue cycle from the current
+    /// live book set. Configured example cycles are deliberately not consulted.
+    pub fn scan_discovered(
+        &mut self, cfg: &CycleScannerConfig, books: &[Book],
+        fees: &BTreeMap<String, VenueFee>, usd_prices: &BTreeMap<String, Decimal>,
+        now_ms: i64, max_cycles: usize,
+    ) -> Vec<CycleOutcome> {
+        let candidates = generate_cycles(books, fees, cfg, now_ms, max_cycles);
+        let outcomes: Vec<_> = candidates.iter()
             .map(|cycle| evaluate_cycle(cycle, books, fees, usd_prices, cfg, now_ms))
             .collect();
         for outcome in &outcomes { self.record(outcome, cfg); }
@@ -432,6 +450,8 @@ impl CycleScoreboard {
 pub fn generate_cycles(
     books: &[Book],
     fees: &BTreeMap<String, VenueFee>,
+    cfg: &CycleScannerConfig,
+    now_ms: i64,
     max_cycles: usize,
 ) -> Vec<CycleConfig> {
     #[derive(Clone)]
@@ -439,14 +459,18 @@ pub fn generate_cycles(
     let mut edges = Vec::new();
     let mut assets = BTreeSet::new();
     for book in books {
-        if book.health != BookHealth::Online || book.bids.is_empty() || book.asks.is_empty() { continue; }
-        if fees.get(&book.market.venue).and_then(VenueFee::verified_taker).is_none() { continue; }
+        if book.validate(cfg.max_book_age_ms, now_ms).is_err() { continue; }
+        let Some(fee) = fees.get(&book.market.venue).and_then(|v| v.taker.as_ref()) else { continue; };
+        if cfg.require_verified_fees && !fee.verified { continue; }
+        if fee.rate < Decimal::ZERO || fee.rate >= Decimal::ONE { continue; }
         let (base, quote) = (book.market.base.clone(), book.market.quote.clone());
         assets.insert(base.clone()); assets.insert(quote.clone());
         edges.push(Edge { venue: book.market.venue.clone(), from: base.clone(), to: quote.clone() });
         edges.push(Edge { venue: book.market.venue.clone(), from: quote, to: base });
     }
     let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    if max_cycles == 0 { return out; }
     for start in &assets {
         for first in edges.iter().filter(|e| &e.from == start) {
             for second in edges.iter().filter(|e| e.from == first.to && e.venue != first.venue && e.to != *start) {
@@ -454,6 +478,22 @@ pub fn generate_cycles(
                     && e.venue != first.venue && e.venue != second.venue)
                 {
                     if out.len() >= max_cycles { return out; }
+                    // Canonicalize rotations so the same directed cycle is not
+                    // scored three times with a different starting asset.
+                    let signature = format!("{}|{}|{}|{}|{}|{}",
+                        first.from, first.to, second.to,
+                        first.venue.to_ascii_lowercase(),
+                        second.venue.to_ascii_lowercase(),
+                        third.venue.to_ascii_lowercase());
+                    let rotations = [
+                        signature.clone(),
+                        format!("{}|{}|{}|{}|{}|{}", first.to, second.to, first.from,
+                            second.venue.to_ascii_lowercase(), third.venue.to_ascii_lowercase(), first.venue.to_ascii_lowercase()),
+                        format!("{}|{}|{}|{}|{}|{}", second.to, first.from, first.to,
+                            third.venue.to_ascii_lowercase(), first.venue.to_ascii_lowercase(), second.venue.to_ascii_lowercase()),
+                    ];
+                    if rotations.iter().any(|key| seen.contains(key)) { continue; }
+                    seen.insert(signature);
                     let cycle = CycleConfig {
                         name: format!("{}-{}-{}:{}->{}->{}", start, first.to, second.to,
                             first.venue, second.venue, third.venue),
@@ -509,10 +549,7 @@ mod tests {
             include_str!("../../config/three_way_cycles.json")
         ).unwrap();
         cfg.validate().unwrap();
-        assert_eq!(cfg.cycles.len(), 1);
-        assert_eq!(cfg.cycles[0].legs[0].venue, "gate");
-        assert_eq!(cfg.cycles[0].legs[1].venue, "kucoin");
-        assert_eq!(cfg.cycles[0].legs[2].venue, "toobit");
+        assert!(cfg.cycles.is_empty(), "production config must not pin the example route");
         assert_eq!(cfg.min_net_product, d("1.0020"));
         assert_eq!(cfg.max_future_skew_ms, 1_000);
         assert!(cfg.require_verified_fees);
@@ -592,8 +629,12 @@ mod tests {
             mk_book("kucoin","LTC/USDT","LTC","USDT","100","101",10_000),
             mk_book("toobit","BTC/USDT","BTC","USDT","50000","50100",10_000),
         ];
-        let generated = generate_cycles(&books, &fees(), 100);
+        let generated = generate_cycles(&books, &fees(), &config(), 10_000, 100);
         assert!(generated.iter().any(|c| validate_cycle(c).is_ok()
             && c.legs.iter().map(|l| l.venue.as_str()).collect::<BTreeSet<_>>().len() == 3));
+        let mut board = CycleScoreboard::default();
+        let outcomes = board.scan_discovered(&config(), &books, &fees(),
+            &BTreeMap::new(), 10_000, 100);
+        assert!(!outcomes.is_empty(), "scanner must discover the example from books without a configured route");
     }
 }
