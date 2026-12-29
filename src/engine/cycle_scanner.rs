@@ -524,7 +524,7 @@ mod tests {
     fn config() -> CycleScannerConfig {
         CycleScannerConfig { cycles: vec![cycle()], min_net_product: d("1.0020"),
             max_book_age_ms: 20_000, max_future_skew_ms: 1_000,
-            max_history_per_cycle: 2_000, require_verified_fees: true }
+            max_history_per_cycle: 2_000, require_verified_fees: true, step_lengths: vec![2,3,4,5] }
     }
 
     #[test]
