@@ -383,7 +383,8 @@ async fn consume(app:App)->Result<()>{
    }
   }
   let books:Vec<Book>=r.three_way_books.values().cloned().collect();
-  let outcomes=r.three_way_scoreboard.scan_discovered(&r.three_way_config,&books,&market_fees,&BTreeMap::new(),now,5_000);
+  let three_way_config=r.three_way_config.clone();
+  let outcomes=r.three_way_scoreboard.scan_discovered(&three_way_config,&books,&market_fees,&BTreeMap::new(),now,5_000);
   r.three_way_latest=outcomes.into_iter().filter(|o|o.evaluation_valid).collect();
   if let Err(error)=r.three_way_scoreboard.save_atomic(&r.three_way_scoreboard_path){eprintln!("Could not persist three-way scoreboard: {error}");}
  }
