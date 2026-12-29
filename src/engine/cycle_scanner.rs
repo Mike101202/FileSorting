@@ -461,7 +461,7 @@ pub fn generate_cycles(
     let mut edges = Vec::new();
     let mut assets = BTreeSet::new();
     for book in books {
-        if book.validate(cfg.max_book_age_ms, now_ms).is_err() { continue; }
+        if book_is_valid(book, now_ms, cfg).is_err() { continue; }
         let market_fee_key = format!("{}|{}", book.market.venue.to_ascii_lowercase(), book.market.native_symbol);
         let fee = fees.get(&market_fee_key).or_else(|| fees.get(&book.market.venue))
             .and_then(|v| v.taker.as_ref());
@@ -603,7 +603,9 @@ mod tests {
             mk_book("venue_b","ASSET_B/ASSET_C","ASSET_B","ASSET_C","100","101",10_000),
             mk_book("venue_c","ASSET_A/ASSET_C","ASSET_A","ASSET_C","50000","50100",10_000),
         ];
-        let result = evaluate_cycle(&cycle(), &books, &fees(), &BTreeMap::new(), &config(), 10_000);
+        let mut cfg = config();
+        cfg.max_book_age_ms = 5_000;
+        let result = evaluate_cycle(&cycle(), &books, &fees(), &BTreeMap::new(), &cfg, 10_000);
         assert!(!result.evaluation_valid);
     }
 
