@@ -58,28 +58,22 @@ impl CycleScannerConfig {
 }
 
 pub fn validate_cycle(cycle: &CycleConfig) -> Result<(), String> {
-    if cycle.legs.len() != 3 {
-        return Err(format!("{}: expected exactly three legs", cycle.name));
+    if !(2..=5).contains(&cycle.legs.len()) {
+        return Err(format!("{}: cycle must contain 2 to 5 legs", cycle.name));
     }
-    let mut venues = BTreeSet::new();
     for leg in &cycle.legs {
-        if leg.venue.trim().is_empty()
-            || leg.sell_asset.trim().is_empty()
+        if leg.venue.trim().is_empty() || leg.sell_asset.trim().is_empty()
             || leg.buy_asset.trim().is_empty()
             || leg.sell_asset.eq_ignore_ascii_case(&leg.buy_asset)
-            || leg.min_order_usd < Decimal::ZERO
-        {
+            || leg.min_order_usd < Decimal::ZERO {
             return Err(format!("{}: invalid leg configuration", cycle.name));
         }
-        if !venues.insert(leg.venue.to_ascii_lowercase()) {
-            return Err(format!("{}: each leg must use a distinct venue", cycle.name));
-        }
     }
-    if !cycle.legs[0].buy_asset.eq_ignore_ascii_case(&cycle.legs[1].sell_asset)
-        || !cycle.legs[1].buy_asset.eq_ignore_ascii_case(&cycle.legs[2].sell_asset)
-        || !cycle.legs[2].buy_asset.eq_ignore_ascii_case(&cycle.legs[0].sell_asset)
-    {
-        return Err(format!("{}: asset chain does not close", cycle.name));
+    for index in 0..cycle.legs.len() {
+        let next=(index+1)%cycle.legs.len();
+        if !cycle.legs[index].buy_asset.eq_ignore_ascii_case(&cycle.legs[next].sell_asset) {
+            return Err(format!("{}: asset chain does not close", cycle.name));
+        }
     }
     Ok(())
 }
@@ -230,7 +224,7 @@ pub fn evaluate_cycle(
     now_ms: i64,
 ) -> CycleOutcome {
     let invalid = validate_cycle(cycle).err();
-    let mut results = Vec::with_capacity(3);
+    let mut results = Vec::with_capacity(cycle.legs.len());
     let mut failure = invalid;
     if failure.is_none() {
         for leg in &cycle.legs {
@@ -241,7 +235,7 @@ pub fn evaluate_cycle(
         }
     }
 
-    if failure.is_some() || results.len() != 3 {
+    if failure.is_some() || results.len() != cycle.legs.len() {
         return CycleOutcome {
             cycle_id: cycle.name.clone(), evaluated_at_ms: now_ms,
             gross_product: Decimal::ZERO, net_product: Decimal::ZERO,
@@ -269,7 +263,7 @@ pub fn evaluate_cycle(
     }
 
     let mut running = max_start;
-    let mut inventory = Vec::with_capacity(3);
+    let mut inventory = Vec::with_capacity(results.len());
     let mut all_minimums_met = max_start > Decimal::ZERO;
     for leg in &mut results {
         leg.input_amount = running;
@@ -446,80 +440,52 @@ impl CycleScoreboard {
     }
 }
 
-/// Discover directed three-asset cycles from the actual supplied spot books.
-/// Each generated cycle uses three distinct venues; direct sells use bids and
-/// reverse sells use asks. Search is bounded by max_cycles.
+/// Discover closed directed cycles of two through five legs from live spot books.
+/// Exchanges may repeat; the complete cycle is evaluated as one compounded return.
 pub fn generate_cycles(
-    books: &[Book],
-    fees: &BTreeMap<String, VenueFee>,
-    cfg: &CycleScannerConfig,
-    now_ms: i64,
-    max_cycles: usize,
+    books: &[Book], fees: &BTreeMap<String, VenueFee>, cfg: &CycleScannerConfig,
+    now_ms: i64, max_cycles: usize,
 ) -> Vec<CycleConfig> {
     #[derive(Clone)]
-    struct Edge { venue: String, from: String, to: String }
-    let mut edges = Vec::new();
-    let mut assets = BTreeSet::new();
+    struct Edge { venue:String, symbol:String, from:String, to:String }
+    let mut outgoing=BTreeMap::<String,Vec<Edge>>::new();
     for book in books {
-        if book_is_valid(book, now_ms, cfg).is_err() { continue; }
-        let market_fee_key = format!("{}|{}", book.market.venue.to_ascii_lowercase(), book.market.native_symbol);
-        let fee = fees.get(&market_fee_key).or_else(|| fees.get(&book.market.venue))
-            .and_then(|v| v.taker.as_ref());
-        let Some(fee) = fee else { continue; };
-        if cfg.require_verified_fees && !fee.verified { continue; }
-        if fee.rate < Decimal::ZERO || fee.rate >= Decimal::ONE { continue; }
-        let (base, quote) = (book.market.base.clone(), book.market.quote.clone());
-        assets.insert(base.clone()); assets.insert(quote.clone());
-        edges.push(Edge { venue: book.market.venue.clone(), from: base.clone(), to: quote.clone() });
-        edges.push(Edge { venue: book.market.venue.clone(), from: quote, to: base });
+        if book_is_valid(book,now_ms,cfg).is_err(){continue;}
+        let key=format!("{}|{}",book.market.venue.to_ascii_lowercase(),book.market.native_symbol);
+        let fee=fees.get(&key).or_else(||fees.get(&book.market.venue)).and_then(|v|v.taker.as_ref());
+        let Some(fee)=fee else{continue};
+        if (cfg.require_verified_fees&&!fee.verified)||fee.rate<Decimal::ZERO||fee.rate>=Decimal::ONE{continue;}
+        let (base,quote)=(book.market.base.clone(),book.market.quote.clone());
+        outgoing.entry(base.clone()).or_default().push(Edge{venue:book.market.venue.clone(),symbol:book.market.native_symbol.clone(),from:base.clone(),to:quote.clone()});
+        outgoing.entry(quote.clone()).or_default().push(Edge{venue:book.market.venue.clone(),symbol:book.market.native_symbol.clone(),from:quote,to:base});
     }
-    let mut outgoing = BTreeMap::<String, Vec<Edge>>::new();
-    for edge in edges {
-        outgoing.entry(edge.from.clone()).or_default().push(edge);
-    }
-    let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
-    if max_cycles == 0 { return out; }
-    for start in &assets {
-        for first in outgoing.get(start).into_iter().flatten() {
-            for second in outgoing.get(&first.to).into_iter().flatten()
-                .filter(|e| e.venue != first.venue && e.to != *start)
-            {
-                for third in outgoing.get(&second.to).into_iter().flatten().filter(|e|
-                    e.to == *start && e.venue != first.venue && e.venue != second.venue)
-                {
-                    // Canonicalize rotations so the same directed cycle is not
-                    // scored three times with a different starting asset.
-                    let signature = format!("{}|{}|{}|{}|{}|{}",
-                        first.from, first.to, second.to,
-                        first.venue.to_ascii_lowercase(),
-                        second.venue.to_ascii_lowercase(),
-                        third.venue.to_ascii_lowercase());
-                    let rotations = [
-                        signature.clone(),
-                        format!("{}|{}|{}|{}|{}|{}", first.to, second.to, first.from,
-                            second.venue.to_ascii_lowercase(), third.venue.to_ascii_lowercase(), first.venue.to_ascii_lowercase()),
-                        format!("{}|{}|{}|{}|{}|{}", second.to, first.from, first.to,
-                            third.venue.to_ascii_lowercase(), first.venue.to_ascii_lowercase(), second.venue.to_ascii_lowercase()),
-                    ];
-                    if rotations.iter().any(|key| seen.contains(key)) { continue; }
-                    if out.len() >= max_cycles { return out; }
-                    seen.insert(signature);
-                    for rotation in rotations.iter().skip(1) { seen.insert(rotation.clone()); }
-                    let cycle = CycleConfig {
-                        name: format!("{}-{}-{}:{}->{}->{}", start, first.to, second.to,
-                            first.venue, second.venue, third.venue),
-                        legs: vec![
-                            CycleLegConfig { venue: first.venue.clone(), sell_asset: first.from.clone(), buy_asset: first.to.clone(), min_order_usd: Decimal::ZERO },
-                            CycleLegConfig { venue: second.venue.clone(), sell_asset: second.from.clone(), buy_asset: second.to.clone(), min_order_usd: Decimal::ZERO },
-                            CycleLegConfig { venue: third.venue.clone(), sell_asset: third.from.clone(), buy_asset: third.to.clone(), min_order_usd: Decimal::ZERO },
-                        ],
-                    };
-                    if validate_cycle(&cycle).is_ok() { out.push(cycle); }
-                }
-            }
+    for edges in outgoing.values_mut(){edges.sort_by(|a,b|(&a.venue,&a.symbol,&a.to).cmp(&(&b.venue,&b.symbol,&b.to)));}
+    fn walk(start:&str,current:&str,outgoing:&BTreeMap<String,Vec<Edge>>,path:&mut Vec<Edge>,
+        used:&mut BTreeSet<(String,String)>,seen:&mut BTreeSet<String>,out:&mut Vec<CycleConfig>,limit:usize){
+        if out.len()>=limit{return;}
+        if current==start&&path.len()>=2{
+            let legs:Vec<CycleLegConfig>=path.iter().map(|e|CycleLegConfig{venue:e.venue.clone(),sell_asset:e.from.clone(),buy_asset:e.to.clone(),min_order_usd:Decimal::ZERO}).collect();
+            let rotations:Vec<String>=(0..legs.len()).map(|i|(0..legs.len()).map(|j|{
+                let l=&legs[(i+j)%legs.len()];format!("{}:{}>{}",l.venue.to_ascii_lowercase(),l.sell_asset,l.buy_asset)
+            }).collect::<Vec<_>>().join("|")).collect();
+            let signature=rotations.iter().min().cloned().unwrap_or_default();
+            if seen.insert(signature.clone()){out.push(CycleConfig{name:signature,legs});}
+            return;
         }
+        if path.len()>=5{return;}
+        if let Some(edges)=outgoing.get(current){for edge in edges{
+            if out.len()>=limit{break;}
+            let market=(edge.venue.to_ascii_lowercase(),edge.symbol.to_ascii_lowercase());
+            if used.contains(&market){continue;}
+            if edge.to!=start&&path.iter().any(|p|p.from==edge.to){continue;}
+            path.push(edge.clone());used.insert(market.clone());
+            walk(start,&edge.to,outgoing,path,used,seen,out,limit);
+            used.remove(&market);path.pop();
+        }}
     }
+    let mut out=Vec::new();if max_cycles==0{return out;}
+    let mut seen=BTreeSet::new();
+    for start in outgoing.keys(){walk(start,start,&outgoing,&mut Vec::new(),&mut BTreeSet::new(),&mut seen,&mut out,max_cycles);if out.len()>=max_cycles{break;}}
     out
 }
 
