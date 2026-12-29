@@ -473,14 +473,20 @@ pub fn generate_cycles(
         edges.push(Edge { venue: book.market.venue.clone(), from: base.clone(), to: quote.clone() });
         edges.push(Edge { venue: book.market.venue.clone(), from: quote, to: base });
     }
+    let mut outgoing = BTreeMap::<String, Vec<Edge>>::new();
+    for edge in edges {
+        outgoing.entry(edge.from.clone()).or_default().push(edge);
+    }
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     if max_cycles == 0 { return out; }
     for start in &assets {
-        for first in edges.iter().filter(|e| &e.from == start) {
-            for second in edges.iter().filter(|e| e.from == first.to && e.venue != first.venue && e.to != *start) {
-                for third in edges.iter().filter(|e| e.from == second.to && e.to == *start
-                    && e.venue != first.venue && e.venue != second.venue)
+        for first in outgoing.get(start).into_iter().flatten() {
+            for second in outgoing.get(&first.to).into_iter().flatten()
+                .filter(|e| e.venue != first.venue && e.to != *start)
+            {
+                for third in outgoing.get(&second.to).into_iter().flatten().filter(|e|
+                    e.to == *start && e.venue != first.venue && e.venue != second.venue)
                 {
                     // Canonicalize rotations so the same directed cycle is not
                     // scored three times with a different starting asset.
