@@ -477,7 +477,6 @@ pub fn generate_cycles(
                 for third in edges.iter().filter(|e| e.from == second.to && e.to == *start
                     && e.venue != first.venue && e.venue != second.venue)
                 {
-                    if out.len() >= max_cycles { return out; }
                     // Canonicalize rotations so the same directed cycle is not
                     // scored three times with a different starting asset.
                     let signature = format!("{}|{}|{}|{}|{}|{}",
@@ -493,7 +492,9 @@ pub fn generate_cycles(
                             third.venue.to_ascii_lowercase(), first.venue.to_ascii_lowercase(), second.venue.to_ascii_lowercase()),
                     ];
                     if rotations.iter().any(|key| seen.contains(key)) { continue; }
+                    if out.len() >= max_cycles { return out; }
                     seen.insert(signature);
+                    for rotation in rotations.iter().skip(1) { seen.insert(rotation.clone()); }
                     let cycle = CycleConfig {
                         name: format!("{}-{}-{}:{}->{}->{}", start, first.to, second.to,
                             first.venue, second.venue, third.venue),
@@ -563,15 +564,20 @@ mod tests {
     }
 
     #[test]
-    fn inverse_last_leg_uses_btc_usdt_ask() {
+    fn inverse_last_leg_uses_the_ask_side_for_quote_to_base_conversion() {
         let books = vec![
-            mk_book("venue_a","ASSET_A/ASSET_B","ASSET_A","ASSET_B","20","21",10_000),
-            mk_book("venue_b","ASSET_B/ASSET_C","ASSET_B","ASSET_C","100","101",10_000),
-            mk_book("venue_c","ASSET_A/ASSET_C","ASSET_A","ASSET_C","50_000","50_100",10_000),
+            mk_book("venue_a","COIN_X/COIN_Y","COIN_X","COIN_Y","20","21",10_000),
+            mk_book("venue_b","COIN_Y/COIN_Z","COIN_Y","COIN_Z","100","101",10_000),
+            mk_book("venue_c","COIN_X/COIN_Z","COIN_X","COIN_Z","50_000","50_100",10_000),
         ];
+        let generic_cycle = CycleConfig { name: "COIN_X-COIN_Y-COIN_Z".into(), legs: vec![
+            CycleLegConfig { venue: "venue_a".into(), sell_asset: "COIN_X".into(), buy_asset: "COIN_Y".into(), min_order_usd: Decimal::ZERO },
+            CycleLegConfig { venue: "venue_b".into(), sell_asset: "COIN_Y".into(), buy_asset: "COIN_Z".into(), min_order_usd: Decimal::ZERO },
+            CycleLegConfig { venue: "venue_c".into(), sell_asset: "COIN_Z".into(), buy_asset: "COIN_X".into(), min_order_usd: Decimal::ZERO },
+        ]};
         let mut cfg = config();
         cfg.min_net_product = Decimal::ZERO;
-        let result = evaluate_cycle(&cycle(), &books, &fees(), &BTreeMap::from([
+        let result = evaluate_cycle(&generic_cycle, &books, &fees(), &BTreeMap::from([
             ("ASSET_A".into(), d("50000")), ("ASSET_B".into(), d("100")), ("ASSET_C".into(), d("1"))
         ]), &cfg, 10_000);
         assert!(result.evaluation_valid);
@@ -623,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn automatic_generator_only_emits_three_distinct_venue_cycles() {
+    fn automatic_generator_discovers_cycles_from_unconfigured_market_graphs() {
         let books = vec![
             mk_book("venue_a","ASSET_A/ASSET_B","ASSET_A","ASSET_B","20","21",10_000),
             mk_book("venue_b","ASSET_B/ASSET_C","ASSET_B","ASSET_C","100","101",10_000),
@@ -635,6 +641,6 @@ mod tests {
         let mut board = CycleScoreboard::default();
         let outcomes = board.scan_discovered(&config(), &books, &fees(),
             &BTreeMap::new(), 10_000, 100);
-        assert!(!outcomes.is_empty(), "scanner must discover the example from books without a configured route");
+        assert!(!outcomes.is_empty(), "scanner must discover a closed route from supplied books without a configured route");
     }
 }
