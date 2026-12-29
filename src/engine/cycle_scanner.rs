@@ -165,16 +165,6 @@ fn evaluate_leg(
     cfg: &CycleScannerConfig,
     now_ms: i64,
 ) -> Result<CycleLegResult, String> {
-    let fee_record = fees.get(&leg.venue)
-        .and_then(|venue_fee| venue_fee.taker.as_ref())
-        .filter(|fee| !cfg.require_verified_fees || fee.verified)
-        .ok_or_else(|| format!("{}: no acceptable taker fee", leg.venue))?;
-    let fee = fee_record.rate;
-    let fee_verified = fee_record.verified;
-    if fee < Decimal::ZERO || fee >= Decimal::ONE {
-        return Err(format!("{}: invalid taker fee rate {}", leg.venue, fee));
-    }
-
     let direct = books.iter().find(|b| {
         b.market.venue.eq_ignore_ascii_case(&leg.venue)
             && b.market.base.eq_ignore_ascii_case(&leg.sell_asset)
@@ -189,6 +179,18 @@ fn evaluate_leg(
         else if let Some(b) = inverse { (b, true) }
         else { return Err(format!("{}: market {}/{} not found", leg.venue, leg.sell_asset, leg.buy_asset)); };
 
+    // Prefer the exact venue/native-symbol fee. Venue-wide fallback remains
+    // available for callers that only have a verified venue schedule.
+    let market_fee_key = format!("{}|{}", book.market.venue.to_ascii_lowercase(), book.market.native_symbol);
+    let fee_record = fees.get(&market_fee_key).or_else(|| fees.get(&leg.venue))
+        .and_then(|venue_fee| venue_fee.taker.as_ref())
+        .filter(|fee| !cfg.require_verified_fees || fee.verified)
+        .ok_or_else(|| format!("{} {}: no acceptable taker fee", leg.venue, book.market.native_symbol))?;
+    let fee = fee_record.rate;
+    let fee_verified = fee_record.verified;
+    if fee < Decimal::ZERO || fee >= Decimal::ONE {
+        return Err(format!("{}: invalid taker fee rate {}", leg.venue, fee));
+    }
     book_is_valid(book, now_ms, cfg)?;
     let (rate, capacity) = if !inverse_side {
         (book.bids[0].price, book.bids[0].amount)
@@ -460,7 +462,10 @@ pub fn generate_cycles(
     let mut assets = BTreeSet::new();
     for book in books {
         if book.validate(cfg.max_book_age_ms, now_ms).is_err() { continue; }
-        let Some(fee) = fees.get(&book.market.venue).and_then(|v| v.taker.as_ref()) else { continue; };
+        let market_fee_key = format!("{}|{}", book.market.venue.to_ascii_lowercase(), book.market.native_symbol);
+        let fee = fees.get(&market_fee_key).or_else(|| fees.get(&book.market.venue))
+            .and_then(|v| v.taker.as_ref());
+        let Some(fee) = fee else { continue; };
         if cfg.require_verified_fees && !fee.verified { continue; }
         if fee.rate < Decimal::ZERO || fee.rate >= Decimal::ONE { continue; }
         let (base, quote) = (book.market.base.clone(), book.market.quote.clone());
