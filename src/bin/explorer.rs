@@ -159,6 +159,7 @@ async fn set_max_book_age(State(a):State<App>,Json(c):Json<MaxBookAgeConfig>)->S
   .and_then(|_|std::fs::rename(&tmp,&config_path));
  if let Err(error)=saved{eprintln!("Could not save live Explorer maximum book age: {error}");let _=std::fs::remove_file(&tmp);return StatusCode::INTERNAL_SERVER_ERROR}
  r.max_book_age_ms=c.max_book_age_ms;
+ r.three_way_config.max_book_age_ms=c.max_book_age_ms;
  r.explorer.set_max_book_age_ms(c.max_book_age_ms);
  let now=chrono::Utc::now().timestamp_millis();
  r.latest_books.retain(|_,o|now.saturating_sub(o.received_at_ms)<=c.max_book_age_ms);
@@ -368,7 +369,8 @@ async fn consume(app:App)->Result<()>{
  r.three_way_books.insert((venue.clone(),b.market.native_symbol.clone()),cycle_book);
  if now.saturating_sub(r.last_three_way_scan_ms)>=250 {
   r.last_three_way_scan_ms=now;
-  r.three_way_books.retain(|_,book|now.saturating_sub(book.received_at_ms)<=r.three_way_config.max_book_age_ms);
+  let three_way_max_age_ms=r.three_way_config.max_book_age_ms;
+  r.three_way_books.retain(|_,book|now.saturating_sub(book.received_at_ms)<=three_way_max_age_ms);
   let mut market_fees=BTreeMap::<String,VenueFee>::new();
   for book in r.three_way_books.values(){
    if let Some(policy)=r.three_way_fees.resolve_taker(&book.market.venue,&book.market.native_symbol,now,None){
@@ -481,7 +483,8 @@ async fn consume(app:App)->Result<()>{
  let poll_interval_path=setup_dir.join("explorer_poll_interval_ms.json");
  let poll_interval_ms=std::fs::read_to_string(&poll_interval_path).ok().and_then(|v|v.trim().parse::<u64>().ok()).filter(|v|(100..=1_500).contains(v)).unwrap_or(1_000);
  let three_way_config_path=PathBuf::from("config/three_way_cycles.json");
- let three_way_config=if three_way_config_path.is_file(){serde_json::from_slice::<CycleScannerConfig>(&std::fs::read(&three_way_config_path)?).context("parse three-way scanner configuration")?}else{anyhow::bail!("{} is required",three_way_config_path.display())};
+ let mut three_way_config=if three_way_config_path.is_file(){serde_json::from_slice::<CycleScannerConfig>(&std::fs::read(&three_way_config_path)?).context("parse three-way scanner configuration")?}else{anyhow::bail!("{} is required",three_way_config_path.display())};
+ three_way_config.max_book_age_ms=max_book_age_ms;
  three_way_config.validate().map_err(anyhow::Error::msg)?;
  let fee_registry_path=PathBuf::from("config/fees.json");
  let three_way_fees=if fee_registry_path.is_file(){FeeRegistry::load(&fee_registry_path)?}else{FeeRegistry::default()};
