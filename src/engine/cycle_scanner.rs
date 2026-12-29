@@ -467,7 +467,7 @@ pub fn generate_cycles(
     }
     for edges in outgoing.values_mut(){edges.sort_by(|a,b|(&a.venue,&a.symbol,&a.to).cmp(&(&b.venue,&b.symbol,&b.to)));}
     fn walk(start:&str,current:&str,outgoing:&BTreeMap<String,Vec<Edge>>,path:&mut Vec<Edge>,
-        used:&mut BTreeSet<(String,String)>,seen:&mut BTreeSet<String>,out:&mut Vec<CycleConfig>,limit:usize){
+        used:&mut BTreeSet<(String,String)>,seen:&mut BTreeSet<String>,out:&mut Vec<CycleConfig>,limit:usize,step_lengths:&[usize]){
         if out.len()>=limit{return;}
         if current==start&&path.len()>=2{
             let legs:Vec<CycleLegConfig>=path.iter().map(|e|CycleLegConfig{venue:e.venue.clone(),sell_asset:e.from.clone(),buy_asset:e.to.clone(),min_order_usd:Decimal::ZERO}).collect();
@@ -475,7 +475,7 @@ pub fn generate_cycles(
                 let l=&legs[(i+j)%legs.len()];format!("{}:{}>{}",l.venue.to_ascii_lowercase(),l.sell_asset,l.buy_asset)
             }).collect::<Vec<_>>().join("|")).collect();
             let signature=rotations.iter().min().cloned().unwrap_or_default();
-            if cfg.step_lengths.contains(&legs.len()) && seen.insert(signature.clone()){out.push(CycleConfig{name:signature,legs});}
+            if step_lengths.contains(&legs.len()) && seen.insert(signature.clone()){out.push(CycleConfig{name:signature,legs});}
             return;
         }
         if path.len()>=5{return;}
@@ -485,13 +485,13 @@ pub fn generate_cycles(
             if used.contains(&market){continue;}
             if edge.to!=start&&path.iter().any(|p|p.from==edge.to){continue;}
             path.push(edge.clone());used.insert(market.clone());
-            walk(start,&edge.to,outgoing,path,used,seen,out,limit);
+            walk(start,&edge.to,outgoing,path,used,seen,out,limit,step_lengths);
             used.remove(&market);path.pop();
         }}
     }
     let mut out=Vec::new();if max_cycles==0{return out;}
     let mut seen=BTreeSet::new();
-    for start in outgoing.keys(){walk(start,start,&outgoing,&mut Vec::new(),&mut BTreeSet::new(),&mut seen,&mut out,max_cycles);if out.len()>=max_cycles{break;}}
+    for start in outgoing.keys(){walk(start,start,&outgoing,&mut Vec::new(),&mut BTreeSet::new(),&mut seen,&mut out,max_cycles,&cfg.step_lengths);if out.len()>=max_cycles{break;}}
     out
 }
 
