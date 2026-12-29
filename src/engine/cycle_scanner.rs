@@ -14,6 +14,7 @@ use std::{collections::{BTreeMap, BTreeSet}, fs, io, path::Path};
 fn default_future_skew() -> i64 { 1_000 }
 fn default_history() -> usize { 2_000 }
 fn default_verified() -> bool { true }
+fn default_step_lengths() -> Vec<usize> { vec![3] }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CycleLegConfig {
@@ -42,6 +43,8 @@ pub struct CycleScannerConfig {
     pub max_history_per_cycle: usize,
     #[serde(default = "default_verified")]
     pub require_verified_fees: bool,
+    #[serde(default = "default_step_lengths")]
+    pub step_lengths: Vec<usize>,
 }
 
 impl CycleScannerConfig {
@@ -51,6 +54,9 @@ impl CycleScannerConfig {
         }
         if self.max_book_age_ms < 0 || self.max_future_skew_ms < 0 {
             return Err("book age and future skew limits cannot be negative".into());
+        }
+        if self.step_lengths.is_empty() || self.step_lengths.iter().any(|n| !(2..=5).contains(n)) {
+            return Err("step_lengths must contain one or more values from 2 to 5".into());
         }
         for cycle in &self.cycles { validate_cycle(cycle)?; }
         Ok(())
@@ -469,7 +475,7 @@ pub fn generate_cycles(
                 let l=&legs[(i+j)%legs.len()];format!("{}:{}>{}",l.venue.to_ascii_lowercase(),l.sell_asset,l.buy_asset)
             }).collect::<Vec<_>>().join("|")).collect();
             let signature=rotations.iter().min().cloned().unwrap_or_default();
-            if seen.insert(signature.clone()){out.push(CycleConfig{name:signature,legs});}
+            if cfg.step_lengths.contains(&legs.len()) && seen.insert(signature.clone()){out.push(CycleConfig{name:signature,legs});}
             return;
         }
         if path.len()>=5{return;}
