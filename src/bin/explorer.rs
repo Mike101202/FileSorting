@@ -486,6 +486,58 @@ async fn consume(app:App)->Result<()>{
    }
   }
  }
+
+ // The setup-selected catalogue is preferred. If it is absent or contains no
+ // usable rows, seed the selectors from the verified master spot catalogue so
+ // the Explorer can still be configured and started. Never admit unverified
+ // asset identities through this fallback.
+ if catalogue_markets.is_empty() {
+  let master_path=PathBuf::from("normalized_market_data/markets.jsonl");
+  if master_path.is_file() {
+   let contents=std::fs::read_to_string(&master_path)
+    .with_context(||format!("read fallback market catalogue: {}",master_path.display()))?;
+   for (line_no,line) in contents.lines().enumerate() {
+    if line.trim().is_empty(){continue;}
+    let row:serde_json::Value=serde_json::from_str(line)
+     .with_context(||format!("decode fallback catalogue line {}",line_no+1))?;
+    let kind=row.get("market_type").or_else(||row.get("type"))
+     .and_then(|v|v.as_str()).unwrap_or("spot").to_ascii_lowercase();
+    if kind!="spot" || row.get("tradable").and_then(|v|v.as_bool())!=Some(true){continue;}
+    let native_venue=row.get("exchange").or_else(||row.get("venue"))
+     .and_then(|v|v.as_str()).unwrap_or("").trim().to_ascii_lowercase();
+    let base=row.get("base").or_else(||row.get("base_asset_code")).or_else(||row.get("base_asset"))
+     .and_then(|v|v.as_str()).unwrap_or("");
+    let quote=row.get("quote").or_else(||row.get("quote_asset_code")).or_else(||row.get("quote_asset"))
+     .and_then(|v|v.as_str()).unwrap_or("");
+    if native_venue.is_empty() || base.is_empty() || quote.is_empty(){continue;}
+    let (Some(base_id),Some(quote_id))=
+     (assets.canonical_crypto(&native_venue,base),assets.canonical_crypto(&native_venue,quote))
+     else {continue;};
+    let venue=canonical_venue_id(&native_venue);
+    let (pair,label,reversed)=canonical_pair(&assets,&native_venue,base,quote);
+    available_coins.insert(base_id.to_string(),assets.canonical_label(&native_venue,base).unwrap_or(base).to_string());
+    available_coins.insert(quote_id.to_string(),assets.canonical_label(&native_venue,quote).unwrap_or(quote).to_string());
+    available_venues.insert(venue.clone());
+    available_pairs.insert(pair.clone());
+    pair_labels.insert(pair.clone(),label);
+    let symbol=row.get("native_symbol").or_else(||row.get("exchange_symbol"))
+     .or_else(||row.get("symbol")).or_else(||row.get("market_id"))
+     .and_then(|v|v.as_str()).unwrap_or("").to_string();
+    let native_market=arb14_exchange_sweep::engine::explorer::NativeMarket{
+     symbol,base:base.to_string(),quote:quote.to_string(),reversed
+    };
+    catalogue_markets.insert((pair.clone(),venue.clone()),DiscoveredMarket{
+     pair,venue,native_market,first_seen_ms:chrono::Utc::now().timestamp_millis()
+    });
+   }
+   eprintln!("Explorer selector catalogue fallback: {} verified spot markets, {} venues, {} assets from {}",
+    catalogue_markets.len(),available_venues.len(),available_coins.len(),master_path.display());
+  } else {
+   eprintln!("Explorer selector catalogue unavailable: neither {} nor {} contains usable market rows",
+    catalogue_path.display(),master_path.display());
+  }
+ }
+
  let setup_dir=root.join("setup");
  let config_path=setup_dir.join("explorer_config.json");
  let legacy_coins_path=setup_dir.join("explorer_selected_coins.json");
