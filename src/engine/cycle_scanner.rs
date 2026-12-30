@@ -449,7 +449,7 @@ impl CycleScoreboard {
 /// Discover closed directed cycles of two through five legs from live spot books.
 /// Exchanges may repeat; the complete cycle is evaluated as one compounded return.
 pub fn generate_cycles(
-    books: &[Book], fees: &BTreeMap<String, VenueFee>, cfg: &CycleScannerConfig,
+    books: &[Book], _fees: &BTreeMap<String, VenueFee>, cfg: &CycleScannerConfig,
     now_ms: i64, max_cycles: usize,
 ) -> Vec<CycleConfig> {
     #[derive(Clone)]
@@ -457,10 +457,9 @@ pub fn generate_cycles(
     let mut outgoing=BTreeMap::<String,Vec<Edge>>::new();
     for book in books {
         if book_is_valid(book,now_ms,cfg).is_err(){continue;}
-        let key=format!("{}|{}",book.market.venue.to_ascii_lowercase(),book.market.native_symbol);
-        let fee=fees.get(&key).or_else(||fees.get(&book.market.venue)).and_then(|v|v.taker.as_ref());
-        let Some(fee)=fee else{continue};
-        if (cfg.require_verified_fees&&!fee.verified)||fee.rate<Decimal::ZERO||fee.rate>=Decimal::ONE{continue;}
+        // Candidate discovery is independent of fee availability. The evaluator
+        // marks a route unavailable until every leg has an acceptable fee record;
+        // this lets Explorer test path discovery without inventing zero fees.
         let (base,quote)=(book.market.base.clone(),book.market.quote.clone());
         outgoing.entry(base.clone()).or_default().push(Edge{venue:book.market.venue.clone(),symbol:book.market.native_symbol.clone(),from:base.clone(),to:quote.clone()});
         outgoing.entry(quote.clone()).or_default().push(Edge{venue:book.market.venue.clone(),symbol:book.market.native_symbol.clone(),from:quote,to:base});
