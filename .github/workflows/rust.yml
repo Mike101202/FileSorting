@@ -2,7 +2,7 @@ name: Rust engine
 
 on:
   push:
-    branches: [main, engine-core, architecture-rebuild, consolidated-unified-system, fix/complete-asset-identity-metadata, 3waytest]
+    branches: [main, engine-core, architecture-rebuild, consolidated-unified-system, fix/complete-asset-identity-metadata, explorerMulti]
   pull_request:
   workflow_dispatch:
 
