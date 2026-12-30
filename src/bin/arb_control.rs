@@ -227,28 +227,33 @@ impl Controller {
         let output = Command::new(setup).current_dir(&self.root)
             .env("ARB_DATA_DIR", &self.root).output()
             .context("run market selection builder")?;
-        if !output.status.success() {
-            anyhow::bail!("market selection failed: {}", String::from_utf8_lossy(&output.stderr));
-        }
         let selected = self.root.join("data/setup/selected_markets.jsonl");
-        if !selected.is_file() || fs::metadata(&selected)?.len() == 0 {
-            anyhow::bail!("market selection produced no selected markets");
+        // Explorer is a selector/research service as well as a live scanner.
+        // If the current saved filters produce no verified feed markets, still
+        // launch the service: it can populate selectors from the verified master
+        // catalogue. Do not start a collector with an empty/invalid market file.
+        let selected_ready = output.status.success()
+            && selected.is_file()
+            && fs::metadata(&selected).map(|m| m.len() > 0).unwrap_or(false);
+        if !selected_ready {
+            eprintln!("Explorer-only: selected live-market feed unavailable; starting selector service from verified master catalogue. Setup output: {}", String::from_utf8_lossy(&output.stderr));
         }
         let data_dir = self.root.join("data");
         fs::create_dir_all(&data_dir)?;
         OpenOptions::new().create(true).append(true).open(data_dir.join("live_books.jsonl"))?;
-        let selected_arg = selected.to_string_lossy().to_string();
-        let assets_arg = asset_registry.to_string_lossy().to_string();
         let feed_dir = data_dir.to_string_lossy().to_string();
-        let setup_config: serde_json::Value = serde_json::from_slice(
-            &fs::read(self.root.join("config/setup.json")).context("read saved setup configuration")?
-        ).context("decode saved setup configuration")?;
-        let rest_discovery = if setup_config.get("rest_discovery")
-            .and_then(serde_json::Value::as_bool).unwrap_or(false) { "1" } else { "0" };
-
-        self.collector = Some(spawn_logged(&self.root, "market_collector",
-            &[selected_arg, assets_arg], "market_collector.log",
-            &[("ARB_FEED_DATA_DIR", &feed_dir), ("ARB_ENABLE_REST_DISCOVERY", rest_discovery)])?);
+        if selected_ready {
+            let selected_arg = selected.to_string_lossy().to_string();
+            let assets_arg = asset_registry.to_string_lossy().to_string();
+            let setup_config: serde_json::Value = serde_json::from_slice(
+                &fs::read(self.root.join("config/setup.json")).context("read saved setup configuration")?
+            ).context("decode saved setup configuration")?;
+            let rest_discovery = if setup_config.get("rest_discovery")
+                .and_then(serde_json::Value::as_bool).unwrap_or(false) { "1" } else { "0" };
+            self.collector = Some(spawn_logged(&self.root, "market_collector",
+                &[selected_arg, assets_arg], "market_collector.log",
+                &[("ARB_FEED_DATA_DIR", &feed_dir), ("ARB_ENABLE_REST_DISCOVERY", rest_discovery)])?);
+        }
         match spawn_logged(&self.root, "explorer", &[], "explorer.log",
             &[("ARB_FEED_DATA_DIR", &feed_dir)]) {
             Ok(child) => self.explorer = Some(child),

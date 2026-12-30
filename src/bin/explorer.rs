@@ -459,7 +459,7 @@ async fn consume(app:App)->Result<()>{
  let mut available_coins=BTreeMap::new();
  let mut pair_labels=BTreeMap::new();
  let mut catalogue_markets=BTreeMap::new();
- let catalogue_path=PathBuf::from("data/setup/selected_markets.jsonl");
+ let catalogue_path=root.join("setup/selected_markets.jsonl");
  if catalogue_path.exists(){
   let contents=std::fs::read_to_string(&catalogue_path).with_context(||format!("read {}",catalogue_path.display()))?;
   for (line_no,line) in contents.lines().enumerate(){
@@ -470,12 +470,14 @@ async fn consume(app:App)->Result<()>{
    let quote=row.get("quote").or_else(||row.get("quote_asset_code")).or_else(||row.get("quote_asset")).and_then(|v|v.as_str()).unwrap_or("");
    if !venue.is_empty()&&!base.is_empty()&&!quote.is_empty(){
     let (pair,label,_reversed)=canonical_pair(&assets,&venue,base,quote);
-    if let Some(id)=assets.canonical_crypto(&venue,base){
-     available_coins.insert(id.to_string(),assets.canonical_label(&venue,base).unwrap_or(base).to_string());
-    }
-    if let Some(id)=assets.canonical_crypto(&venue,quote){
-     available_coins.insert(id.to_string(),assets.canonical_label(&venue,quote).unwrap_or(quote).to_string());
-    }
+    // Only admit catalogue rows whose BOTH sides have verified crypto identities.
+    // Otherwise a partially verified row can make catalogue_markets non-empty,
+    // suppress the master-catalogue fallback, and leave the coin selector empty.
+    let (Some(base_id),Some(quote_id)) =
+     (assets.canonical_crypto(&venue,base),assets.canonical_crypto(&venue,quote))
+     else { continue; };
+    available_coins.insert(base_id.to_string(),assets.canonical_label(&venue,base).unwrap_or(base).to_string());
+    available_coins.insert(quote_id.to_string(),assets.canonical_label(&venue,quote).unwrap_or(quote).to_string());
     let venue_id=canonical_venue_id(&venue);
     available_venues.insert(venue_id.clone());
     available_pairs.insert(pair.clone());
