@@ -93,8 +93,8 @@ impl EventJournal {
         let mut eligible_bytes = 0u64;
         loop {
             line.clear();
-            if reader.read_until(b'\\n', &mut line)? == 0 { break; }
-            if line.last() != Some(&b'\\n') || line.len() <= 1 { continue; }
+            if reader.read_until(b'\n', &mut line)? == 0 { break; }
+            if line.last() != Some(&b'\n') || line.len() <= 1 { continue; }
             let recent = serde_json::from_slice::<JournalEvent>(&line)
                 .ok()
                 .is_some_and(|event| event.received_ts_ms >= cutoff_ms);
@@ -107,8 +107,8 @@ impl EventJournal {
         let mut write_pos = 0u64;
         loop {
             line.clear();
-            if reader.read_until(b'\\n', &mut line)? == 0 { break; }
-            if line.last() != Some(&b'\\n') || line.len() <= 1 { continue; }
+            if reader.read_until(b'\n', &mut line)? == 0 { break; }
+            if line.last() != Some(&b'\n') || line.len() <= 1 { continue; }
             let recent = serde_json::from_slice::<JournalEvent>(&line)
                 .ok()
                 .is_some_and(|event| event.received_ts_ms >= cutoff_ms);
@@ -238,7 +238,7 @@ mod tests {
         let events = vec![make_event("old", 100), make_event("middle", 200), make_event("new", 300)];
         let encoded_len = |event: &JournalEvent| {
             let mut bytes = serde_json::to_vec(event).unwrap();
-            bytes.push(b'\\n');
+            bytes.push(b'\n');
             bytes.len() as u64
         };
         let limit = encoded_len(&events[1]) + encoded_len(&events[2]);
