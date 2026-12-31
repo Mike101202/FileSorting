@@ -142,10 +142,10 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
  "awarded_opportunities":r.explorer.awarded_opportunities().iter().cloned().map(|row|display_opportunity(row,&r.pair_labels)).collect::<Vec<_>>(),
  "scoreboard":r.explorer.scoreboard().into_iter().map(|row|display_score(row,&r.pair_labels)).collect::<Vec<_>>(),
  "papertrade_scoreboard":a.papertrade.scoreboard.lock().await.rows().into_iter().map(|mut row|{row.pair=display_pair(&row.pair,&r.pair_labels);row}).collect::<Vec<_>>(),
- "three_way_status":if r.three_way_fees.venues.is_empty(){"no_fee_schedules_loaded"}else{"scanning_verified_market_fees"},
+ "three_way_status":if r.three_way_fees.configured_venue_names().is_empty(){"no_fee_schedules_loaded — config/fees.json has no venue or account schedules"}else{"scanning_verified_market_fees"},
  "three_way_book_count":r.three_way_books.len(),"three_way_outcomes":r.three_way_latest,"three_way_step_lengths":r.three_way_config.step_lengths,
  "three_way_scoreboard":r.three_way_scoreboard.rows.values().cloned().collect::<Vec<_>>(),
- "three_way_fee_venues":r.three_way_fees.venues.keys().collect::<Vec<_>>(),
+ "three_way_fee_venues":r.three_way_fees.configured_venue_names(),
  "papertrade_attempts":papertrade_attempts}))
 }
 async fn set_max_book_age(State(a):State<App>,Json(c):Json<MaxBookAgeConfig>)->StatusCode{
@@ -397,7 +397,7 @@ if r.explorer.is_running(){
   r.three_way_books.retain(|_,book|now.saturating_sub(book.received_at_ms)<=three_way_max_age_ms);
   let mut market_fees=BTreeMap::<String,VenueFee>::new();
   for book in r.three_way_books.values(){
-   if let Some(policy)=r.three_way_fees.resolve_taker(&book.market.venue,&book.market.native_symbol,now,None){
+   if let Some(policy)=r.three_way_fees.resolve_taker_default_account(&book.market.venue,&book.market.native_symbol,now,None){
     if policy.fee_currency.eq_ignore_ascii_case("output") && policy.third_token.is_none()
       && policy.minimum_fee.is_none() && policy.rounding_increment.is_none(){
      market_fees.insert(format!("{}|{}",book.market.venue.to_ascii_lowercase(),book.market.native_symbol),VenueFee{
