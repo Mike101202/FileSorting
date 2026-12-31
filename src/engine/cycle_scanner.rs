@@ -474,7 +474,9 @@ pub fn generate_cycles(
                 let l=&legs[(i+j)%legs.len()];format!("{}:{}>{}",l.venue.to_ascii_lowercase(),l.sell_asset,l.buy_asset)
             }).collect::<Vec<_>>().join("|")).collect();
             let signature=rotations.iter().min().cloned().unwrap_or_default();
-            if step_lengths.contains(&legs.len()) && seen.insert(signature.clone()){out.push(CycleConfig{name:signature,legs});}
+            // Two-leg cross-venue arbitrage is the base case of this same route graph.
+            // It must never be disabled by the optional 3/4/5-leg path-length filter.
+            if (legs.len()==2 || step_lengths.contains(&legs.len())) && seen.insert(signature.clone()){out.push(CycleConfig{name:signature,legs});}
             return;
         }
         if path.len()>=5{return;}
@@ -610,6 +612,49 @@ mod tests {
         let row = board.rows.get("x").unwrap();
         assert_eq!(row.max_profitable_streak, 2);
         assert_eq!(row.total_profitable_ms, 1_000);
+    }
+
+    #[test]
+    fn two_leg_cross_venue_routes_are_always_scanned_with_longer_cycles_enabled() {
+        let books = vec![
+            mk_book("venue_a", "BTC/USDT", "BTC", "USDT", "101", "102", 10_000),
+            mk_book("venue_b", "BTC/USDT", "BTC", "USDT", "99", "100", 10_000),
+        ];
+        let fee = |rate: &str| VenueFee {
+            maker: None,
+            taker: Some(FeeRate { rate: d(rate), verified: true }),
+        };
+        let fees = BTreeMap::from([
+            ("venue_a".to_string(), fee("0.001")),
+            ("venue_b".to_string(), fee("0.001")),
+        ]);
+        let mut cfg = config();
+        cfg.step_lengths = vec![3, 4, 5];
+        cfg.min_net_product = d("1.002");
+
+        let candidates = generate_cycles(&books, &fees, &cfg, 10_000, 100);
+        let two_leg = candidates.iter()
+            .find(|candidate| candidate.legs.len() == 2)
+            .expect("same-market books on two venues must create a two-leg route");
+        assert_eq!(two_leg.legs.iter().map(|leg| leg.venue.as_str()).collect::<BTreeSet<_>>().len(), 2);
+
+        let outcome = evaluate_cycle(two_leg, &books, &fees, &BTreeMap::new(), &cfg, 10_000);
+        assert!(outcome.evaluation_valid, "{:?}", outcome.unavailable_reason);
+        assert!(outcome.profitable, "net product was {}", outcome.net_product);
+        assert_eq!(outcome.legs.len(), 2);
+    }
+
+    #[test]
+    fn matched_two_leg_markets_remain_candidates_without_a_profitable_spread() {
+        let books = vec![
+            mk_book("venue_a", "DOGE/USDT", "DOGE", "USDT", "0.100", "0.101", 10_000),
+            mk_book("venue_b", "DOGEUSDT", "DOGE", "USDT", "0.099", "0.102", 10_000),
+        ];
+        let mut cfg = config();
+        cfg.step_lengths = vec![3, 4, 5];
+        let candidates = generate_cycles(&books, &fees(), &cfg, 10_000, 100);
+        assert!(candidates.iter().any(|candidate| candidate.legs.len() == 2),
+            "market matching must be reported independently of whether a spread is profitable");
     }
 
     #[test]
