@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::Path};
 
 fn unknown_confidence() -> String {
     "unknown".into()
@@ -93,6 +93,41 @@ pub struct FeeCharge {
 }
 
 impl FeeRegistry {
+    /// Venue names with a configured venue-wide or account-specific schedule.
+    /// This reports configuration presence, not whether every market can be priced.
+    pub fn configured_venue_names(&self) -> Vec<String> {
+        self.venues.keys().chain(self.accounts.keys())
+            .map(|venue| venue.to_ascii_lowercase())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// Resolve the explicitly named "primary" account schedule, or the sole
+    /// configured account when exactly one exists. If multiple non-primary
+    /// accounts exist, do not guess which account's fees apply.
+    pub fn resolve_taker_default_account(
+        &self,
+        venue: &str,
+        market: &str,
+        now_ms: i64,
+        available_fee_token: Option<Decimal>,
+    ) -> Option<FeePolicy> {
+        let venue_key = venue.to_ascii_lowercase();
+        let accounts = self.accounts.get(&venue_key);
+        let account_record = accounts.and_then(|rows| {
+            rows.get("primary").or_else(|| {
+                if rows.len() == 1 { rows.values().next() } else { None }
+            })
+        });
+        if let Some(record) = account_record {
+            return self.resolve_taker_record(
+                record, market, now_ms, available_fee_token, None, false,
+            );
+        }
+        self.resolve_taker(venue, market, now_ms, available_fee_token)
+    }
+
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let raw = fs::read_to_string(path.as_ref())
             .with_context(|| format!("read fee registry {}", path.as_ref().display()))?;
