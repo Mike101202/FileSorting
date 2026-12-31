@@ -116,8 +116,8 @@ fn retain_jsonl_window(file: &mut File, path: &Path, key: &str, cutoff_ms: i64, 
     let mut eligible_bytes = 0u64;
     loop {
         line.clear();
-        if reader.read_until(b'\\n', &mut line)? == 0 { break; }
-        if line.last() != Some(&b'\\n') || line.len() <= 1 { continue; }
+        if reader.read_until(b'\n', &mut line)? == 0 { break; }
+        if line.last() != Some(&b'\n') || line.len() <= 1 { continue; }
         let recent = serde_json::from_slice::<serde_json::Value>(&line)
             .ok().and_then(|row| row.get(key).and_then(serde_json::Value::as_i64))
             .is_some_and(|timestamp| timestamp >= cutoff_ms);
@@ -129,8 +129,8 @@ fn retain_jsonl_window(file: &mut File, path: &Path, key: &str, cutoff_ms: i64, 
     let mut write_pos = 0u64;
     loop {
         line.clear();
-        if reader.read_until(b'\\n', &mut line)? == 0 { break; }
-        if line.last() != Some(&b'\\n') || line.len() <= 1 { continue; }
+        if reader.read_until(b'\n', &mut line)? == 0 { break; }
+        if line.last() != Some(&b'\n') || line.len() <= 1 { continue; }
         let recent = serde_json::from_slice::<serde_json::Value>(&line)
             .ok().and_then(|row| row.get(key).and_then(serde_json::Value::as_i64))
             .is_some_and(|timestamp| timestamp >= cutoff_ms);
