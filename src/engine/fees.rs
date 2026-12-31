@@ -132,10 +132,14 @@ impl FeeRegistry {
             })
         });
         if let Some(record) = account_record {
-            return self.resolve_taker_record(
+            if let Some(policy) = self.resolve_taker_record(
                 record, market, now_ms, available_fee_token, None, false,
-            );
+            ) {
+                return Some(policy);
+            }
         }
+        // An empty or incomplete account placeholder must not mask a verified
+        // venue-wide published schedule.
         self.resolve_taker(venue, market, now_ms, available_fee_token)
     }
 
@@ -679,6 +683,23 @@ mod tests {
             "venue", "secondary", "BTC/USDT", 100, None, None
         ).unwrap();
         assert_eq!(fallback.rate, d("0.002"));
+    }
+
+    #[test]
+    fn empty_primary_account_schedule_falls_back_to_verified_venue_schedule() {
+        let mut primary = record("0.001");
+        primary.taker_rate = None;
+        let registry = FeeRegistry {
+            venues: BTreeMap::from([("bitstamp".into(), record("0.004"))]),
+            accounts: BTreeMap::from([(
+                "bitstamp".into(),
+                BTreeMap::from([("primary".into(), primary)]),
+            )]),
+        };
+        let policy = registry.resolve_taker_default_account(
+            "bitstamp", "BTCUSD", 100, None
+        ).expect("venue-wide published schedule must be used when primary is empty");
+        assert_eq!(policy.rate, d("0.004"));
     }
 
     #[test]
