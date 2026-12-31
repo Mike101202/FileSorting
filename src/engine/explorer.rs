@@ -303,6 +303,16 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn test_explorer(config: ExplorerConfig) -> Explorer {
+        let mut explorer = Explorer::new(config);
+        for venue in ["A", "B", "C", "D"] {
+            explorer.set_taker_fee_rate(venue, "BTCETH", Some(Decimal::ZERO));
+        }
+        explorer.set_taker_fee_rate("normal_venue", "BTC/ETH", Some(Decimal::ZERO));
+        explorer.set_taker_fee_rate("reversed_venue", "ETH/BTC", Some(Decimal::ZERO));
+        explorer
+    }
+
     fn obs(venue: &str, bid: &str, ask: &str, t: i64) -> MarketObservation {
         MarketObservation { venue: venue.into(), pair: PairKey::new("BTC", "ETH"),
             bid: bid.parse().unwrap(), ask: ask.parse().unwrap(), received_at_ms: t,
