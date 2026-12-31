@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn opportunity_retains_each_venues_native_symbol_and_orientation() {
-        let mut e = Explorer::new(ExplorerConfig { interval_ms: 100, ..Default::default() });
+        let mut e = test_explorer(ExplorerConfig { interval_ms: 100, ..Default::default() });
         e.start(0);
         let normal = MarketObservation {
             venue: "normal_venue".into(), pair: PairKey::new("NATIVE:BTC", "NATIVE:ETH"),
@@ -416,7 +416,7 @@ mod tests {
 
     #[test]
     fn configured_book_age_is_used_by_scoring() {
-        let mut e = Explorer::new(ExplorerConfig { interval_ms: 1_000, ..Default::default() });
+        let mut e = test_explorer(ExplorerConfig { interval_ms: 1_000, ..Default::default() });
         e.set_max_book_age_ms(5_000);
         e.start(0);
         e.observe(obs("A", "11", "12", 100));
@@ -427,7 +427,7 @@ mod tests {
 
     #[test]
     fn qualifying_winner_survives_later_one_sided_feed_update() {
-        let mut e = Explorer::new(ExplorerConfig { interval_ms: 1_000, ..Default::default() });
+        let mut e = test_explorer(ExplorerConfig { interval_ms: 1_000, ..Default::default() });
         e.set_max_book_age_ms(2_000);
         e.start(0);
         e.observe(obs("A", "11", "12", 100));
@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn completed_opportunity_is_recorded_and_clear_removes_it() {
-        let mut e = Explorer::new(ExplorerConfig { interval_ms: 100, ..Default::default() });
+        let mut e = test_explorer(ExplorerConfig { interval_ms: 100, ..Default::default() });
         e.start(0);
         e.observe(obs("A", "11", "12", 1));
         e.observe(obs("B", "9", "10", 2));
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn awards_three_two_one_and_negative_three_two_one_to_best_qualifying_venues() {
-        let mut e = Explorer::new(ExplorerConfig { interval_ms: 1_000,
+        let mut e = test_explorer(ExplorerConfig { interval_ms: 1_000,
             minimum_gap_pct: "0.1".parse().unwrap(), ..Default::default() });
         e.start(0);
         // Each venue has a distinct best qualifying counterparty. All opportunities
@@ -503,7 +503,7 @@ mod tests {
     }
     #[test]
     fn older_observation_cannot_replace_a_newer_book() {
-        let mut e = Explorer::new(ExplorerConfig {
+        let mut e = test_explorer(ExplorerConfig {
             interval_ms: 1_000,
             ..Default::default()
         });
