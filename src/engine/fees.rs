@@ -95,12 +95,23 @@ pub struct FeeCharge {
 impl FeeRegistry {
     /// Venue names with a configured venue-wide or account-specific schedule.
     /// This reports configuration presence, not whether every market can be priced.
+    fn has_taker_schedule(record: &FeeRecord) -> bool {
+        record.taker_rate.is_some()
+            || record.market_overrides.values().any(|row| row.taker_rate.is_some())
+            || record.volume_tiers.iter().any(|tier| tier.taker_rate.is_some())
+    }
+
     pub fn configured_venue_names(&self) -> Vec<String> {
-        self.venues.keys().chain(self.accounts.keys())
-            .map(|venue| venue.to_ascii_lowercase())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect()
+        let mut names = BTreeSet::new();
+        for (venue, record) in &self.venues {
+            if Self::has_taker_schedule(record) { names.insert(venue.to_ascii_lowercase()); }
+        }
+        for (venue, accounts) in &self.accounts {
+            if accounts.values().any(Self::has_taker_schedule) {
+                names.insert(venue.to_ascii_lowercase());
+            }
+        }
+        names.into_iter().collect()
     }
 
     /// Resolve the explicitly named "primary" account schedule, or the sole
@@ -897,6 +908,40 @@ mod tests {
         );
         assert!(calculate_taker_fee(&policy, "BTC", "USDT", "buy", d("0"), d("100")).is_err());
         assert!(calculate_taker_fee(&policy, "BTC", "USDT", "hold", d("1"), d("100")).is_err());
+    }
+
+    #[test]
+    fn account_only_fee_schedules_are_discoverable_and_resolved() {
+        let path = std::env::temp_dir().join(format!(
+            "arb-fees-account-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        fs::write(&path, r#"{
+            "accounts": {
+                "coinbase": {
+                    "primary": {
+                        "taker_rate": "0.006",
+                        "maker_rate": "0.004",
+                        "verified": true,
+                        "confidence": "verified",
+                        "fee_currency": "output",
+                        "account_tier": "standard",
+                        "source": "account fee schedule",
+                        "effective_from_ms": null,
+                        "effective_to_ms": null,
+                        "version": null
+                    }
+                }
+            }
+        }"#).unwrap();
+        let registry = FeeRegistry::load(&path).unwrap();
+        assert_eq!(registry.configured_venue_names(), vec!["coinbase".to_string()]);
+        let policy = registry.resolve_taker_default_account("coinbase", "ETH-BTC", 1_000, None)
+            .expect("primary account taker fee should resolve without a venue-wide record");
+        assert_eq!(policy.rate, d("0.006"));
+        assert!(policy.verified);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
