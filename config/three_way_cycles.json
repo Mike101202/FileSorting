@@ -4,5 +4,11 @@
   "max_book_age_ms": 20000,
   "max_future_skew_ms": 1000,
   "require_verified_fees": true,
-  "max_history_per_cycle": 2000
+  "max_history_per_cycle": 2000,
+  "step_lengths": [
+    2,
+    3,
+    4,
+    5
+  ]
 }
