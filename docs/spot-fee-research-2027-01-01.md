@@ -17,7 +17,7 @@ This document explains the live registry in `config/fees.json`. All rates are de
 |---|---:|---|
 | Binance | 0.10% | Regular spot; no BNB discount |
 | Bybit | 0.20% ceiling | VIP 0 conservative ceiling across regular and Adventure Zone spot; no VIP discount |
-| Bitstamp | — | Authenticated API fee endpoint; current account/pair fee not available publicly |
+| Bitstamp | 0.40% | Published standard spot entry tier below USD 10,000 30-day volume; account API can return exact pair fees |
 | Bitget | 0.10% | VIP 0; no BGB discount |
 | Coinbase | — | AU help confirms account/tier/pair-specific pricing; exact account tier not public |
 | OKX | 0.70% | AU retail Regular spot tier |
@@ -31,7 +31,7 @@ This document explains the live registry in `config/fees.json`. All rates are de
 | BingX | 0.05% | Regular-user crypto spot fee table |
 | Bitfinex | 0.00% | Official zero-fee spot schedule |
 | Bitrue | 0.28% ceiling | Highest published spot pair-class rate; no BTR discount |
-| Bitvavo | — | EUR Category A published, but market category not mapped for every instrument |
+| Bitvavo | 0.25% | Standard 30-day volume, EUR Category A spot market |
 | LBank | — | Official docs direct users to pair-specific in-account spot rates |
 | Phemex | 0.10% | VIP 0 standard spot rate |
 | Poloniex | 0.20% | VIP 0; no TRX/HTX deduction |
