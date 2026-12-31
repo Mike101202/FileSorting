@@ -94,12 +94,15 @@ pub struct Explorer {
     interval_winners: BTreeMap<PairKey, IntervalRanking>,
     scoreboard: BTreeMap<(PairKey, String), VenueScore>,
     awarded_opportunities: Vec<PairOpportunity>,
+    /// Verified taker fee rates keyed by lower-case venue and native market symbol.
+    taker_fee_rates: BTreeMap<(String, String), Decimal>,
 }
 impl Explorer {
     pub fn new(config: ExplorerConfig) -> Self {
         Self { config, max_book_age_ms: 20_000, running: false, interval_started_ms: None,
             latest: BTreeMap::new(), interval_winners: BTreeMap::new(),
-            scoreboard: BTreeMap::new(), awarded_opportunities: Vec::new() }
+            scoreboard: BTreeMap::new(), awarded_opportunities: Vec::new(),
+            taker_fee_rates: BTreeMap::new() }
     }
     pub fn start(&mut self, now_ms: i64) {
         if !self.running {
@@ -134,6 +137,16 @@ impl Explorer {
         }
     }
     pub fn set_max_book_age_ms(&mut self, age_ms: i64) { self.max_book_age_ms = age_ms.max(1); }
+    /// Install or remove a verified taker rate for one exact exchange-native market.
+    /// Markets without a rate are deliberately ineligible for historical awards.
+    pub fn set_taker_fee_rate(&mut self, venue: &str, native_symbol: &str, rate: Option<Decimal>) {
+        let key = (venue.to_ascii_lowercase(), native_symbol.to_ascii_uppercase());
+        if let Some(rate) = rate.filter(|v| *v >= Decimal::ZERO && *v < Decimal::ONE) {
+            self.taker_fee_rates.insert(key, rate);
+        } else {
+            self.taker_fee_rates.remove(&key);
+        }
+    }
     pub fn is_running(&self) -> bool { self.running }
     fn accepts(&self, o: &MarketObservation) -> bool {
         (self.config.venues.is_empty() || self.config.venues.contains(&o.venue))
@@ -172,7 +185,20 @@ impl Explorer {
         for bid in &rows {
             for ask in &rows {
                 if bid.venue == ask.venue { continue; }
-                let gap = (bid.bid / ask.ask - Decimal::ONE) * Decimal::from(100);
+                // A historical two-leg result is retained only when both exact
+                // native markets have verified taker rates. Fees are charged on
+                // output: buy receives base net of fee; sell receives quote net
+                // of fee. This computes the compounded net return, not gross spread.
+                let Some(buy_fee) = self.taker_fee_rates.get(&(
+                    ask.venue.to_ascii_lowercase(), ask.native_market.symbol.to_ascii_uppercase()
+                )) else { continue; };
+                let Some(sell_fee) = self.taker_fee_rates.get(&(
+                    bid.venue.to_ascii_lowercase(), bid.native_market.symbol.to_ascii_uppercase()
+                )) else { continue; };
+                let net_multiplier = (Decimal::ONE - *buy_fee)
+                    * (Decimal::ONE - *sell_fee);
+                let net_return = (bid.bid * net_multiplier / ask.ask) - Decimal::ONE;
+                let gap = net_return * Decimal::from(100);
                 if gap < self.config.minimum_gap_pct || gap <= Decimal::ZERO { continue; }
                 let candidate = IntervalWinner {
                     positive_venue: bid.venue.clone(),
@@ -281,6 +307,45 @@ mod tests {
         MarketObservation { venue: venue.into(), pair: PairKey::new("BTC", "ETH"),
             bid: bid.parse().unwrap(), ask: ask.parse().unwrap(), received_at_ms: t,
             native_market: NativeMarket { symbol: "BTCETH".into(), base: "BTC".into(), quote: "ETH".into(), reversed: false } }
+    }
+
+    #[test]
+    fn unpriced_markets_are_never_retained_as_historical_opportunities() {
+        let mut e = Explorer::new(ExplorerConfig { interval_ms: 100, ..Default::default() });
+        e.start(0);
+        e.observe(obs("A", "101", "102", 1));
+        e.observe(obs("B", "99", "100", 2));
+        assert!(e.close_interval(100));
+        assert!(e.scoreboard().is_empty());
+        assert!(e.awarded_opportunities().is_empty());
+    }
+
+    #[test]
+    fn gross_spread_below_combined_taker_fees_is_not_retained() {
+        let mut e = Explorer::new(ExplorerConfig { interval_ms: 100, ..Default::default() });
+        e.set_taker_fee_rate("A", "BTCETH", Some("0.001".parse().unwrap()));
+        e.set_taker_fee_rate("B", "BTCETH", Some("0.001".parse().unwrap()));
+        e.start(0);
+        e.observe(obs("A", "100.10", "100.20", 1));
+        e.observe(obs("B", "100.00", "100.05", 2));
+        assert!(e.close_interval(100));
+        assert!(e.scoreboard().is_empty());
+        assert!(e.awarded_opportunities().is_empty());
+    }
+
+    #[test]
+    fn only_positive_net_of_both_venue_taker_fees_is_retained() {
+        let mut e = Explorer::new(ExplorerConfig { interval_ms: 100, ..Default::default() });
+        e.set_taker_fee_rate("A", "BTCETH", Some("0.001".parse().unwrap()));
+        e.set_taker_fee_rate("B", "BTCETH", Some("0.001".parse().unwrap()));
+        e.start(0);
+        e.observe(obs("A", "102", "103", 1));
+        e.observe(obs("B", "99", "100", 2));
+        assert!(e.close_interval(100));
+        assert!(!e.scoreboard().is_empty());
+        let opportunity=e.awarded_opportunities().first().unwrap();
+        assert!(opportunity.gap_pct > Decimal::ZERO);
+        assert!(opportunity.gap_pct < Decimal::from(2));
     }
 
     #[test]
