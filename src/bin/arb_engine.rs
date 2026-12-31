@@ -2660,7 +2660,14 @@ async fn main() -> Result<()> {
         journal.append_batch(&journal_events)?;
         if last_journal_prune.elapsed() >= Duration::from_secs(10) {
             let cutoff_ms = chrono::Utc::now().timestamp_millis().saturating_sub(60_000);
-            journal.retain_since(cutoff_ms)?;
+            let journal_limit = env::var("ARB_MARKET_JOURNAL_MAX_BYTES")
+                .ok().and_then(|value| value.parse::<u64>().ok())
+                .filter(|bytes| *bytes >= 1024 * 1024)
+                .unwrap_or(128 * 1024 * 1024);
+            let removed = journal.retain_since_with_limit(cutoff_ms, journal_limit)?;
+            if removed > 0 {
+                eprintln!("MARKET_JOURNAL_RETENTION removed_bytes={removed} max_bytes={journal_limit}");
+            }
             last_journal_prune = std::time::Instant::now();
         }
         journal_update_tx.send_modify(|version| *version = version.wrapping_add(1));
