@@ -256,6 +256,48 @@
           "fee_currency": "output",
           "verified": true,
           "confidence": "verified"
+        },
+        "ETH-BTC": {
+          "taker_rate": "0.002",
+          "maker_rate": "-0.0005",
+          "fee_currency": "output",
+          "verified": true,
+          "confidence": "verified"
+        },
+        "ETH/BTC": {
+          "taker_rate": "0.002",
+          "maker_rate": "-0.0005",
+          "fee_currency": "output",
+          "verified": true,
+          "confidence": "verified"
+        },
+        "LTC-BTC": {
+          "taker_rate": "0.002",
+          "maker_rate": "-0.0005",
+          "fee_currency": "output",
+          "verified": true,
+          "confidence": "verified"
+        },
+        "LTC/BTC": {
+          "taker_rate": "0.002",
+          "maker_rate": "-0.0005",
+          "fee_currency": "output",
+          "verified": true,
+          "confidence": "verified"
+        },
+        "XRP-BTC": {
+          "taker_rate": "0.002",
+          "maker_rate": "-0.0005",
+          "fee_currency": "output",
+          "verified": true,
+          "confidence": "verified"
+        },
+        "XRP/BTC": {
+          "taker_rate": "0.002",
+          "maker_rate": "-0.0005",
+          "fee_currency": "output",
+          "verified": true,
+          "confidence": "verified"
         }
       },
       "volume_tiers": []
