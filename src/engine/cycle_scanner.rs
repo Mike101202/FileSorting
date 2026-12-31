@@ -14,7 +14,7 @@ use std::{collections::{BTreeMap, BTreeSet}, fs, io, path::Path};
 fn default_future_skew() -> i64 { 1_000 }
 fn default_history() -> usize { 2_000 }
 fn default_verified() -> bool { true }
-fn default_step_lengths() -> Vec<usize> { vec![3] }
+fn default_step_lengths() -> Vec<usize> { vec![2, 3, 4, 5] }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CycleLegConfig {
