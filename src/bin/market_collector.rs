@@ -108,33 +108,47 @@ fn load_explorer_rest_selection(output_root: &PathBuf) -> BTreeSet<String> {
         .collect()
 }
 
-fn retain_jsonl_window(file: &mut File, path: &Path, key: &str, cutoff_ms: i64) -> Result<u64> {
-    // Compact one JSONL record at a time instead of allocating the full input
-    // file and a second retained copy on every rolling-window pass.
+fn retain_jsonl_window(file: &mut File, path: &Path, key: &str, cutoff_ms: i64, max_bytes: u64) -> Result<u64> {
     file.flush()?;
     let before = file.metadata()?.len();
+    let mut reader = BufReader::new(File::open(path)?);
+    let mut line = Vec::new();
+    let mut eligible_bytes = 0u64;
+    loop {
+        line.clear();
+        if reader.read_until(b'\\n', &mut line)? == 0 { break; }
+        if line.last() != Some(&b'\\n') || line.len() <= 1 { continue; }
+        let recent = serde_json::from_slice::<serde_json::Value>(&line)
+            .ok().and_then(|row| row.get(key).and_then(serde_json::Value::as_i64))
+            .is_some_and(|timestamp| timestamp >= cutoff_ms);
+        if recent { eligible_bytes = eligible_bytes.saturating_add(line.len() as u64); }
+    }
+    let mut skip_bytes = eligible_bytes.saturating_sub(max_bytes);
     let mut reader = BufReader::new(File::open(path)?);
     let mut line = Vec::new();
     let mut write_pos = 0u64;
     loop {
         line.clear();
-        if reader.read_until(b'\n', &mut line)? == 0 { break; }
-        if line.last() != Some(&b'\n') { break; }
-        if line.len() <= 1 { continue; }
+        if reader.read_until(b'\\n', &mut line)? == 0 { break; }
+        if line.last() != Some(&b'\\n') || line.len() <= 1 { continue; }
         let recent = serde_json::from_slice::<serde_json::Value>(&line)
-            .ok()
-            .and_then(|row| row.get(key).and_then(serde_json::Value::as_i64))
+            .ok().and_then(|row| row.get(key).and_then(serde_json::Value::as_i64))
             .is_some_and(|timestamp| timestamp >= cutoff_ms);
-        if recent {
-            file.seek(SeekFrom::Start(write_pos))?;
-            file.write_all(&line)?;
-            write_pos = write_pos.saturating_add(line.len() as u64);
-        }
+        if !recent { continue; }
+        if skip_bytes > 0 { skip_bytes = skip_bytes.saturating_sub(line.len() as u64); continue; }
+        file.seek(SeekFrom::Start(write_pos))?;
+        file.write_all(&line)?;
+        write_pos = write_pos.saturating_add(line.len() as u64);
     }
     file.set_len(write_pos)?;
     file.seek(SeekFrom::End(0))?;
     file.flush()?;
     Ok(before.saturating_sub(write_pos))
+}
+
+fn retention_limit(env_name: &str, default_bytes: u64) -> u64 {
+    std::env::var(env_name).ok().and_then(|value| value.parse::<u64>().ok())
+        .filter(|bytes| *bytes >= 1024 * 1024).unwrap_or(default_bytes)
 }
 
 // Publish a generation change after the rolling-window rewrite completes. The
@@ -422,12 +436,17 @@ async fn main() -> Result<()> {
           flush_pending(&mut journal, &mut books, &mut pending_events, &mut pending_books)?;
           
            let cutoff = chrono::Utc::now().timestamp_millis().saturating_sub(60_000);
-           let _removed_books = retain_jsonl_window(&mut books, &books_path, "received_at_ms", cutoff)?;
-           // Signal the engine bridge after the rewrite. File length alone is
-           // insufficient: the rolling file may regrow past the reader offset
-           // before the reader gets a chance to observe the truncation.
-           let _removed_health = retain_jsonl_window(&mut health, &health_path, "captured_at_ms", cutoff)?;
-           let _removed_events = journal.retain_since(cutoff)?;
+           // Keep the rolling time window but enforce hard disk ceilings.
+           // Under sustained bursts, oldest complete records are dropped first.
+           let books_limit = retention_limit("ARB_LIVE_BOOKS_MAX_BYTES", 128 * 1024 * 1024);
+           let events_limit = retention_limit("ARB_LIVE_EVENTS_MAX_BYTES", 256 * 1024 * 1024);
+           let health_limit = retention_limit("ARB_FEED_HEALTH_MAX_BYTES", 16 * 1024 * 1024);
+           let removed_books = retain_jsonl_window(&mut books, &books_path, "received_at_ms", cutoff, books_limit)?;
+           let removed_health = retain_jsonl_window(&mut health, &health_path, "captured_at_ms", cutoff, health_limit)?;
+           let removed_events = journal.retain_since_with_limit(cutoff, events_limit)?;
+           if removed_books > 0 || removed_events > 0 || removed_health > 0 {
+               eprintln!("ROLLING_RETENTION removed_books_bytes={removed_books} removed_event_bytes={removed_events} removed_health_bytes={removed_health} limits_bytes={books_limit}/{events_limit}/{health_limit}");
+           }
            // Publish only after all rolling files for this cycle have been rewritten.
            advance_book_stream_generation(&output_root)?;
 
