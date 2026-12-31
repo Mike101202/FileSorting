@@ -7,7 +7,7 @@ This document explains the live registry in `config/fees.json`. All rates are de
 - A venue-wide rate is used only when its published product and region are applicable and a conservative entry-tier rate is known.
 - Optional BNB, BGB, KCS, CRO, MX, BTR, GT, TRX/HTX and similar discounts are **not** assumed. The account must actually qualify and the fee token must be available before a discount can be used.
 - Where published pair classes differ, a conservative upper published rate is used when one is available. This can reject a real opportunity, but must not make a losing trade appear profitable.
-- A venue with `taker_rate: null` is deliberately unavailable to two-leg scoring until a reliable pair-specific rate is supplied. Do not replace null with a guessed default.
+- A venue or pair with `taker_rate: null` is deliberately unavailable to two-leg scoring until a reliable pair-specific rate is supplied. Do not replace null with a guessed default.
 - BTC Markets has only three explicitly priced native-market overrides (ETHBTC, LTCBTC, XRPBTC); its other markets remain unavailable.
 - A source URL is not proof that the user's account is entitled to the public rate. Account-specific rates and actual fill fees remain the final authority.
 
@@ -16,13 +16,13 @@ This document explains the live registry in `config/fees.json`. All rates are de
 | Venue | Taker rate used | Status / basis |
 |---|---:|---|
 | Binance | 0.10% | Regular spot; no BNB discount |
-| Bybit | 0.10% | VIP 0 crypto-crypto; regional account rate may differ |
+| Bybit | 0.20% ceiling | VIP 0 conservative ceiling across regular and Adventure Zone spot; no VIP discount |
 | Bitstamp | — | Authenticated API fee endpoint; current account/pair fee not available publicly |
 | Bitget | 0.10% | VIP 0; no BGB discount |
 | Coinbase | — | AU help confirms account/tier/pair-specific pricing; exact account tier not public |
 | OKX | 0.70% | AU retail Regular spot tier |
 | Kraken | 0.80% | AU Kraken Pro Tier 1 |
-| MEXC | 0.20% ceiling | Highest documented standard-user spot rate across standard/innovation/assessment zones; actual pair may be lower |
+| MEXC | — | Standard, Innovation, Assessment and promotional pairs have different fees; exact API pair classification not mapped |
 | Gate | 0.10% | Gate Australia VIP 0 |
 | KuCoin | 0.30% ceiling | VIP 0 Class C upper rate until each market's fee class is mapped |
 | Crypto.com | 0.50% | Level 1 without CRO balance discount |
@@ -37,7 +37,7 @@ This document explains the live registry in `config/fees.json`. All rates are de
 | Poloniex | 0.20% | VIP 0; no TRX/HTX deduction |
 | Toobit | 0.10% | VIP 0 standard pairs; zero-fee promotions not assumed |
 | Upbit | — | Fee depends on market type and market-specific schedule; exact catalogue venue applicability not verified |
-| WhiteBIT | 0.10% | Standard spot rate; pair-specific exceptions not mapped |
+| WhiteBIT | — | Official schedule warns some spot pairs vary; exact pair exceptions not mapped |
 
 A dash means no rate is supplied to the scanner. It is an intentional block, not a zero-fee assumption.
 
