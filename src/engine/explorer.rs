@@ -319,6 +319,8 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn d(value: &str) -> Decimal { value.parse().unwrap() }
+
     fn test_explorer(config: ExplorerConfig) -> Explorer {
         let mut explorer = Explorer::new(config);
         for venue in ["A", "B", "C", "D"] {
