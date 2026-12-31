@@ -258,7 +258,8 @@ fn refresh_gap(r:&mut Runtime,pair:&PairKey,now:i64)->Option<GapView>{
  let rows:Vec<&MarketObservation>=r.latest_books.iter().filter_map(|((p,v),o)|if p==pair&&(r.venues.is_empty()||r.venues.contains(v))&&(r.pairs.is_empty()||r.pairs.contains(p)){Some(o)}else{None}).collect();
  let mut best:Option<(&MarketObservation,&MarketObservation,Decimal)>=None;
  for bid in &rows{for ask in &rows{if bid.venue==ask.venue||bid.bid<=ask.ask{continue}
- let gap=(bid.bid/ask.ask-Decimal::ONE)*Decimal::from(100);
+ let Some(gap)=r.explorer.net_gap_pct(&ask.venue,&ask.native_market.symbol,&bid.venue,&bid.native_market.symbol,bid.bid,ask.ask)else{continue};
+ if gap<=Decimal::ZERO{continue}
  if best.as_ref().map(|(_,_,g)|gap>*g).unwrap_or(true){best=Some((bid,ask,gap));}}}
  let candidate=best.filter(|(_,_,g)|*g>=r.cutoff).map(|(b,a,g)|{
   let shown=display_pair(pair,&r.pair_labels);
