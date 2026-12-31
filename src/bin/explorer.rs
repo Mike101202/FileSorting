@@ -378,8 +378,11 @@ async fn consume(app:App)->Result<()>{
   let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;
   if let Err(error)=std::fs::remove_file(&forced_reset){eprintln!("Could not clear Explorer forced-reset marker: {error}");}
  }
- let file_len=f.metadata().await?.len();let file_pos=f.seek(std::io::SeekFrom::Current(0)).await?;if file_len<file_pos{f.seek(std::io::SeekFrom::Start(0)).await?;let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;}let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>r.max_book_age_ms||b.bids.is_empty()||b.asks.is_empty(){continue}let native_venue=b.market.venue.to_ascii_lowercase();let venue=canonical_venue_id(&native_venue);let (pair,label,reversed)=canonical_pair(&r.assets,&native_venue,&b.market.base,&b.market.quote);r.pair_labels.insert(pair.clone(),label);r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());r.last_book_by_venue.insert(venue.clone(),b.received_at_ms);let selected=(r.discovery_started_ms.is_some()||r.explorer.is_running())&&r.venues.contains(&venue)&&market_matches_targets(&pair,&r.coins);if selected{let (bid,ask)=if reversed {(Decimal::ONE/b.asks[0].price,Decimal::ONE/b.bids[0].price)}else{(b.bids[0].price,b.asks[0].price)};let native_market=arb14_exchange_sweep::engine::explorer::NativeMarket{symbol:b.market.native_symbol.clone(),base:b.market.base.clone(),quote:b.market.quote.clone(),reversed};let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid,ask,received_at_ms:b.received_at_ms,native_market:native_market.clone()};r.pairs.insert(pair.clone());let key=(pair.clone(),venue.clone());if !r.discovered_markets.contains_key(&key){r.discovered_markets.insert(key.clone(),DiscoveredMarket{pair:pair.clone(),venue:venue.clone(),native_market,first_seen_ms:b.received_at_ms});if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not persist discovered Explorer market: {error}");}}if r.explorer.is_running(){
- r.latest_books.insert(key,observation.clone());
+ let file_len=f.metadata().await?.len();let file_pos=f.seek(std::io::SeekFrom::Current(0)).await?;if file_len<file_pos{f.seek(std::io::SeekFrom::Start(0)).await?;let mut r=app.inner.lock().await;r.partial.clear();r.latest_books.clear();r.last_book_by_venue.clear();r.latest_gap=None;}let n=f.read(&mut buf).await?;if n>0{let mut r=app.inner.lock().await;r.partial.extend_from_slice(&buf[..n]);if r.partial.len()>2*1024*1024&&!r.partial.contains(&b'\n'){r.partial.clear();}while let Some(i)=r.partial.iter().position(|b|*b==b'\n'){let line:Vec<u8>=r.partial.drain(..=i).collect();if let Ok(b)=serde_json::from_slice::<Book>(&line){let now=chrono::Utc::now().timestamp_millis();if b.received_at_ms>now||now-b.received_at_ms>r.max_book_age_ms||b.bids.is_empty()||b.asks.is_empty(){continue}let native_venue=b.market.venue.to_ascii_lowercase();let venue=canonical_venue_id(&native_venue);let (pair,label,reversed)=canonical_pair(&r.assets,&native_venue,&b.market.base,&b.market.quote);r.pair_labels.insert(pair.clone(),label);r.available_venues.insert(venue.clone());r.available_pairs.insert(pair.clone());r.last_book_by_venue.insert(venue.clone(),b.received_at_ms);let selected=(r.discovery_started_ms.is_some()||r.explorer.is_running())&&r.venues.contains(&venue)&&market_matches_targets(&pair,&r.coins);if selected{let (bid,ask)=if reversed {(Decimal::ONE/b.asks[0].price,Decimal::ONE/b.bids[0].price)}else{(b.bids[0].price,b.asks[0].price)};let native_market=arb14_exchange_sweep::engine::explorer::NativeMarket{symbol:b.market.native_symbol.clone(),base:b.market.base.clone(),quote:b.market.quote.clone(),reversed};let observation=MarketObservation{venue:venue.clone(),pair:pair.clone(),bid,ask,received_at_ms:b.received_at_ms,native_market:native_market.clone()};r.pairs.insert(pair.clone());let key=(pair.clone(),venue.clone());if !r.discovered_markets.contains_key(&key){r.discovered_markets.insert(key.clone(),DiscoveredMarket{pair:pair.clone(),venue:venue.clone(),native_market,first_seen_ms:b.received_at_ms});if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not persist discovered Explorer market: {error}");}}// Keep the newest selected books throughout catalogue discovery as well as
+// the scoring interval. Otherwise the warm-up window discovers market names
+// but throws away every price, so the two-leg scanner starts with an empty book set.
+r.latest_books.insert(key,observation.clone());
+if r.explorer.is_running(){
  r.explorer.observe(observation);
  let mut cycle_book=b.clone();
  cycle_book.market.venue=venue.clone();
@@ -412,7 +415,21 @@ async fn consume(app:App)->Result<()>{
  if let Some(gap)=refresh_gap(&mut r,&pair,now){bounce_triggers.push((gap,now,r.cutoff));}else{inactive_pairs.push(pair.clone());}
 }}}}}if !inactive_pairs.is_empty(){let mut active=app.papertrade.active.lock().await;for pair in inactive_pairs{active.remove(&format!("{}:{}",pair.base,pair.quote));}}for(gap,initial,cutoff) in bounce_triggers{queue_papertrade_bounce(app.clone(),gap,initial,cutoff).await;}let now=chrono::Utc::now().timestamp_millis();
  let mut r=app.inner.lock().await;
- if let Some(started)=r.discovery_started_ms{if now.saturating_sub(started)>=r.interval_ms{r.discovery_started_ms=None;r.explorer.start(now);eprintln!("Explorer discovery complete: {} canonical pairs across {} exchange markets",r.pairs.len(),r.discovered_markets.len());}}
+ if let Some(started)=r.discovery_started_ms{if now.saturating_sub(started)>=r.interval_ms{
+  r.discovery_started_ms=None;
+  r.explorer.start(now);
+  // Seed the independent two-leg cross-exchange scanner with the fresh books
+  // accumulated during discovery; do not wait for each venue to publish again.
+  let seed:Vec<MarketObservation>=r.latest_books.values()
+   .filter(|o|now.saturating_sub(o.received_at_ms)>=0 && now.saturating_sub(o.received_at_ms)<=r.max_book_age_ms)
+   .cloned().collect();
+  for observation in seed { r.explorer.observe(observation); }
+  let pairs:Vec<PairKey>=r.pairs.iter().cloned().collect();
+  r.latest_gap=None;
+  for pair in pairs { refresh_gap(&mut r,&pair,now); }
+  eprintln!("Explorer discovery complete: {} canonical pairs across {} exchange markets; seeded {} fresh two-leg books",
+   r.pairs.len(),r.discovered_markets.len(),r.latest_books.len());
+}}
  let pairs:Vec<PairKey>=r.pairs.iter().cloned().collect();r.latest_gap=None;let mut inactive=Vec::new();for pair in pairs{if refresh_gap(&mut r,&pair,now).is_none(){inactive.push(pair);}}if !inactive.is_empty(){let mut active=app.papertrade.active.lock().await;for pair in inactive{active.remove(&format!("{}:{}",pair.base,pair.quote));}}
  if r.explorer.is_running() && r.explorer.close_interval(now) {
    // Persist cumulative scores before asking the collector to purge this interval.
