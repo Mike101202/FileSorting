@@ -147,6 +147,27 @@ impl Explorer {
             self.taker_fee_rates.remove(&key);
         }
     }
+    /// Return compounded two-leg net return after both verified output-asset taker fees.
+    /// None means at least one exact native market has no usable verified fee rate.
+    pub fn net_gap_pct(
+        &self,
+        buy_venue: &str,
+        buy_symbol: &str,
+        sell_venue: &str,
+        sell_symbol: &str,
+        sell_bid: Decimal,
+        buy_ask: Decimal,
+    ) -> Option<Decimal> {
+        if sell_bid <= Decimal::ZERO || buy_ask <= Decimal::ZERO { return None; }
+        let buy_fee = self.taker_fee_rates.get(&(
+            buy_venue.to_ascii_lowercase(), buy_symbol.to_ascii_uppercase()
+        ))?;
+        let sell_fee = self.taker_fee_rates.get(&(
+            sell_venue.to_ascii_lowercase(), sell_symbol.to_ascii_uppercase()
+        ))?;
+        let net_multiplier = (Decimal::ONE - *buy_fee) * (Decimal::ONE - *sell_fee);
+        Some(((sell_bid * net_multiplier / buy_ask) - Decimal::ONE) * Decimal::from(100))
+    }
     pub fn is_running(&self) -> bool { self.running }
     fn accepts(&self, o: &MarketObservation) -> bool {
         (self.config.venues.is_empty() || self.config.venues.contains(&o.venue))
@@ -189,16 +210,11 @@ impl Explorer {
                 // native markets have verified taker rates. Fees are charged on
                 // output: buy receives base net of fee; sell receives quote net
                 // of fee. This computes the compounded net return, not gross spread.
-                let Some(buy_fee) = self.taker_fee_rates.get(&(
-                    ask.venue.to_ascii_lowercase(), ask.native_market.symbol.to_ascii_uppercase()
-                )) else { continue; };
-                let Some(sell_fee) = self.taker_fee_rates.get(&(
-                    bid.venue.to_ascii_lowercase(), bid.native_market.symbol.to_ascii_uppercase()
-                )) else { continue; };
-                let net_multiplier = (Decimal::ONE - *buy_fee)
-                    * (Decimal::ONE - *sell_fee);
-                let net_return = (bid.bid * net_multiplier / ask.ask) - Decimal::ONE;
-                let gap = net_return * Decimal::from(100);
+                let Some(gap) = self.net_gap_pct(
+                    &ask.venue, &ask.native_market.symbol,
+                    &bid.venue, &bid.native_market.symbol,
+                    bid.bid, ask.ask,
+                ) else { continue; };
                 if gap < self.config.minimum_gap_pct || gap <= Decimal::ZERO { continue; }
                 let candidate = IntervalWinner {
                     positive_venue: bid.venue.clone(),
