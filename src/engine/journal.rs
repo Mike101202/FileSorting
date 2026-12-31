@@ -75,35 +75,51 @@ impl EventJournal {
         Ok(())
     }
 
-    /// Retain only records whose receive timestamp falls within the live window.
+    /// Retain complete records inside the live window, with a hard byte ceiling.
+    /// If the window exceeds the ceiling, the oldest eligible records are dropped
+    /// first so the newest market state remains available to live consumers.
     pub fn retain_since(&mut self, cutoff_ms: i64) -> Result<u64> {
-        // Compact one record at a time. Avoid allocating both the complete rolling
-        // journal and a second retained copy on every retention pass.
+        self.retain_since_with_limit(cutoff_ms, u64::MAX)
+    }
+
+    pub fn retain_since_with_limit(&mut self, cutoff_ms: i64, max_bytes: u64) -> Result<u64> {
         self.file.flush()?;
         let original_len = self.file.metadata()?.len();
-        let reader_file = File::open(&self.path)?;
-        let mut reader = BufReader::new(reader_file);
+
+        // First pass measures the eligible complete records without retaining them
+        // in memory. This lets the second pass keep the newest records under the cap.
+        let mut reader = BufReader::new(File::open(&self.path)?);
+        let mut line = Vec::new();
+        let mut eligible_bytes = 0u64;
+        loop {
+            line.clear();
+            if reader.read_until(b'\\n', &mut line)? == 0 { break; }
+            if line.last() != Some(&b'\\n') || line.len() <= 1 { continue; }
+            let recent = serde_json::from_slice::<JournalEvent>(&line)
+                .ok()
+                .is_some_and(|event| event.received_ts_ms >= cutoff_ms);
+            if recent { eligible_bytes = eligible_bytes.saturating_add(line.len() as u64); }
+        }
+
+        let mut skip_bytes = eligible_bytes.saturating_sub(max_bytes);
+        let mut reader = BufReader::new(File::open(&self.path)?);
         let mut line = Vec::new();
         let mut write_pos = 0u64;
         loop {
             line.clear();
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                break;
-            }
-            if line.last() != Some(&b'\n') {
-                break;
-            }
-            if line.len() <= 1 {
-                continue;
-            }
+            if reader.read_until(b'\\n', &mut line)? == 0 { break; }
+            if line.last() != Some(&b'\\n') || line.len() <= 1 { continue; }
             let recent = serde_json::from_slice::<JournalEvent>(&line)
                 .ok()
                 .is_some_and(|event| event.received_ts_ms >= cutoff_ms);
-            if recent {
-                self.file.seek(SeekFrom::Start(write_pos))?;
-                self.file.write_all(&line)?;
-                write_pos = write_pos.saturating_add(line.len() as u64);
+            if !recent { continue; }
+            if skip_bytes > 0 {
+                skip_bytes = skip_bytes.saturating_sub(line.len() as u64);
+                continue;
             }
+            self.file.seek(SeekFrom::Start(write_pos))?;
+            self.file.write_all(&line)?;
+            write_pos = write_pos.saturating_add(line.len() as u64);
         }
         self.file.set_len(write_pos)?;
         self.file.seek(SeekFrom::End(0))?;
