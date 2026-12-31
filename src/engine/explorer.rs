@@ -336,6 +336,18 @@ mod tests {
     }
 
     #[test]
+    fn net_gap_requires_exact_fees_for_both_native_markets() {
+        let mut e = Explorer::new(ExplorerConfig::default());
+        e.set_taker_fee_rate("buy", "BTCUSDT", Some(d("0.001")));
+        assert!(e.net_gap_pct("buy", "BTCUSDT", "sell", "BTCUSDT", d("102"), d("100")).is_none());
+        e.set_taker_fee_rate("sell", "BTCUSDT", Some(d("0.001")));
+        let gap = e.net_gap_pct("buy", "BTCUSDT", "sell", "BTCUSDT", d("102"), d("100")).unwrap();
+        let expected = ((d("102") * d("0.999") * d("0.999") / d("100")) - Decimal::ONE)
+            * Decimal::from(100);
+        assert_eq!(gap, expected);
+    }
+
+    #[test]
     fn unpriced_markets_are_never_retained_as_historical_opportunities() {
         let mut e = Explorer::new(ExplorerConfig { interval_ms: 100, ..Default::default() });
         e.start(0);
