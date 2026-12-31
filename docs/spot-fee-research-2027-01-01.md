@@ -69,6 +69,6 @@ A dash means no rate is supplied to the scanner. It is an intentional block, not
 
 ## Two-leg retention gate
 
-The Explorer now requires verified taker rates for both exact native markets before it can rank or retain a two-leg result. It calculates compounded net return after both taker fees, then applies the configured minimum-gap threshold to that net result. Gross spreads that do not clear both fees are not written to the historical awarded-opportunity list or scoreboard.
+The Explorer now requires verified taker rates for both exact native markets before it can display a qualifying live gap, trigger PaperTrade bounce testing, rank a two-leg result, or retain an awarded opportunity. It calculates compounded net return after both taker fees, then applies the configured minimum-gap threshold to that net result. Gross spreads that do not clear both fees are not written to the historical awarded-opportunity list or scoreboard and cannot trigger PaperTrade bounce tests.
 
 This does not make the public base schedule identical to a user's actual account rate. The registry intentionally avoids assuming volume tiers, fee-token balances, promotions or account-specific negotiated rates.
