@@ -223,6 +223,38 @@ mod tests {
     }
 
     #[test]
+    fn byte_limited_retention_keeps_newest_complete_records() {
+        let path = std::env::temp_dir().join(format!(
+            "arb-engine-journal-limit-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let make_event = |id: &str, at: i64| JournalEvent {
+            schema: 1, event_id: id.into(), event_type: "snapshot".into(),
+            venue: Some("venue_a".into()), market: Some("BTC/USDT".into()),
+            exchange_ts_ms: Some(at), received_ts_ms: at, ingest_monotonic_ns: 1,
+            sequence: None, payload: json!({"book":"a moderately sized payload"}),
+        };
+        let events = vec![make_event("old", 100), make_event("middle", 200), make_event("new", 300)];
+        let encoded_len = |event: &JournalEvent| {
+            let mut bytes = serde_json::to_vec(event).unwrap();
+            bytes.push(b'\\n');
+            bytes.len() as u64
+        };
+        let limit = encoded_len(&events[1]) + encoded_len(&events[2]);
+        let mut journal = EventJournal::open(&path).unwrap();
+        journal.append_batch(&events).unwrap();
+        let removed = journal.retain_since_with_limit(0, limit).unwrap();
+        assert!(removed > 0);
+        assert!(journal.file_size().unwrap() <= limit);
+        drop(journal);
+        let mut ids = Vec::new();
+        replay(&path, |event| { ids.push(event.event_id); Ok(()) }).unwrap();
+        assert_eq!(ids, vec!["middle".to_string(), "new".to_string()]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn batch_append_writes_replayable_complete_records() {
         let path = std::env::temp_dir().join(format!(
             "arb-engine-journal-{}-{}.jsonl",
