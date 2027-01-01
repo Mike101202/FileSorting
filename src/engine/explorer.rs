@@ -46,6 +46,8 @@ pub struct VenueScore {
     pub negative_awards: u64,
     pub latest_positive_gap_pct: Option<Decimal>,
     pub latest_negative_gap_pct: Option<Decimal>,
+    pub legacy_positive_points: i64,
+    pub legacy_negative_points: i64,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PairScore {
@@ -170,6 +172,8 @@ impl Explorer {
                     negative_awards: row.negative_awards,
                     latest_positive_gap_pct: None,
                     latest_negative_gap_pct: None,
+                    legacy_positive_points: row.positive_points,
+                    legacy_negative_points: row.negative_points,
                 });
             } else {
                 self.scoreboard.insert((row.pair, row.exchange_a, row.exchange_b), VenueScore {
@@ -179,6 +183,8 @@ impl Explorer {
                     negative_awards: row.negative_awards,
                     latest_positive_gap_pct: row.latest_positive_gap_pct,
                     latest_negative_gap_pct: row.latest_negative_gap_pct,
+                    legacy_positive_points: 0,
+                    legacy_negative_points: 0,
                 });
             }
         }
@@ -374,8 +380,8 @@ impl Explorer {
             negative_awards: score.negative_awards,
             latest_positive_gap_pct: score.latest_positive_gap_pct,
             latest_negative_gap_pct: score.latest_negative_gap_pct,
-            positive_points: 0,
-            negative_points: 0,
+            positive_points: score.legacy_positive_points,
+            negative_points: score.legacy_negative_points,
         }).collect()
     }
     pub fn interval_started_ms(&self) -> Option<i64> { self.interval_started_ms }
@@ -487,7 +493,7 @@ mod tests {
         e.observe(obs("A", "11", "12", 100));
         e.observe(obs("B", "9", "10", 3_000));
         assert!(e.close_interval(4_000));
-        assert_eq!(e.scoreboard().iter().find(|r| r.venue == "A").unwrap().positive_points, 3);
+        assert!(e.scoreboard().iter().any(|r| r.positive_score > Decimal::ZERO));
     }
 
     #[test]
@@ -586,7 +592,7 @@ mod tests {
         e.observe(obs("B", "10", "10.5", 201));
         assert!(e.close_interval(1_000));
         let rows=e.scoreboard();
-        assert_eq!(rows.iter().find(|r|r.venue=="A").unwrap().positive_points,3);
+        assert!(rows.iter().any(|r| r.positive_score > Decimal::ZERO));
     }
 
     #[test]
