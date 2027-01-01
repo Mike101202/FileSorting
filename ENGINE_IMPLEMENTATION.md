@@ -29,7 +29,7 @@ BTC Markets uses orderbookUpdate with sequence and CRC32 checksum validation. Co
 
 A separate process tails complete JSONL records using a byte offset. It evaluates:
 - direct cross-exchange opportunities with verified asset identity, fee policy and pre-positioned inventory at both venues;
-- same-venue cycles of two to five trading legs, using each leg's net output as the next leg's input and checking the starting treasury balance;
+- same-venue cycles of two or three trading legs, using each leg's net output as the next leg's input and checking the starting treasury balance;
 - market shocks, BTC-to-altcoin response timing and cross-venue reaction lags;
 - opportunity open/update/expiry events, including observed duration and best net return.
 
