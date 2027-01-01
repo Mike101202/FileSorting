@@ -40,11 +40,12 @@ The collector writes validated, normalised order books to `data/live_books.jsonl
 - Stop preserves cumulative scores and discards the unfinished interval.
 - Start begins a fresh interval. A stopped/unfinished interval is never partially scored.
 - Interval progress is shown in the page; the interval closes automatically and resets to a fresh interval.
-- At interval close, Explorer independently ranks qualifying opportunities in both directions for each pair.
-- Forward opportunities are ranked by their best valid spread for each distinct sell venue. The top three sell venues receive +3, +2, and +1.
-- Reverse opportunities are separately calculated in the inverse pair direction (reciprocal prices with bid/ask sides swapped), then ranked by their best valid spread for each distinct reverse sell venue. The top three reverse sell venues receive -3, -2, and -1. Negative points therefore reward the strongest qualifying reverse-direction opportunities; they are not penalties for the worst venues.
-- Every ranked opportunity must use different buy and sell venues, simultaneously fresh books, and meet the same configured minimum-gap cutoff. A candidate that fails the venue split or cutoff cannot receive points.
-- Each venue can appear only once in each directional ranking for a pair in an interval. Ties are resolved deterministically by venue name. If fewer than three venues qualify in a direction, only the available ranks are awarded.
+- At interval close, Explorer retains the strongest qualifying net spread for every directed exchange combination, separately for the canonical pair direction and its inverse. It does not reduce the history to the top three venues.
+- The score baseline is 0.20% net spread after both verified taker fees. At or below 0.20%, a spread earns zero. Each additional 0.01 percentage point adds 0.1 score units: +0.21% = 0.1, +0.30% = 1.0, +0.40% = 2.0.
+- Positive-direction and reverse-direction scores are stored as separate cumulative totals for each canonical asset pair and unordered exchange combination. A change in direction never subtracts from or hides the other direction.
+- Each interval contributes at most one strongest qualifying observation per asset pair, exchange combination, and direction. The scoreboard retains separate interval counts and latest qualifying spread for each direction.
+- Opportunities still require two different venues, simultaneously fresh books, exact verified taker fees for both native markets, and the configured minimum-gap cutoff. Missing fee data cannot earn historical score.
+- Old venue-only scoreboard rows are loaded and displayed as legacy history; new scoring is keyed by the exchange combination and is not merged into those legacy totals.
 
 ## Score persistence
 
