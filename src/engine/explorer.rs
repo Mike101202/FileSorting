@@ -9,12 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Historical score starts above 0.20% net spread; each additional 0.01
 /// percentage point contributes 0.1 score units.
-pub const EXPLORER_SCORE_BASELINE_PCT: Decimal = Decimal::new(20, 2);
-pub const EXPLORER_SCORE_PER_EXCESS_PCT: Decimal = Decimal::new(10, 0);
-
 fn score_for_spread(gap_pct: Decimal) -> Decimal {
-    let excess = gap_pct - EXPLORER_SCORE_BASELINE_PCT;
-    if excess <= Decimal::ZERO { Decimal::ZERO } else { excess * EXPLORER_SCORE_PER_EXCESS_PCT }
+    let baseline = Decimal::from(20) / Decimal::from(100);
+    let excess = gap_pct - baseline;
+    if excess <= Decimal::ZERO {
+        Decimal::ZERO
+    } else {
+        excess * Decimal::from(10)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
