@@ -47,7 +47,7 @@ Historical monitor/replay mode for the existing exchange_book_probe snapshots. I
 | ccxt_feed / native_feed / feed | Six CCXT multi-symbol adapters, three native multiplexed adapters, bounded event flow, reconnect, book state, sequence and checksum invalidation |
 | execution / fees | Decimal full-depth execution, per-fill fees in base, quote, input/output or configured third token, VWAP, slippage, market limits and fee-token balance checks |
 | direct | Direct cross-exchange arbitrage, canonical asset equivalence and pre-positioned inventory |
-| route | Same-venue cycles up to five legs with actual depth and fee output |
+| route | Same-venue cycles up to three legs with actual depth and fee output |
 | transfer | Explicit network, withdrawal fee, minimum, maximum and delay model; not yet connected to route search |
 | treasury | Venue/asset balances, reservations and fill movements |
 | ripple / opportunity | Market shock detection, BTC-to-alt response study, cross-venue lag, opportunity persistence and expiry |
