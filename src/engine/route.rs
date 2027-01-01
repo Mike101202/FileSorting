@@ -26,7 +26,7 @@ struct Edge<'a> {
 }
 
 /// Same-venue executable cycles. Each conversion consumes the actual net output
-/// of the previous leg; all paths are bounded to five trades.
+/// of the previous leg; all paths are bounded to three trades.
 pub fn find_cycles(
     books: &[Book],
     fees: &BTreeMap<(String, String), FeePolicy>,
@@ -83,7 +83,7 @@ pub fn find_cycles(
                 rules,
                 max_age_ms,
                 now_ms,
-                max_legs.clamp(2, 5),
+                max_legs.clamp(2, 3),
                 min_return_pct,
                 &mut path,
                 &mut used,
@@ -206,7 +206,7 @@ pub fn find_linked_inventory_routes(
     max_legs: usize,
     min_return_pct: Decimal,
 ) -> Vec<LinkedInventoryRoute> {
-    let max_legs = max_legs.clamp(2, 5);
+    let max_legs = max_legs.clamp(2, 3);
     let mut by_buy_venue: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     for (index, candidate) in candidates.iter().enumerate() {
         if candidate.base_rebalance_cost_complete
@@ -475,7 +475,7 @@ pub fn find_multi_venue_routes(
             .or_default()
             .push(MultiEdge::Transfer(transfer));
     }
-    let max_trading_legs = max_trading_legs.clamp(2, 5);
+    let max_trading_legs = max_trading_legs.clamp(2, 3);
     let mut out = Vec::new();
     for (start, (native_asset, scale)) in start_codes {
         let available = treasury.available(&start.0, &native_asset) * scale;
@@ -753,7 +753,7 @@ mod multi_venue_tests {
             &treasury,
             2_000,
             10_000,
-            5,
+            3,
             d("1000"),
             d("-100"),
         );
@@ -820,7 +820,7 @@ mod multi_venue_tests {
             &treasury,
             2_000,
             10_000,
-            5,
+            3,
             d("10"),
             d("0.1"),
         );
@@ -837,7 +837,7 @@ mod multi_venue_tests {
             &treasury,
             2_000,
             10_000,
-            5,
+            3,
             d("10"),
             d("0.1"),
         );
