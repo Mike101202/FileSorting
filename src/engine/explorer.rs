@@ -1,15 +1,21 @@
 //! Explorer: interval-based historical exchange/pair scoring.
 //!
 //! This module screens markets only. It does not select or execute trades.
-//! Each interval ranks qualifying forward opportunities and reverse opportunities
-//! independently. Forward sell venues earn +3/+2/+1; reverse buy venues earn
-//! -3/-2/-1. Every ranked opportunity must meet the gap cutoff and use two venues.
+//! Each interval records the strongest qualifying spread for every exchange pair
+//! in both asset directions. Directional scores accumulate independently.
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const EXPLORER_SCORE: i64 = 3;
-const EXPLORER_SCORE_TIERS: [i64; 3] = [3, 2, 1];
+/// Historical score starts above 0.20% net spread; each additional 0.01
+/// percentage point contributes 0.1 score units.
+pub const EXPLORER_SCORE_BASELINE_PCT: Decimal = Decimal::from_parts(20, 0, 0, false, 2);
+pub const EXPLORER_SCORE_PER_EXCESS_PCT: Decimal = Decimal::from(10);
+
+fn score_for_spread(gap_pct: Decimal) -> Decimal {
+    let excess = gap_pct - EXPLORER_SCORE_BASELINE_PCT;
+    if excess <= Decimal::ZERO { Decimal::ZERO } else { excess * EXPLORER_SCORE_PER_EXCESS_PCT }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 pub struct PairKey { pub base: String, pub quote: String }
@@ -34,14 +40,40 @@ pub struct MarketObservation {
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct VenueScore {
-    pub positive_points: i64, pub negative_points: i64,
-    pub positive_awards: u64, pub negative_awards: u64,
+    pub positive_score: Decimal,
+    pub negative_score: Decimal,
+    pub positive_awards: u64,
+    pub negative_awards: u64,
+    pub latest_positive_gap_pct: Option<Decimal>,
+    pub latest_negative_gap_pct: Option<Decimal>,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PairScore {
-    pub pair: PairKey, pub venue: String,
-    pub positive_points: i64, pub negative_points: i64,
-    pub positive_awards: u64, pub negative_awards: u64,
+    pub pair: PairKey,
+    /// Sorted exchange names identify one exchange combination, independent of direction.
+    #[serde(default)]
+    pub exchange_a: String,
+    #[serde(default)]
+    pub exchange_b: String,
+    /// Retained to load old venue-only score files without discarding their history.
+    #[serde(default)]
+    pub venue: String,
+    #[serde(default)]
+    pub positive_score: Decimal,
+    #[serde(default)]
+    pub negative_score: Decimal,
+    #[serde(default)]
+    pub positive_awards: u64,
+    #[serde(default)]
+    pub negative_awards: u64,
+    #[serde(default)]
+    pub latest_positive_gap_pct: Option<Decimal>,
+    #[serde(default)]
+    pub latest_negative_gap_pct: Option<Decimal>,
+    #[serde(default)]
+    pub positive_points: i64,
+    #[serde(default)]
+    pub negative_points: i64,
 }
 #[derive(Clone, Debug)]
 struct IntervalWinner {
@@ -55,10 +87,10 @@ struct IntervalWinner {
 }
 #[derive(Clone, Debug, Default)]
 struct IntervalRanking {
-    /// Best qualifying opportunity for each distinct forward sell venue.
-    forward_by_sell_venue: BTreeMap<String, IntervalWinner>,
-    /// Best qualifying inverse-direction opportunity for each distinct reverse sell venue.
-    reverse_by_sell_venue: BTreeMap<String, IntervalWinner>,
+    /// Best forward opportunity for each directed exchange combination.
+    forward_by_exchange_pair: BTreeMap<(String, String), IntervalWinner>,
+    /// Best inverse-direction opportunity for each directed exchange combination.
+    reverse_by_exchange_pair: BTreeMap<(String, String), IntervalWinner>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -92,7 +124,7 @@ pub struct Explorer {
     config: ExplorerConfig, max_book_age_ms: i64, running: bool, interval_started_ms: Option<i64>,
     latest: BTreeMap<(PairKey, String), MarketObservation>,
     interval_winners: BTreeMap<PairKey, IntervalRanking>,
-    scoreboard: BTreeMap<(PairKey, String), VenueScore>,
+    scoreboard: BTreeMap<(PairKey, String, String), VenueScore>,
     awarded_opportunities: Vec<PairOpportunity>,
     /// Verified taker fee rates keyed by lower-case venue and native market symbol.
     taker_fee_rates: BTreeMap<(String, String), Decimal>,
@@ -128,12 +160,27 @@ impl Explorer {
     pub fn restore_scoreboard(&mut self, rows: Vec<PairScore>) {
         self.scoreboard.clear();
         for row in rows {
-            self.scoreboard.insert((row.pair, row.venue), VenueScore {
-                positive_points: row.positive_points,
-                negative_points: row.negative_points,
-                positive_awards: row.positive_awards,
-                negative_awards: row.negative_awards,
-            });
+            // Legacy rows were keyed only by venue. Keep them visible as legacy
+            // history, but do not merge them into the new exchange-combination scores.
+            if row.exchange_a.is_empty() || row.exchange_b.is_empty() {
+                self.scoreboard.insert((row.pair, String::new(), row.venue), VenueScore {
+                    positive_score: Decimal::ZERO,
+                    negative_score: Decimal::ZERO,
+                    positive_awards: row.positive_awards,
+                    negative_awards: row.negative_awards,
+                    latest_positive_gap_pct: None,
+                    latest_negative_gap_pct: None,
+                });
+            } else {
+                self.scoreboard.insert((row.pair, row.exchange_a, row.exchange_b), VenueScore {
+                    positive_score: row.positive_score,
+                    negative_score: row.negative_score,
+                    positive_awards: row.positive_awards,
+                    negative_awards: row.negative_awards,
+                    latest_positive_gap_pct: row.latest_positive_gap_pct,
+                    latest_negative_gap_pct: row.latest_negative_gap_pct,
+                });
+            }
         }
     }
     pub fn set_max_book_age_ms(&mut self, age_ms: i64) { self.max_book_age_ms = age_ms.max(1); }
@@ -201,8 +248,8 @@ impl Explorer {
         // Build a separate qualifying opportunity for every possible forward
         // sell venue and every possible reverse buy venue. A venue is never
         // paired with itself, and the configured cutoff applies to each candidate.
-        let mut forward: BTreeMap<String, IntervalWinner> = BTreeMap::new();
-        let mut reverse: BTreeMap<String, IntervalWinner> = BTreeMap::new();
+        let mut forward: BTreeMap<(String, String), IntervalWinner> = BTreeMap::new();
+        let mut reverse: BTreeMap<(String, String), IntervalWinner> = BTreeMap::new();
         for bid in &rows {
             for ask in &rows {
                 if bid.venue == ask.venue { continue; }
@@ -227,35 +274,35 @@ impl Explorer {
                 };
                 // Forward ranking is by sell venue: retain that venue's strongest
                 // valid spread, even if a different buy venue is its best counterparty.
-                let replace_forward = forward.get(&bid.venue)
-                    .map(|old| gap > old.gap_pct
-                        || (gap == old.gap_pct && ask.venue < old.negative_venue))
+                let forward_key = (ask.venue.clone(), bid.venue.clone());
+                let replace_forward = forward.get(&forward_key)
+                    .map(|old| gap > old.gap_pct)
                     .unwrap_or(true);
-                if replace_forward { forward.insert(bid.venue.clone(), candidate.clone()); }
+                if replace_forward { forward.insert(forward_key, candidate.clone()); }
 
                 // Inverse direction swaps the market sides: the canonical ask venue
                 // becomes the reverse sell venue, and the canonical bid venue
                 // becomes the reverse buy venue. The reciprocal prices preserve
                 // the same executable spread in the opposite asset flow.
-                let replace_reverse = reverse.get(&ask.venue)
-                    .map(|old| gap > old.gap_pct
-                        || (gap == old.gap_pct && bid.venue < old.positive_venue))
+                let reverse_key = (bid.venue.clone(), ask.venue.clone());
+                let replace_reverse = reverse.get(&reverse_key)
+                    .map(|old| gap > old.gap_pct)
                     .unwrap_or(true);
-                if replace_reverse { reverse.insert(ask.venue.clone(), candidate); }
+                if replace_reverse { reverse.insert(reverse_key, candidate); }
             }
         }
         let ranking = self.interval_winners.entry(pair.clone()).or_default();
-        for (venue, candidate) in forward {
-            let replace = ranking.forward_by_sell_venue.get(&venue)
+        for (exchange_pair, candidate) in forward {
+            let replace = ranking.forward_by_exchange_pair.get(&exchange_pair)
                 .map(|old| candidate.gap_pct > old.gap_pct)
                 .unwrap_or(true);
-            if replace { ranking.forward_by_sell_venue.insert(venue, candidate); }
+            if replace { ranking.forward_by_exchange_pair.insert(exchange_pair, candidate); }
         }
-        for (venue, candidate) in reverse {
-            let replace = ranking.reverse_by_sell_venue.get(&venue)
+        for (exchange_pair, candidate) in reverse {
+            let replace = ranking.reverse_by_exchange_pair.get(&exchange_pair)
                 .map(|old| candidate.gap_pct > old.gap_pct)
                 .unwrap_or(true);
-            if replace { ranking.reverse_by_sell_venue.insert(venue, candidate); }
+            if replace { ranking.reverse_by_exchange_pair.insert(exchange_pair, candidate); }
         }
     }
     /// Close an elapsed interval, rank up to three qualifying opportunities in
@@ -265,29 +312,32 @@ impl Explorer {
             self.interval_started_ms = Some(now_ms); return false;
         };
         if now_ms.saturating_sub(started) < self.config.interval_ms { return false; }
-        for (pair, ranking) in std::mem::take(&mut self.interval_winners) {
-            let mut forward: Vec<IntervalWinner> = ranking.forward_by_sell_venue.into_values().collect();
-            forward.sort_by(|a, b| b.gap_pct.cmp(&a.gap_pct)
-                .then_with(|| a.positive_venue.cmp(&b.positive_venue)));
-            for (winner, points) in forward.into_iter().zip(EXPLORER_SCORE_TIERS) {
+        for ( (pair, ranking) ) in std::mem::take(&mut self.interval_winners) {
+            for winner in ranking.forward_by_exchange_pair.into_values() {
+                let score_delta = score_for_spread(winner.gap_pct);
+                if score_delta <= Decimal::ZERO { continue; }
                 self.awarded_opportunities.push(PairOpportunity {
                     pair: pair.clone(), buy_venue: winner.negative_venue.clone(),
                     sell_venue: winner.positive_venue.clone(), bid: winner.bid, ask: winner.ask,
                     gap_pct: winner.gap_pct, awarded_at_ms: now_ms,
                     buy_market: winner.buy_market, sell_market: winner.sell_market,
                 });
-                let score = self.scoreboard.entry((pair.clone(), winner.positive_venue)).or_default();
-                score.positive_points += points;
+                let (exchange_a, exchange_b) = if winner.negative_venue <= winner.positive_venue {
+                    (winner.negative_venue.clone(), winner.positive_venue.clone())
+                } else {
+                    (winner.positive_venue.clone(), winner.negative_venue.clone())
+                };
+                let score = self.scoreboard.entry((pair.clone(), exchange_a, exchange_b)).or_default();
+                score.positive_score += score_delta;
                 score.positive_awards += 1;
+                score.latest_positive_gap_pct = Some(winner.gap_pct);
             }
 
-            let mut reverse: Vec<IntervalWinner> = ranking.reverse_by_sell_venue.into_values().collect();
-            reverse.sort_by(|a, b| b.gap_pct.cmp(&a.gap_pct)
-                .then_with(|| a.negative_venue.cmp(&b.negative_venue)));
-            for (winner, points) in reverse.into_iter().zip(EXPLORER_SCORE_TIERS) {
-                // Record the actual reverse flow: buy the quote asset at the
-                // canonical bid venue and sell it at the canonical ask venue.
-                // Its inverse order-book prices are reciprocal and side-swapped.
+            for winner in ranking.reverse_by_exchange_pair.into_values() {
+                let score_delta = score_for_spread(winner.gap_pct);
+                if score_delta <= Decimal::ZERO { continue; }
+                // Reverse flow is retained independently; it never subtracts from
+                // the positive-direction score for the same pair of exchanges.
                 self.awarded_opportunities.push(PairOpportunity {
                     pair: pair.clone(), buy_venue: winner.positive_venue.clone(),
                     sell_venue: winner.negative_venue.clone(),
@@ -296,9 +346,15 @@ impl Explorer {
                     gap_pct: winner.gap_pct, awarded_at_ms: now_ms,
                     buy_market: winner.sell_market, sell_market: winner.buy_market,
                 });
-                let score = self.scoreboard.entry((pair.clone(), winner.negative_venue)).or_default();
-                score.negative_points -= points;
+                let (exchange_a, exchange_b) = if winner.positive_venue <= winner.negative_venue {
+                    (winner.positive_venue.clone(), winner.negative_venue.clone())
+                } else {
+                    (winner.negative_venue.clone(), winner.positive_venue.clone())
+                };
+                let score = self.scoreboard.entry((pair.clone(), exchange_a, exchange_b)).or_default();
+                score.negative_score += score_delta;
                 score.negative_awards += 1;
+                score.latest_negative_gap_pct = Some(winner.gap_pct);
             }
         }
         self.awarded_opportunities.sort_by(|a,b| b.awarded_at_ms.cmp(&a.awarded_at_ms));
@@ -307,10 +363,19 @@ impl Explorer {
         true
     }
     pub fn scoreboard(&self) -> Vec<PairScore> {
-        self.scoreboard.iter().map(|((pair, venue), score)| PairScore {
-            pair: pair.clone(), venue: venue.clone(),
-            positive_points: score.positive_points, negative_points: score.negative_points,
-            positive_awards: score.positive_awards, negative_awards: score.negative_awards,
+        self.scoreboard.iter().map(|((pair, exchange_a, exchange_b), score)| PairScore {
+            pair: pair.clone(),
+            exchange_a: exchange_a.clone(),
+            exchange_b: exchange_b.clone(),
+            venue: if exchange_a.is_empty() { exchange_b.clone() } else { String::new() },
+            positive_score: score.positive_score,
+            negative_score: score.negative_score,
+            positive_awards: score.positive_awards,
+            negative_awards: score.negative_awards,
+            latest_positive_gap_pct: score.latest_positive_gap_pct,
+            latest_negative_gap_pct: score.latest_negative_gap_pct,
+            positive_points: 0,
+            negative_points: 0,
         }).collect()
     }
     pub fn interval_started_ms(&self) -> Option<i64> { self.interval_started_ms }
@@ -453,31 +518,39 @@ mod tests {
     }
 
     #[test]
-    fn awards_three_two_one_and_negative_three_two_one_to_best_qualifying_venues() {
-        let mut e = test_explorer(ExplorerConfig { interval_ms: 1_000,
-            minimum_gap_pct: "0.1".parse().unwrap(), ..Default::default() });
+    fn spread_score_is_linear_and_positive_and_negative_directions_never_cancel() {
+        let mut e = test_explorer(ExplorerConfig {
+            interval_ms: 100,
+            minimum_gap_pct: "0.20".parse().unwrap(),
+            ..Default::default()
+        });
         e.start(0);
-        // Each venue has a distinct best qualifying counterparty. All opportunities
-        // meet the cutoff and all buy/sell legs are on different venues.
-        e.observe(obs("A", "12.00", "12.10", 10));
-        e.observe(obs("B", "11.00", "11.10", 11));
-        e.observe(obs("C", "10.00", "10.10", 12));
-        e.observe(obs("D", "9.00", "9.10", 13));
-        assert!(!e.close_interval(999));
-        assert!(e.close_interval(1_000));
-        let scores = e.scoreboard();
-        let points = |venue: &str| scores.iter().find(|s| s.venue == venue)
-            .map(|s| (s.positive_points, s.negative_points)).unwrap_or((0, 0));
-        assert_eq!(points("A"), (3, 0));
-        assert_eq!(points("B"), (2, -1));
-        assert_eq!(points("C"), (1, -2));
-        assert_eq!(points("D"), (0, -3));
+        // A is the higher-priced venue: buying on B and selling on A gives +0.30%.
+        e.observe(obs("A", "100.30", "100.31", 1));
+        e.observe(obs("B", "99.99", "100.00", 2));
+        assert!(e.close_interval(100));
+        let first = e.scoreboard().into_iter().find(|row| row.exchange_a == "A" && row.exchange_b == "B").unwrap();
+        assert_eq!(first.positive_score, d("1.0"));
+        assert_eq!(first.negative_score, d("1.0"));
+        assert_eq!(first.positive_awards, 1);
+        assert_eq!(first.negative_awards, 1);
 
-        let reverse = e.awarded_opportunities().iter()
-            .find(|op| op.buy_venue == "A" && op.sell_venue == "D")
-            .expect("reverse opportunity must swap the venues");
-        assert_eq!(reverse.bid, Decimal::ONE / Decimal::from_str_exact("9.10").unwrap());
-        assert_eq!(reverse.ask, Decimal::ONE / Decimal::from_str_exact("12.00").unwrap());
+        // A further +0.01 percentage point adds 0.1, not another rank tier.
+        e.start(101);
+        e.observe(obs("A", "100.31", "100.32", 102));
+        e.observe(obs("B", "99.99", "100.00", 103));
+        assert!(e.close_interval(201));
+        let second = e.scoreboard().into_iter().find(|row| row.exchange_a == "A" && row.exchange_b == "B").unwrap();
+        assert!(second.positive_score > first.positive_score);
+        assert!(second.negative_score > first.negative_score);
+    }
+
+    #[test]
+    fn score_is_zero_at_or_below_twenty_basis_points() {
+        assert_eq!(score_for_spread(d("0.20")), Decimal::ZERO);
+        assert_eq!(score_for_spread(d("0.19")), Decimal::ZERO);
+        assert_eq!(score_for_spread(d("0.21")), d("0.1"));
+        assert_eq!(score_for_spread(d("0.30")), d("1.0"));
     }
 
     #[test]
