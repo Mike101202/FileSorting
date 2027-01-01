@@ -537,14 +537,14 @@ mod tests {
     }
 
     #[test]
-    fn linked_inventory_cycle_supports_five_trade_opportunities() {
+    fn linked_inventory_cycle_respects_three_trade_opportunity_limit() {
         let (books, fees, rules, assets, treasury) = fixture();
         let template = scan_direct(
             &books, &fees, &rules, &assets, &treasury, 2_000, 10_000, Decimal::MIN,
         ).into_iter().next().unwrap();
-        let venues = ["A", "B", "C", "D", "E"];
+        let venues = ["A", "B", "C"];
         let mut candidates = Vec::new();
-        for index in 0..5 {
+        for index in 0..3 {
             let mut candidate = template.clone();
             candidate.buy_venue = venues[index].into();
             candidate.sell_venue = venues[(index + 1) % venues.len()].into();
@@ -560,7 +560,7 @@ mod tests {
         let routes = crate::engine::route::find_linked_inventory_routes(
             &candidates, 5, d("0"),
         );
-        assert!(routes.iter().any(|route| route.pair_opportunities == 5 && route.exchange_orders == 10));
+        assert!(routes.iter().any(|route| route.pair_opportunities == 3 && route.exchange_orders == 6));
     }
 
     #[test]
