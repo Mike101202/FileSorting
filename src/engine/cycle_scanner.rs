@@ -14,7 +14,7 @@ use std::{collections::{BTreeMap, BTreeSet}, fs, io, path::Path};
 fn default_future_skew() -> i64 { 1_000 }
 fn default_history() -> usize { 2_000 }
 fn default_verified() -> bool { true }
-fn default_step_lengths() -> Vec<usize> { vec![2, 3, 4, 5] }
+fn default_step_lengths() -> Vec<usize> { vec![2, 3] }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CycleLegConfig {
@@ -55,8 +55,8 @@ impl CycleScannerConfig {
         if self.max_book_age_ms < 0 || self.max_future_skew_ms < 0 {
             return Err("book age and future skew limits cannot be negative".into());
         }
-        if self.step_lengths.is_empty() || self.step_lengths.iter().any(|n| !(2..=5).contains(n)) {
-            return Err("step_lengths must contain one or more values from 2 to 5".into());
+        if self.step_lengths.is_empty() || self.step_lengths.iter().any(|n| !(2..=3).contains(n)) {
+            return Err("step_lengths must contain one or more values from 2 to 3".into());
         }
         for cycle in &self.cycles { validate_cycle(cycle)?; }
         Ok(())
@@ -64,8 +64,8 @@ impl CycleScannerConfig {
 }
 
 pub fn validate_cycle(cycle: &CycleConfig) -> Result<(), String> {
-    if !(2..=5).contains(&cycle.legs.len()) {
-        return Err(format!("{}: cycle must contain 2 to 5 legs", cycle.name));
+    if !(2..=3).contains(&cycle.legs.len()) {
+        return Err(format!("{}: cycle must contain 2 to 3 legs", cycle.name));
     }
     for leg in &cycle.legs {
         if leg.venue.trim().is_empty() || leg.sell_asset.trim().is_empty()
@@ -446,7 +446,7 @@ impl CycleScoreboard {
     }
 }
 
-/// Discover closed directed cycles of two through five legs from live spot books.
+/// Discover closed directed cycles of two or three legs from live spot books.
 /// Exchanges may repeat; the complete cycle is evaluated as one compounded return.
 pub fn generate_cycles(
     books: &[Book], _fees: &BTreeMap<String, VenueFee>, cfg: &CycleScannerConfig,
@@ -475,11 +475,11 @@ pub fn generate_cycles(
             }).collect::<Vec<_>>().join("|")).collect();
             let signature=rotations.iter().min().cloned().unwrap_or_default();
             // Two-leg cross-venue arbitrage is the base case of this same route graph.
-            // It must never be disabled by the optional 3/4/5-leg path-length filter.
+            // It must never be disabled by the optional three-leg path-length filter.
             if (legs.len()==2 || step_lengths.contains(&legs.len())) && seen.insert(signature.clone()){out.push(CycleConfig{name:signature,legs});}
             return;
         }
-        if path.len()>=5{return;}
+        if path.len()>=3{return;}
         if let Some(edges)=outgoing.get(current){for edge in edges{
             if out.len()>=limit{break;}
             let market=(edge.venue.to_ascii_lowercase(),edge.symbol.to_ascii_lowercase());
@@ -525,7 +525,7 @@ mod tests {
     fn config() -> CycleScannerConfig {
         CycleScannerConfig { cycles: vec![cycle()], min_net_product: d("1.0020"),
             max_book_age_ms: 20_000, max_future_skew_ms: 1_000,
-            max_history_per_cycle: 2_000, require_verified_fees: true, step_lengths: vec![2,3,4,5] }
+            max_history_per_cycle: 2_000, require_verified_fees: true, step_lengths: vec![2,3] }
     }
 
     #[test]
@@ -629,7 +629,7 @@ mod tests {
             ("venue_b".to_string(), fee("0.001")),
         ]);
         let mut cfg = config();
-        cfg.step_lengths = vec![3, 4, 5];
+        cfg.step_lengths = vec![3];
         cfg.min_net_product = d("1.002");
 
         let candidates = generate_cycles(&books, &fees, &cfg, 10_000, 100);
@@ -651,7 +651,7 @@ mod tests {
             mk_book("venue_b", "DOGEUSDT", "DOGE", "USDT", "0.099", "0.102", 10_000),
         ];
         let mut cfg = config();
-        cfg.step_lengths = vec![3, 4, 5];
+        cfg.step_lengths = vec![3];
         let candidates = generate_cycles(&books, &fees(), &cfg, 10_000, 100);
         assert!(candidates.iter().any(|candidate| candidate.legs.len() == 2),
             "market matching must be reported independently of whether a spread is profitable");
