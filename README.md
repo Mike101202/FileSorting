@@ -40,7 +40,7 @@ The Explorer page includes a **Cycle test controls** selector. It offers these s
 
 Changing the selector sends the selected `step_lengths` to the Explorer API. The server validates the values (only 2 and 3 are accepted), saves the updated scanner configuration to `config/three_way_cycles.json`, and applies it to subsequent scans.
 
-If `step_lengths` is absent from the JSON configuration, the scanner's backward-compatible default is `[3]`. The UI selection is therefore the way to change the active cycle lengths.
+If `step_lengths` is absent from the JSON configuration, the scanner's default is `[2, 3]`. The UI selection is therefore the way to change the active cycle lengths.
 
 ## How path discovery works
 
@@ -167,7 +167,7 @@ Current checked-in values:
 - `max_future_skew_ms`: `1000`;
 - `require_verified_fees`: `true`;
 - `max_history_per_cycle`: `2000`;
-- `step_lengths`: omitted, so the code default is `[3]` until changed in the UI.
+- `step_lengths`: omitted, so the code default is `[2, 3]` until changed in the UI.
 
 The scanner also receives a maximum candidate count from its caller. That limit bounds discovery work and the number of candidates returned; it is not a profitability filter.
 
