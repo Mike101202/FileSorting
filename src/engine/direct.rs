@@ -558,7 +558,7 @@ mod tests {
             candidates.push(candidate);
         }
         let routes = crate::engine::route::find_linked_inventory_routes(
-            &candidates, 5, d("0"),
+            &candidates, 3, d("0"),
         );
         assert!(routes.iter().any(|route| route.pair_opportunities == 3 && route.exchange_orders == 6));
     }
