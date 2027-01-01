@@ -1,10 +1,10 @@
-# 3waytest — Dynamic Multi-Leg Arbitrage Research Scanner
+# FileSorting — Historical-Lead Arbitrage Research Scanner
 
-**Branch:** `3waytest`  
-**Purpose:** discover and evaluate closed spot-market conversion cycles of 2, 3, 4 or 5 legs from current market books.  
+**Active development branch:** `explorerMulti`  
+**Purpose:** discover and evaluate closed spot-market conversion cycles of 2 or 3 legs from current market books.  
 **Execution:** research/paper scanning only. The cycle scanner does not place, amend or cancel exchange orders and does not transfer assets.
 
-This README describes the `3waytest` branch. It is not a description of `main` or `PaperTrade`. Keep this work on `3waytest` unless the repository owner explicitly requests otherwise.
+This README describes the `explorerMulti` branch. It is not a description of `main` or `PaperTrade`. Keep this work on `explorerMulti`; do not merge into `main` or `PaperTrade` unless explicitly requested.
 
 > A qualifying cycle is a calculated market-data observation, not proof that all legs could be filled. The scanner uses current top-of-book prices and available top-level quantity; it does not model queue position, partial fills, order-book movement during execution or exchange matching behaviour.
 
@@ -15,7 +15,7 @@ The branch contains a dynamic multi-leg cycle scanner alongside the existing Exp
 The cycle scanner:
 
 - discovers candidate paths from the currently available spot-market books rather than relying on a list of hand-written route examples;
-- supports cycles of 2 through 5 legs;
+- supports cycles of two or three legs;
 - evaluates only the cycle lengths selected in the Explorer **Cycle test controls**;
 - permits an exchange to appear on more than one leg, so same-exchange and cross-exchange combinations can be discovered;
 - does not require each leg to be individually profitable;
@@ -36,12 +36,9 @@ The Explorer page includes a **Cycle test controls** selector. It offers these s
 |---|---|
 | 2 | 2-leg cycles |
 | 3 | 3-leg cycles |
-| 3 and 4 | 3- and 4-leg cycles |
-| 4 | 4-leg cycles |
-| 3, 4 and 5 | 3-, 4- and 5-leg cycles |
-| 5 | 5-leg cycles |
+| 2 and 3 | 2- and 3-leg cycles |
 
-Changing the selector sends the selected `step_lengths` to the Explorer API. The server validates the values (only 2, 3, 4 and 5 are accepted), saves the updated scanner configuration to `config/three_way_cycles.json`, and applies it to subsequent scans.
+Changing the selector sends the selected `step_lengths` to the Explorer API. The server validates the values (only 2 and 3 are accepted), saves the updated scanner configuration to `config/three_way_cycles.json`, and applies it to subsequent scans.
 
 If `step_lengths` is absent from the JSON configuration, the scanner's backward-compatible default is `[3]`. The UI selection is therefore the way to change the active cycle lengths.
 
@@ -57,7 +54,7 @@ The evaluator later chooses the correct side of the order book for the requested
 The current discovery rules are:
 
 1. A candidate must close on its starting asset.
-2. Candidate length must be one of the selected step lengths and cannot exceed five legs.
+2. Candidate length must be one of the selected step lengths and cannot exceed three legs.
 3. The same venue/native-symbol market cannot be used twice in one candidate.
 4. An asset already visited in the path cannot be revisited as an intermediate asset; returning to the start asset closes the cycle.
 5. A venue may be used on multiple different legs. Venue uniqueness is not required.
@@ -140,7 +137,7 @@ The branch also retains the earlier PaperTrade pair-bounce system. That workflow
 That pair-bounce workflow is not the multi-leg cycle scanner:
 
 - a pair bounce measures whether a two-venue spread persists across fresh requests;
-- a cycle outcome evaluates a complete 2–5-leg asset-conversion path after applying each leg's fee.
+- a cycle outcome evaluates a complete 2- or 3-leg asset-conversion path after applying each leg's fee.
 
 Keep their scoreboards and conclusions distinct.
 
@@ -160,7 +157,7 @@ Relevant fields:
 | `max_future_skew_ms` | Permitted future timestamp skew |
 | `require_verified_fees` | Whether every leg must use a verified taker fee |
 | `max_history_per_cycle` | Maximum retained samples per cycle |
-| `step_lengths` | Selected cycle lengths, from 2 through 5 |
+| `step_lengths` | Selected cycle lengths: 2 or 3 |
 
 Current checked-in values:
 
@@ -176,14 +173,14 @@ The scanner also receives a maximum candidate count from its caller. That limit 
 
 ## Build and start
 
-Use the `3waytest` branch:
+Use the `explorerMulti` branch:
 
 ```bash
 cd ~/Downloads/arbitrage/FileSorting
 
 git fetch origin
-git switch 3waytest
-git reset --hard origin/3waytest
+git switch -C explorerMulti origin/explorerMulti
+git reset --hard origin/explorerMulti
 
 bash scripts/start.sh
 ```
