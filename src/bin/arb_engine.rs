@@ -1634,7 +1634,7 @@ fn append_direct_opportunities(
                         .collect();
                     let linked = find_linked_inventory_routes(
                         &all_candidates,
-                        5,
+                        3,
                         risk_config.min_net_return_pct,
                     );
                     for route in linked.into_iter().take(20) {
@@ -1951,7 +1951,7 @@ fn append_direct_opportunities(
                 treasury,
                 risk_config.max_book_age_ms,
                 now_ms,
-                5,
+                3,
                 Decimal::ONE,
                 risk_config.min_net_return_pct,
             ) {
@@ -2018,7 +2018,7 @@ fn append_direct_opportunities(
             treasury,
             risk_config.max_book_age_ms,
             now_ms,
-            5,
+            3,
             decimal_env("ARB_ROUTE_SEED", "1"),
             risk_config.min_net_return_pct,
         );
