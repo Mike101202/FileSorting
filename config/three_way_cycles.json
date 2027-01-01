@@ -7,8 +7,6 @@
   "max_history_per_cycle": 2000,
   "step_lengths": [
     2,
-    3,
-    4,
-    5
+    3
   ]
 }
