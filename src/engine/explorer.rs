@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Historical score starts above 0.20% net spread; each additional 0.01
 /// percentage point contributes 0.1 score units.
-pub const EXPLORER_SCORE_BASELINE_PCT: Decimal = Decimal::from_parts(20, 0, 0, false, 2);
-pub const EXPLORER_SCORE_PER_EXCESS_PCT: Decimal = Decimal::from(10);
+pub const EXPLORER_SCORE_BASELINE_PCT: Decimal = Decimal::new(20, 2);
+pub const EXPLORER_SCORE_PER_EXCESS_PCT: Decimal = Decimal::new(10, 0);
 
 fn score_for_spread(gap_pct: Decimal) -> Decimal {
     let excess = gap_pct - EXPLORER_SCORE_BASELINE_PCT;
@@ -311,14 +311,14 @@ impl Explorer {
             if replace { ranking.reverse_by_exchange_pair.insert(exchange_pair, candidate); }
         }
     }
-    /// Close an elapsed interval, rank up to three qualifying opportunities in
-    /// each direction independently, purge interval observations, and retain scores.
+    /// Close an elapsed interval, score every qualifying exchange combination
+    /// independently in both directions, purge interval observations, and retain scores.
     pub fn close_interval(&mut self, now_ms: i64) -> bool {
         let Some(started) = self.interval_started_ms else {
             self.interval_started_ms = Some(now_ms); return false;
         };
         if now_ms.saturating_sub(started) < self.config.interval_ms { return false; }
-        for ( (pair, ranking) ) in std::mem::take(&mut self.interval_winners) {
+        for (pair, ranking) in std::mem::take(&mut self.interval_winners) {
             for winner in ranking.forward_by_exchange_pair.into_values() {
                 let score_delta = score_for_spread(winner.gap_pct);
                 if score_delta <= Decimal::ZERO { continue; }
