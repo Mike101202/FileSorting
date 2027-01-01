@@ -538,6 +538,19 @@ mod tests {
         assert_eq!(cfg.min_net_product, d("1.0020"));
         assert_eq!(cfg.max_future_skew_ms, 1_000);
         assert!(cfg.require_verified_fees);
+        assert_eq!(cfg.step_lengths, vec![2, 3]);
+    }
+
+    #[test]
+    fn cycle_validation_enforces_the_three_leg_ceiling() {
+        let mut oversized = cycle();
+        oversized.legs.push(CycleLegConfig {
+            venue: "venue_d".into(),
+            sell_asset: "ASSET_A".into(),
+            buy_asset: "ASSET_D".into(),
+            min_order_usd: Decimal::ZERO,
+        });
+        assert!(validate_cycle(&oversized).is_err());
     }
 
     #[test]
