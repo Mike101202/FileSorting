@@ -49,7 +49,8 @@ jobs:
             --bin explorer
       - name: Launch the release application and verify both local web services
         run: |
-          scripts/start.sh > /tmp/arbitrage-start.log 2>&1 &
+          chmod +x scripts/start.sh
+          ./scripts/start.sh > /tmp/arbitrage-start.log 2>&1 &
           START_PID=$!
           trap 'kill "$START_PID" 2>/dev/null || true; pkill -P "$START_PID" 2>/dev/null || true' EXIT
           CONTROL_OK=0
