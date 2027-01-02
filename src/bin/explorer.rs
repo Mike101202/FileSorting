@@ -145,7 +145,8 @@ async fn state(State(a):State<App>)->Json<serde_json::Value>{
  "scoreboard":r.explorer.scoreboard().into_iter().map(|row|display_score(row,&r.pair_labels)).collect::<Vec<_>>(),
  "papertrade_scoreboard":a.papertrade.scoreboard.lock().await.rows().into_iter().map(|mut row|{row.pair=display_pair(&row.pair,&r.pair_labels);row}).collect::<Vec<_>>(),
  "three_way_status":if r.three_way_fees.configured_venue_names().is_empty(){"no_fee_schedules_loaded — config/fees.json has no venue or account schedules"}else{"scanning_verified_market_fees"},
- "seed_scanner_status":r.seed_status,"seed_queue_pending":r.seed_scheduler.pending_count(),"seed_retired_this_cycle":r.seed_scheduler.retired_count(),"seed_qualified_this_cycle":r.seed_scheduler.qualified_count(),\n  "three_way_book_count":r.three_way_books.len(),"three_way_outcomes":r.three_way_latest,"three_way_step_lengths":r.three_way_config.step_lengths,
+ "seed_scanner_status":r.seed_status,"seed_queue_pending":r.seed_scheduler.pending_count(),"seed_retired_this_cycle":r.seed_scheduler.retired_count(),"seed_qualified_this_cycle":r.seed_scheduler.qualified_count(),
+  "three_way_book_count":r.three_way_books.len(),"three_way_outcomes":r.three_way_latest,"three_way_step_lengths":r.three_way_config.step_lengths,
  "three_way_scoreboard":r.three_way_scoreboard.rows.values().cloned().collect::<Vec<_>>(),
  "three_way_fee_venues":r.three_way_fees.configured_venue_names(),
  "papertrade_attempts":papertrade_attempts}))
