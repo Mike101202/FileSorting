@@ -421,7 +421,8 @@ if r.explorer.is_running(){
 
   // Seed the route search from the directional opportunities awarded by the
   // pair scoreboard. Discovery continues independently above this scheduler.
-  let scoreboard_awards=r.explorer.awarded_opportunities().to_vec();\n  r.seed_scheduler.refresh_from_scoreboard(&scoreboard_awards,now);
+  let scoreboard_awards=r.explorer.awarded_opportunities().to_vec();
+  r.seed_scheduler.refresh_from_scoreboard(&scoreboard_awards,now);
   if r.seed_scheduler.active().is_none(){r.seed_scheduler.next_seed();}
   if let Some(seed)=r.seed_scheduler.active().cloned(){
    // Cycle books retain each venue's native base/quote orientation, but both
