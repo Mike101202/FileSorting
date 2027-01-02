@@ -37,6 +37,36 @@ jobs:
       - name: Best-effort public WebSocket probe (external network dependent)
         continue-on-error: true
         run: timeout 300s cargo run --locked --bin exchange_ws_smoke
+      - name: Build the complete release application used by scripts/start.sh
+        run: |
+          cargo build --release --locked \
+            --bin arb_control \
+            --bin arb_configure \
+            --bin arb_catalogue \
+            --bin arb_setup \
+            --bin market_collector \
+            --bin arb_engine \
+            --bin explorer
+      - name: Launch the release application and verify both local web services
+        run: |
+          scripts/start.sh > /tmp/arbitrage-start.log 2>&1 &
+          START_PID=$!
+          trap 'kill "$START_PID" 2>/dev/null || true; pkill -P "$START_PID" 2>/dev/null || true' EXIT
+          CONTROL_OK=0
+          SETUP_OK=0
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8766/ > /tmp/control-page.html; then CONTROL_OK=1; fi
+            if curl --fail --silent http://127.0.0.1:8765/ > /tmp/setup-page.html; then SETUP_OK=1; fi
+            if [ "$CONTROL_OK" -eq 1 ] && [ "$SETUP_OK" -eq 1 ]; then break; fi
+            sleep 1
+          done
+          if [ "$CONTROL_OK" -ne 1 ] || [ "$SETUP_OK" -ne 1 ]; then
+            cat /tmp/arbitrage-start.log
+            exit 1
+          fi
+          grep -qi '<html' /tmp/control-page.html
+          grep -qi '<html' /tmp/setup-page.html
+          echo "Release supervisor and both local HTTP pages started successfully."
       - name: Run Clippy across all targets and enabled features
         run: cargo clippy --locked --all-targets --all-features
       - name: Validate Python catalogue and metadata scripts
