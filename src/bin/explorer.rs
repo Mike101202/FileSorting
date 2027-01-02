@@ -424,8 +424,12 @@ if r.explorer.is_running(){
   r.seed_scheduler.refresh_from_scoreboard(r.explorer.awarded_opportunities(),now);
   if r.seed_scheduler.active().is_none(){r.seed_scheduler.next_seed();}
   if let Some(seed)=r.seed_scheduler.active().cloned(){
-   let (buy_sell_asset,buy_buy_asset)=if seed.buy_market.reversed{(seed.pair.base.clone(),seed.pair.quote.clone())}else{(seed.pair.quote.clone(),seed.pair.base.clone())};
-   let (sell_sell_asset,sell_buy_asset)=if seed.sell_market.reversed{(seed.pair.quote.clone(),seed.pair.base.clone())}else{(seed.pair.base.clone(),seed.pair.quote.clone())};
+   // Cycle books retain each venue's native base/quote orientation, but both
+   // directed edges are available. Express the seed in canonical pair direction.
+   let buy_sell_asset=seed.pair.quote.clone();
+   let buy_buy_asset=seed.pair.base.clone();
+   let sell_sell_asset=seed.pair.base.clone();
+   let sell_buy_asset=seed.pair.quote.clone();
    let two_leg=CycleConfig{name:format!("seed:{}:{}>{}:{}>{}",seed.pair.base,seed.buy_venue,buy_sell_asset,buy_buy_asset,seed.sell_venue),legs:vec![
     CycleLegConfig{venue:seed.buy_venue.clone(),sell_asset:buy_sell_asset.clone(),buy_asset:buy_buy_asset.clone(),min_order_usd:Decimal::ZERO},
     CycleLegConfig{venue:seed.sell_venue.clone(),sell_asset:sell_sell_asset.clone(),buy_asset:sell_buy_asset.clone(),min_order_usd:Decimal::ZERO}]};
