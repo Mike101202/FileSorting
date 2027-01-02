@@ -52,6 +52,9 @@ pub struct SeedWork {
     pub buy_market: NativeMarket,
     pub sell_market: NativeMarket,
     pub last_gap_pct: rust_decimal::Decimal,
+    /// Sum of the Explorer's per-award score contributions for this direction.
+    pub historical_score: rust_decimal::Decimal,
+    pub award_count: u32,
     pub awarded_at_ms: i64,
     pub stage: SeedStage,
     pub attempts: u32,
@@ -74,7 +77,9 @@ impl SeedScheduler {
     pub fn refresh_from_scoreboard(&mut self, awards: &[PairOpportunity], now_ms: i64) {
         let cutoff = now_ms.saturating_sub(SEED_HISTORY_WINDOW_MS);
         let mut merged = BTreeMap::<SeedId, SeedWork>::new();
-        for row in awards.iter().filter(|row| row.awarded_at_ms >= cutoff && row.awarded_at_ms <= now_ms) {
+        for row in awards.iter().filter(|row| row.awarded_at_ms >= cutoff && row.awarded_at_ms <= now_ms
+            && !row.buy_venue.trim().is_empty() && !row.sell_venue.trim().is_empty()
+            && !row.buy_market.symbol.trim().is_empty() && !row.sell_market.symbol.trim().is_empty()) {
             let id = SeedId::from_opportunity(row);
             if self.retired_this_cycle.contains(&id) || self.qualified_this_cycle.contains(&id) {
                 continue;
@@ -87,11 +92,16 @@ impl SeedScheduler {
                 buy_market: row.buy_market.clone(),
                 sell_market: row.sell_market.clone(),
                 last_gap_pct: row.gap_pct,
+                historical_score: (row.gap_pct - rust_decimal::Decimal::new(20, 2))
+                    .max(rust_decimal::Decimal::ZERO) * rust_decimal::Decimal::from(10),
+                award_count: 1,
                 awarded_at_ms: row.awarded_at_ms,
                 stage: SeedStage::TwoLeg,
                 attempts: 0,
             };
             merged.entry(id).and_modify(|old| {
+                old.award_count = old.award_count.saturating_add(1);
+                old.historical_score += candidate.historical_score;
                 if candidate.awarded_at_ms > old.awarded_at_ms {
                     old.last_gap_pct = candidate.last_gap_pct;
                     old.awarded_at_ms = candidate.awarded_at_ms;
@@ -103,7 +113,9 @@ impl SeedScheduler {
         let mut rows: Vec<_> = merged.into_values().collect();
         // Prioritize strongest recent spread evidence, then recency. Never
         // permanently suppress new or lower-ranked seeds.
-        rows.sort_by(|a, b| b.last_gap_pct.cmp(&a.last_gap_pct)
+        rows.sort_by(|a, b| b.historical_score.cmp(&a.historical_score)
+            .then_with(|| b.award_count.cmp(&a.award_count))
+            .then_with(|| b.last_gap_pct.cmp(&a.last_gap_pct))
             .then_with(|| b.awarded_at_ms.cmp(&a.awarded_at_ms))
             .then_with(|| a.id.cmp(&b.id)));
         let active_id = self.active.as_ref().map(|work| work.id.clone());
@@ -261,6 +273,20 @@ mod tests {
             opportunity("e", "f", "0.2", 100),
         ], 100);
         assert!(scheduler.pending_count() >= 1);
+    }
+
+    #[test]
+    fn historical_directional_score_prioritizes_repeated_awards() {
+        let mut scheduler = SeedScheduler::default();
+        let mut awards = vec![opportunity("a", "b", "0.8", 100)];
+        for at in 101..=108 {
+            awards.push(opportunity("c", "d", "0.3", at));
+        }
+        scheduler.refresh_from_scoreboard(&awards, 108);
+        assert_eq!(scheduler.next_seed().unwrap().buy_venue, "c");
+        let active = scheduler.active().unwrap();
+        assert_eq!(active.award_count, 8);
+        assert_eq!(active.historical_score, Decimal::from(8));
     }
 
     #[test]
