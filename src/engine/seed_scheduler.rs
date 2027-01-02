@@ -37,6 +37,7 @@ pub enum SeedStage {
     TwoLeg,
     ThreeLeg,
     Bounce,
+    BounceRunning,
     RetryTwoLeg,
     Retired,
     Qualified,
@@ -156,6 +157,13 @@ impl SeedScheduler {
             work.stage = SeedStage::Bounce;
             Some(SeedStage::Bounce)
         }
+    }
+
+    pub fn mark_bounce_running(&mut self) -> bool {
+        let Some(work) = self.active.as_mut() else { return false; };
+        if work.stage != SeedStage::Bounce { return false; }
+        work.stage = SeedStage::BounceRunning;
+        true
     }
 
     /// Bounce success retries the same seed's two-leg evaluation. Bounce
