@@ -92,7 +92,10 @@ impl SeedScheduler {
                 buy_market: row.buy_market.clone(),
                 sell_market: row.sell_market.clone(),
                 last_gap_pct: row.gap_pct,
-                historical_score: (row.gap_pct - rust_decimal::Decimal::new(20, 2))
+                // Explorer stores the spread magnitude as positive for both directions.
+                // Be defensive with restored/legacy rows that may carry a signed gap:
+                // ranking must be symmetric for the forward and return direction.
+                historical_score: (row.gap_pct.abs() - rust_decimal::Decimal::new(20, 2))
                     .max(rust_decimal::Decimal::ZERO) * rust_decimal::Decimal::from(10),
                 award_count: 1,
                 awarded_at_ms: row.awarded_at_ms,
@@ -287,6 +290,22 @@ mod tests {
         let active = scheduler.active().unwrap();
         assert_eq!(active.award_count, 8);
         assert_eq!(active.historical_score, Decimal::from(8));
+    }
+
+    #[test]
+    fn historical_directional_score_is_symmetric_for_signed_return_spreads() {
+        let mut scheduler = SeedScheduler::default();
+        scheduler.refresh_from_scoreboard(&[
+            opportunity("a", "b", "0.30", 100),
+            opportunity("c", "d", "-0.30", 100),
+        ], 100);
+        let mut seeds = Vec::new();
+        while let Some(seed) = scheduler.next_seed() {
+            seeds.push((seed.buy_venue.clone(), seed.historical_score));
+            scheduler.active = None;
+        }
+        assert_eq!(seeds.len(), 2);
+        assert!(seeds.iter().all(|(_, score)| *score == Decimal::ONE));
     }
 
     #[test]
