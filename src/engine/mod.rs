@@ -33,6 +33,7 @@ pub mod transfer;
 pub mod treasury;
 pub mod three_venue_scan;
 pub mod cycle_scanner;
+pub mod seed_scheduler;
 mod venues;
 
 pub use model::{Book, BookHealth, FeeRate, Level, MarketKey, Opportunity, RouteLeg, VenueFee};
