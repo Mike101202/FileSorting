@@ -421,7 +421,7 @@ if r.explorer.is_running(){
 
   // Seed the route search from the directional opportunities awarded by the
   // pair scoreboard. Discovery continues independently above this scheduler.
-  r.seed_scheduler.refresh_from_scoreboard(r.explorer.awarded_opportunities(),now);
+  let scoreboard_awards=r.explorer.awarded_opportunities().to_vec();\n  r.seed_scheduler.refresh_from_scoreboard(&scoreboard_awards,now);
   if r.seed_scheduler.active().is_none(){r.seed_scheduler.next_seed();}
   if let Some(seed)=r.seed_scheduler.active().cloned(){
    // Cycle books retain each venue's native base/quote orientation, but both
@@ -430,22 +430,29 @@ if r.explorer.is_running(){
    let buy_buy_asset=seed.pair.base.clone();
    let sell_sell_asset=seed.pair.base.clone();
    let sell_buy_asset=seed.pair.quote.clone();
+   let seed_books:Vec<Book>=books.iter().filter(|book|{
+    let same_pair=(book.market.base==seed.pair.base&&book.market.quote==seed.pair.quote)||(book.market.base==seed.pair.quote&&book.market.quote==seed.pair.base);
+    let buy_seed_market=book.market.venue.eq_ignore_ascii_case(&seed.buy_venue)&&book.market.native_symbol.eq_ignore_ascii_case(&seed.buy_market.symbol);
+    let sell_seed_market=book.market.venue.eq_ignore_ascii_case(&seed.sell_venue)&&book.market.native_symbol.eq_ignore_ascii_case(&seed.sell_market.symbol);
+    let is_seed_venue_pair=same_pair&&(book.market.venue.eq_ignore_ascii_case(&seed.buy_venue)||book.market.venue.eq_ignore_ascii_case(&seed.sell_venue));
+    !is_seed_venue_pair||buy_seed_market||sell_seed_market
+   }).cloned().collect();
    let two_leg=CycleConfig{name:format!("seed:{}:{}>{}:{}>{}",seed.pair.base,seed.buy_venue,buy_sell_asset,buy_buy_asset,seed.sell_venue),legs:vec![
     CycleLegConfig{venue:seed.buy_venue.clone(),sell_asset:buy_sell_asset.clone(),buy_asset:buy_buy_asset.clone(),min_order_usd:Decimal::ZERO},
     CycleLegConfig{venue:seed.sell_venue.clone(),sell_asset:sell_sell_asset.clone(),buy_asset:sell_buy_asset.clone(),min_order_usd:Decimal::ZERO}]};
    match seed.stage{
     SeedStage::TwoLeg|SeedStage::RetryTwoLeg=>{
-     let outcome=evaluate_cycle(&two_leg,&books,&market_fees,&BTreeMap::new(),&three_way_config,now);
+     let outcome=evaluate_cycle(&two_leg,&seed_books,&market_fees,&BTreeMap::new(),&three_way_config,now);
      let qualifies=outcome.evaluation_valid&&outcome.profitable&&outcome.tradeable_at_top;
      r.seed_status=format!("{} {}/{} {} → {}: {}",if seed.stage==SeedStage::TwoLeg{"2-leg"}else{"2-leg retry"},seed.pair.base,seed.pair.quote,seed.buy_venue,seed.sell_venue,if qualifies{"QUALIFIED"}else if outcome.evaluation_valid{"not profitable/tradeable"}else{"unavailable"});
      if seed.stage==SeedStage::TwoLeg{r.seed_scheduler.two_leg_result(qualifies);}else{r.seed_scheduler.retry_result(qualifies);}
     }
     SeedStage::ThreeLeg=>{
-     let candidates=generate_cycles(&books,&market_fees,&three_way_config,now,5_000);
+     let candidates=generate_cycles(&seed_books,&market_fees,&three_way_config,now,5_000);
      let matching:Vec<CycleConfig>=candidates.into_iter().filter(|cycle|cycle.legs.len()==3
       &&cycle.legs.iter().any(|leg|leg.venue.eq_ignore_ascii_case(&seed.buy_venue)&&leg.sell_asset==buy_sell_asset&&leg.buy_asset==buy_buy_asset)
       &&cycle.legs.iter().any(|leg|leg.venue.eq_ignore_ascii_case(&seed.sell_venue)&&leg.sell_asset==sell_sell_asset&&leg.buy_asset==sell_buy_asset)).collect();
-     let qualifies=matching.iter().any(|candidate|{let outcome=evaluate_cycle(candidate,&books,&market_fees,&BTreeMap::new(),&three_way_config,now);outcome.evaluation_valid&&outcome.profitable&&outcome.tradeable_at_top});
+     let qualifies=matching.iter().any(|candidate|{let outcome=evaluate_cycle(candidate,&seed_books,&market_fees,&BTreeMap::new(),&three_way_config,now);outcome.evaluation_valid&&outcome.profitable&&outcome.tradeable_at_top});
      r.seed_status=format!("3-leg expansion {}/{}: {} connected candidates; {}",seed.pair.base,seed.pair.quote,matching.len(),if qualifies{"QUALIFIED"}else{"no qualifying route; bounce next"});
      r.seed_scheduler.three_leg_result(qualifies);
     }
