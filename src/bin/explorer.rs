@@ -18,6 +18,8 @@ use tokio::{io::{AsyncReadExt, AsyncSeekExt}, sync::Mutex};
 #[derive(Clone)] struct PaperTradeShared {
  scoreboard: Arc<Mutex<PaperTradeScoreboard>>,
  active: Arc<Mutex<BTreeMap<String,String>>>,
+ // A route may be bounce-tested once per Explorer scoring interval.
+ triggered_this_interval: Arc<Mutex<BTreeSet<String>>>,
  root: PathBuf,
  scoreboard_path: PathBuf,
 }
@@ -203,8 +205,8 @@ async fn set_polling_interval(State(a):State<App>,Json(c):Json<PollingConfig>)->
  r.poll_interval_ms=c.interval_ms;
  StatusCode::NO_CONTENT
 }
-async fn start(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.explorer.stop();r.latest_books.clear();r.three_way_books.clear();r.three_way_latest.clear();r.latest_gap=None;r.discovered_markets=selected_catalogue_markets(&r.catalogue_markets,&r.venues,&r.coins);r.pairs=r.discovered_markets.values().map(|row|row.pair.clone()).collect();if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not initialise Explorer pair database: {error}");return StatusCode::INTERNAL_SERVER_ERROR;}r.discovery_started_ms=Some(chrono::Utc::now().timestamp_millis());drop(r);a.papertrade.active.lock().await.clear();StatusCode::NO_CONTENT}
-async fn stop(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.discovery_started_ms=None;r.explorer.stop();r.latest_books.clear();r.three_way_books.clear();r.three_way_latest.clear();r.latest_gap=None;drop(r);a.papertrade.active.lock().await.clear();StatusCode::NO_CONTENT}
+async fn start(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.explorer.stop();r.latest_books.clear();r.three_way_books.clear();r.three_way_latest.clear();r.latest_gap=None;r.discovered_markets=selected_catalogue_markets(&r.catalogue_markets,&r.venues,&r.coins);r.pairs=r.discovered_markets.values().map(|row|row.pair.clone()).collect();if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not initialise Explorer pair database: {error}");return StatusCode::INTERNAL_SERVER_ERROR;}r.discovery_started_ms=Some(chrono::Utc::now().timestamp_millis());drop(r);a.papertrade.active.lock().await.clear();a.papertrade.triggered_this_interval.lock().await.clear();StatusCode::NO_CONTENT}
+async fn stop(State(a):State<App>)->StatusCode{let mut r=a.inner.lock().await;r.discovery_started_ms=None;r.explorer.stop();r.latest_books.clear();r.three_way_books.clear();r.three_way_latest.clear();r.latest_gap=None;drop(r);a.papertrade.active.lock().await.clear();a.papertrade.triggered_this_interval.lock().await.clear();StatusCode::NO_CONTENT}
 async fn clear_scoreboard(State(a):State<App>)->StatusCode{
  let mut r=a.inner.lock().await;
  let tmp=r.scoreboard_path.with_extension("json.tmp");
@@ -218,6 +220,7 @@ async fn clear_scoreboard(State(a):State<App>)->StatusCode{
  let papertrade_saved=serde_json::to_vec_pretty(&*papertrade).ok().map(|bytes|std::fs::write(&papertrade_tmp,bytes).and_then(|_|std::fs::rename(&papertrade_tmp,&a.papertrade.scoreboard_path)).is_ok()).unwrap_or(false);
  drop(papertrade);
  a.papertrade.active.lock().await.clear();
+ a.papertrade.triggered_this_interval.lock().await.clear();
  if !papertrade_saved{eprintln!("Could not clear PaperTrade scoreboard");return StatusCode::INTERNAL_SERVER_ERROR;}
  let was_active=r.discovery_started_ms.is_some()||r.explorer.is_running();r.explorer.stop();r.explorer.clear_scoreboard();r.latest_books.clear();r.three_way_books.clear();r.three_way_latest.clear();r.three_way_scoreboard=CycleScoreboard::default();let _=r.three_way_scoreboard.save_atomic(&r.three_way_scoreboard_path);r.latest_gap=None;r.discovered_markets=if was_active{selected_catalogue_markets(&r.catalogue_markets,&r.venues,&r.coins)}else{BTreeMap::new()};r.pairs=r.discovered_markets.values().map(|row|row.pair.clone()).collect();r.discovery_started_ms=if was_active{Some(chrono::Utc::now().timestamp_millis())}else{None};
  if let Err(error)=persist_discovered_markets(&r.database_path,&r.discovered_markets){eprintln!("Could not reset Explorer pair database: {error}");return StatusCode::INTERNAL_SERVER_ERROR;}
@@ -281,6 +284,11 @@ async fn queue_papertrade_bounce(
 ) {
  let pair_key=format!("{}:{}",gap.pair_key.base,gap.pair_key.quote);
  let route_key=format!("{}>{}",gap.buy_venue,gap.sell_venue);
+ let trigger_key=format!("{pair_key}:{route_key}");
+ {
+  let mut triggered=app.papertrade.triggered_this_interval.lock().await;
+  if !triggered.insert(trigger_key){return;}
+ }
  let mut active=app.papertrade.active.lock().await;
  if active.get(&pair_key)==Some(&route_key){return;}
  active.insert(pair_key.clone(),route_key.clone());
@@ -502,6 +510,8 @@ if r.explorer.is_running(){
 }}
  let pairs:Vec<PairKey>=r.pairs.iter().cloned().collect();r.latest_gap=None;let mut inactive=Vec::new();for pair in pairs{if refresh_gap(&mut r,&pair,now).is_none(){inactive.push(pair);}}if !inactive.is_empty(){let mut active=app.papertrade.active.lock().await;for pair in inactive{active.remove(&format!("{}:{}",pair.base,pair.quote));}}
  if r.explorer.is_running() && r.explorer.close_interval(now) {
+    // Permit one fresh bounce per route in each new Explorer scoring interval.
+    a.papertrade.triggered_this_interval.lock().await.clear();
    // Persist cumulative scores before asking the collector to purge this interval.
    let rows=r.explorer.scoreboard();
    let scoreboard_saved=serde_json::to_vec_pretty(&rows).ok().map(|bytes| {
@@ -536,7 +546,7 @@ if r.explorer.is_running(){
  let assets=AssetRegistry::load_jsonl(&assets_path).with_context(||format!("load verified asset registry: {}",assets_path.display()))?;
  let papertrade_scoreboard_path=root.join("papertrade_scoreboard.json");
  let papertrade_scoreboard=if papertrade_scoreboard_path.exists(){serde_json::from_slice::<PaperTradeScoreboard>(&std::fs::read(&papertrade_scoreboard_path)?).context("parse PaperTrade scoreboard")?}else{PaperTradeScoreboard::default()};
- let papertrade=PaperTradeShared{scoreboard:Arc::new(Mutex::new(papertrade_scoreboard)),active:Arc::new(Mutex::new(BTreeMap::new())),root:root.clone(),scoreboard_path:papertrade_scoreboard_path};
+ let papertrade=PaperTradeShared{scoreboard:Arc::new(Mutex::new(papertrade_scoreboard)),active:Arc::new(Mutex::new(BTreeMap::new())),triggered_this_interval:Arc::new(Mutex::new(BTreeSet::new())),root:root.clone(),scoreboard_path:papertrade_scoreboard_path};
  let scoreboard_path=root.join("explorer_scoreboard.json");
  let opportunities_path=root.join("explorer_opportunities.json");
  let health_path=root.join("feed_health/status.jsonl");
