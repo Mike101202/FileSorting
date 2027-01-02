@@ -3,7 +3,8 @@ use arb14_exchange_sweep::engine::{
  assets::AssetRegistry,
  explorer::{Explorer, ExplorerConfig, MarketObservation, PairKey, PairOpportunity, PairScore},
  fees::FeeRegistry,
- cycle_scanner::{CycleOutcome, CycleScannerConfig, CycleScoreboard},
+ cycle_scanner::{evaluate_cycle, generate_cycles, CycleConfig, CycleLegConfig, CycleOutcome, CycleScannerConfig, CycleScoreboard},
+ seed_scheduler::{SeedScheduler, SeedStage},
  papertrade::PaperTradeScoreboard,
  papertrade_runner::{run_bounce_sequence, BounceTrigger},
  Book, FeeRate, VenueFee,
@@ -29,6 +30,7 @@ struct Runtime {
     last_book_by_venue: BTreeMap<String,i64>, feed_health: BTreeMap<String,serde_json::Value>, latest_gap: Option<GapView>, path: PathBuf, health_path: PathBuf, network_path: PathBuf, partial: Vec<u8>,
     three_way_config: CycleScannerConfig, three_way_fees: FeeRegistry, three_way_books: BTreeMap<(String,String),Book>,
     three_way_scoreboard: CycleScoreboard, three_way_latest: Vec<CycleOutcome>, three_way_scoreboard_path: PathBuf, last_three_way_scan_ms: i64,
+    seed_scheduler: SeedScheduler, seed_status: String,
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)] struct DiscoveredMarket { pair: PairKey, venue: String, native_market: arb14_exchange_sweep::engine::explorer::NativeMarket, first_seen_ms: i64 }
 #[derive(Clone, serde::Serialize)] struct GapView { pair:String, pair_key:PairKey, buy_venue:String, sell_venue:String, bid:Decimal, ask:Decimal, gap_pct:Decimal, received_at_ms:i64, buy_market:arb14_exchange_sweep::engine::explorer::NativeMarket, sell_market:arb14_exchange_sweep::engine::explorer::NativeMarket }
@@ -416,6 +418,45 @@ if r.explorer.is_running(){
   let three_way_config=r.three_way_config.clone();
   let outcomes=r.three_way_scoreboard.scan_discovered(&three_way_config,&books,&market_fees,&BTreeMap::new(),now,5_000);
   r.three_way_latest=outcomes;
+
+  // Seed the route search from the directional opportunities awarded by the
+  // pair scoreboard. Discovery continues independently above this scheduler.
+  r.seed_scheduler.refresh_from_scoreboard(r.explorer.awarded_opportunities(),now);
+  if r.seed_scheduler.active().is_none(){r.seed_scheduler.next_seed();}
+  if let Some(seed)=r.seed_scheduler.active().cloned(){
+   let (buy_sell_asset,buy_buy_asset)=if seed.buy_market.reversed{(seed.pair.base.clone(),seed.pair.quote.clone())}else{(seed.pair.quote.clone(),seed.pair.base.clone())};
+   let (sell_sell_asset,sell_buy_asset)=if seed.sell_market.reversed{(seed.pair.quote.clone(),seed.pair.base.clone())}else{(seed.pair.base.clone(),seed.pair.quote.clone())};
+   let two_leg=CycleConfig{name:format!("seed:{}:{}>{}:{}>{}",seed.pair.base,seed.buy_venue,buy_sell_asset,buy_buy_asset,seed.sell_venue),legs:vec![
+    CycleLegConfig{venue:seed.buy_venue.clone(),sell_asset:buy_sell_asset.clone(),buy_asset:buy_buy_asset.clone(),min_order_usd:Decimal::ZERO},
+    CycleLegConfig{venue:seed.sell_venue.clone(),sell_asset:sell_sell_asset.clone(),buy_asset:sell_buy_asset.clone(),min_order_usd:Decimal::ZERO}]};
+   match seed.stage{
+    SeedStage::TwoLeg|SeedStage::RetryTwoLeg=>{
+     let outcome=evaluate_cycle(&two_leg,&books,&market_fees,&BTreeMap::new(),&three_way_config,now);
+     let qualifies=outcome.evaluation_valid&&outcome.profitable&&outcome.tradeable_at_top;
+     r.seed_status=format!("{} {}/{} {} → {}: {}",if seed.stage==SeedStage::TwoLeg{"2-leg"}else{"2-leg retry"},seed.pair.base,seed.pair.quote,seed.buy_venue,seed.sell_venue,if qualifies{"QUALIFIED"}else if outcome.evaluation_valid{"not profitable/tradeable"}else{"unavailable"});
+     if seed.stage==SeedStage::TwoLeg{r.seed_scheduler.two_leg_result(qualifies);}else{r.seed_scheduler.retry_result(qualifies);}
+    }
+    SeedStage::ThreeLeg=>{
+     let candidates=generate_cycles(&books,&market_fees,&three_way_config,now,5_000);
+     let matching:Vec<CycleConfig>=candidates.into_iter().filter(|cycle|cycle.legs.len()==3
+      &&cycle.legs.iter().any(|leg|leg.venue.eq_ignore_ascii_case(&seed.buy_venue)&&leg.sell_asset==buy_sell_asset&&leg.buy_asset==buy_buy_asset)
+      &&cycle.legs.iter().any(|leg|leg.venue.eq_ignore_ascii_case(&seed.sell_venue)&&leg.sell_asset==sell_sell_asset&&leg.buy_asset==sell_buy_asset)).collect();
+     let qualifies=matching.iter().any(|candidate|{let outcome=evaluate_cycle(candidate,&books,&market_fees,&BTreeMap::new(),&three_way_config,now);outcome.evaluation_valid&&outcome.profitable&&outcome.tradeable_at_top});
+     r.seed_status=format!("3-leg expansion {}/{}: {} connected candidates; {}",seed.pair.base,seed.pair.quote,matching.len(),if qualifies{"QUALIFIED"}else{"no qualifying route; bounce next"});
+     r.seed_scheduler.three_leg_result(qualifies);
+    }
+    SeedStage::Bounce=>{
+     if r.seed_scheduler.mark_bounce_running(){
+      r.seed_status=format!("Bounce test running {}/{} {} → {}",seed.pair.base,seed.pair.quote,seed.buy_venue,seed.sell_venue);
+      let root=app.papertrade.root.clone();let scoreboard_path=app.papertrade.scoreboard_path.clone();let scoreboard=app.papertrade.scoreboard.clone();let scheduler_app=app.clone();
+      let trigger=BounceTrigger{opportunity_id:format!("seed-{}-{}",now,NEXT_PAPERTRADE_OPPORTUNITY_ID.fetch_add(1,Ordering::Relaxed)),initial_received_at_ms:now,minimum_gap_pct:r.cutoff,pair:seed.pair.clone(),buy_venue:seed.buy_venue.clone(),sell_venue:seed.sell_venue.clone(),buy_market:seed.buy_market.clone(),sell_market:seed.sell_market.clone()};
+      tokio::spawn(async move{let passed=run_bounce_sequence(root,scoreboard_path,scoreboard,trigger).await;let mut runtime=scheduler_app.inner.lock().await;runtime.seed_scheduler.bounce_result(passed);runtime.seed_status=if passed{"Bounce passed; retrying same seed's 2-leg test".into()}else{"Bounce failed; seed retired for this cycle".into()};});
+     }
+    }
+    SeedStage::BounceRunning=>{}
+    SeedStage::Retired|SeedStage::Qualified=>{}
+   }
+  }else{r.seed_status="No eligible directional scoreboard seeds in the rolling 24-hour window".into();}
   if let Err(error)=r.three_way_scoreboard.save_atomic(&r.three_way_scoreboard_path){eprintln!("Could not persist three-way scoreboard: {error}");}
  }
  if let Some(gap)=refresh_gap(&mut r,&pair,now){bounce_triggers.push((gap,now,r.cutoff));}else{inactive_pairs.push(pair.clone());}
@@ -609,7 +650,7 @@ if r.explorer.is_running(){
  // screening targets and thresholds before explicitly starting comparisons.
  let rt=Runtime{explorer,venues,pairs:selected_pairs,coins,available_coins,interval_ms,poll_interval_ms,cutoff,max_book_age_ms,scoreboard_path,opportunities_path,available_venues,available_pairs,pair_labels,catalogue_markets,assets,latest_books:BTreeMap::new(),discovered_markets:BTreeMap::new(),database_path,discovery_started_ms:None,last_book_by_venue:BTreeMap::new(),feed_health:BTreeMap::new(),latest_gap:None,path,health_path,network_path,partial:Vec::new(),
  three_way_config,three_way_fees,three_way_books:BTreeMap::new(),three_way_scoreboard,
- three_way_latest:Vec::new(),three_way_scoreboard_path,last_three_way_scan_ms:0};
+ three_way_latest:Vec::new(),three_way_scoreboard_path,last_three_way_scan_ms:0,seed_scheduler:SeedScheduler::default(),seed_status:"Waiting for scoreboard seeds".into()};
  let app=App{inner:Arc::new(Mutex::new(rt)),papertrade};let bg=app.clone();tokio::spawn(async move{if let Err(e)=consume(bg).await{eprintln!("Explorer input stopped: {e}")}});
  let health_bg=app.clone();tokio::spawn(async move{if let Err(e)=consume_health(health_bg).await{eprintln!("Explorer feed-health input stopped: {e}")}});
  let router=Router::new().route("/",get(index)).route("/api/state",get(state)).route("/api/start",post(start)).route("/api/stop",post(stop)).route("/api/scoreboard/clear",post(clear_scoreboard)).route("/api/config",post(config)).route("/api/config/max-book-age",post(set_max_book_age)).route("/api/polling/interval",post(set_polling_interval)).route("/api/cycle-steps",post(set_cycle_steps)).with_state(app);
