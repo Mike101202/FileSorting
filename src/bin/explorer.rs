@@ -3,7 +3,7 @@ use arb14_exchange_sweep::engine::{
  assets::AssetRegistry,
  explorer::{Explorer, ExplorerConfig, MarketObservation, PairKey, PairOpportunity, PairScore},
  fees::FeeRegistry,
- cycle_scanner::{evaluate_cycle, generate_cycles, CycleConfig, CycleLegConfig, CycleOutcome, CycleScannerConfig, CycleScoreboard},
+ cycle_scanner::{evaluate_cycle, generate_seeded_three_leg_cycles, CycleConfig, CycleLegConfig, CycleOutcome, CycleScannerConfig, CycleScoreboard},
  seed_scheduler::{SeedScheduler, SeedStage},
  papertrade::PaperTradeScoreboard,
  papertrade_runner::{run_bounce_sequence, BounceTrigger},
@@ -417,8 +417,9 @@ if r.explorer.is_running(){
   }
   let books:Vec<Book>=r.three_way_books.values().cloned().collect();
   let three_way_config=r.three_way_config.clone();
-  let outcomes=r.three_way_scoreboard.scan_discovered(&three_way_config,&books,&market_fees,&BTreeMap::new(),now,5_000);
-  r.three_way_latest=outcomes;
+  // Do not run an unbounded all-market cycle sweep here. Route evaluation is
+  // deliberately driven by one directional scoreboard seed at a time below.
+  r.three_way_latest.clear();
 
   // Seed the route search from the directional opportunities awarded by the
   // pair scoreboard. Discovery continues independently above this scheduler.
@@ -448,16 +449,23 @@ if r.explorer.is_running(){
     SeedStage::TwoLeg|SeedStage::RetryTwoLeg=>{
      let outcome=evaluate_cycle(&two_leg,&seed_books,&market_fees,&BTreeMap::new(),&seed_config,now);
      let qualifies=outcome.evaluation_valid&&outcome.profitable&&outcome.tradeable_at_top;
+     r.three_way_latest=vec![outcome.clone()];
      r.seed_status=format!("{} {}/{} {} → {}: {}",if seed.stage==SeedStage::TwoLeg{"2-leg"}else{"2-leg retry"},seed.pair.base,seed.pair.quote,seed.buy_venue,seed.sell_venue,if qualifies{"QUALIFIED"}else if outcome.evaluation_valid{"not profitable/tradeable"}else{"unavailable"});
      if seed.stage==SeedStage::TwoLeg{r.seed_scheduler.two_leg_result(qualifies);}else{r.seed_scheduler.retry_result(qualifies);}
     }
     SeedStage::ThreeLeg=>{
-     let candidates=generate_cycles(&seed_books,&market_fees,&seed_config,now,5_000);
-     let matching:Vec<CycleConfig>=candidates.into_iter().filter(|cycle|cycle.legs.len()==3
-      &&cycle.legs.iter().any(|leg|leg.venue.eq_ignore_ascii_case(&seed.buy_venue)&&leg.sell_asset==buy_sell_asset&&leg.buy_asset==buy_buy_asset)
-      &&cycle.legs.iter().any(|leg|leg.venue.eq_ignore_ascii_case(&seed.sell_venue)&&leg.sell_asset==sell_sell_asset&&leg.buy_asset==sell_buy_asset)).collect();
-     let qualifies=matching.iter().any(|candidate|{let outcome=evaluate_cycle(candidate,&seed_books,&market_fees,&BTreeMap::new(),&three_way_config,now);outcome.evaluation_valid&&outcome.profitable&&outcome.tradeable_at_top});
-     r.seed_status=format!("3-leg expansion {}/{}: {} connected candidates; {}",seed.pair.base,seed.pair.quote,matching.len(),if qualifies{"QUALIFIED"}else{"no qualifying route; bounce next"});
+     let anchors=vec![
+      (seed.buy_venue.clone(),seed.buy_market.symbol.clone()),
+      (seed.sell_venue.clone(),seed.sell_market.symbol.clone()),
+     ];
+     let matching=generate_seeded_three_leg_cycles(&seed_books,&market_fees,&seed_config,now,500,&anchors);
+     let outcomes:Vec<CycleOutcome>=matching.iter()
+      .map(|candidate|evaluate_cycle(candidate,&seed_books,&market_fees,&BTreeMap::new(),&seed_config,now))
+      .collect();
+     let qualifies=outcomes.iter().any(|outcome|outcome.evaluation_valid&&outcome.profitable&&outcome.tradeable_at_top);
+     r.three_way_latest=outcomes.clone();
+     for outcome in &outcomes { r.three_way_scoreboard.record(outcome,&seed_config); }
+     r.seed_status=format!("3-leg expansion {}/{}: {} seed-connected, fee-verified candidates; {}",seed.pair.base,seed.pair.quote,outcomes.len(),if qualifies{"QUALIFIED"}else{"no qualifying route; bounce next"});
      r.seed_scheduler.three_leg_result(qualifies);
     }
     SeedStage::Bounce=>{
