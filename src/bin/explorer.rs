@@ -437,18 +437,20 @@ if r.explorer.is_running(){
     let is_seed_venue_pair=same_pair&&(book.market.venue.eq_ignore_ascii_case(&seed.buy_venue)||book.market.venue.eq_ignore_ascii_case(&seed.sell_venue));
     !is_seed_venue_pair||buy_seed_market||sell_seed_market
    }).cloned().collect();
+   let mut seed_config=three_way_config.clone();
+   seed_config.min_net_product=Decimal::ONE+(r.cutoff/Decimal::from(100));
    let two_leg=CycleConfig{name:format!("seed:{}:{}>{}:{}>{}",seed.pair.base,seed.buy_venue,buy_sell_asset,buy_buy_asset,seed.sell_venue),legs:vec![
     CycleLegConfig{venue:seed.buy_venue.clone(),sell_asset:buy_sell_asset.clone(),buy_asset:buy_buy_asset.clone(),min_order_usd:Decimal::ZERO},
     CycleLegConfig{venue:seed.sell_venue.clone(),sell_asset:sell_sell_asset.clone(),buy_asset:sell_buy_asset.clone(),min_order_usd:Decimal::ZERO}]};
    match seed.stage{
     SeedStage::TwoLeg|SeedStage::RetryTwoLeg=>{
-     let outcome=evaluate_cycle(&two_leg,&seed_books,&market_fees,&BTreeMap::new(),&three_way_config,now);
+     let outcome=evaluate_cycle(&two_leg,&seed_books,&market_fees,&BTreeMap::new(),&seed_config,now);
      let qualifies=outcome.evaluation_valid&&outcome.profitable&&outcome.tradeable_at_top;
      r.seed_status=format!("{} {}/{} {} → {}: {}",if seed.stage==SeedStage::TwoLeg{"2-leg"}else{"2-leg retry"},seed.pair.base,seed.pair.quote,seed.buy_venue,seed.sell_venue,if qualifies{"QUALIFIED"}else if outcome.evaluation_valid{"not profitable/tradeable"}else{"unavailable"});
      if seed.stage==SeedStage::TwoLeg{r.seed_scheduler.two_leg_result(qualifies);}else{r.seed_scheduler.retry_result(qualifies);}
     }
     SeedStage::ThreeLeg=>{
-     let candidates=generate_cycles(&seed_books,&market_fees,&three_way_config,now,5_000);
+     let candidates=generate_cycles(&seed_books,&market_fees,&seed_config,now,5_000);
      let matching:Vec<CycleConfig>=candidates.into_iter().filter(|cycle|cycle.legs.len()==3
       &&cycle.legs.iter().any(|leg|leg.venue.eq_ignore_ascii_case(&seed.buy_venue)&&leg.sell_asset==buy_sell_asset&&leg.buy_asset==buy_buy_asset)
       &&cycle.legs.iter().any(|leg|leg.venue.eq_ignore_ascii_case(&seed.sell_venue)&&leg.sell_asset==sell_sell_asset&&leg.buy_asset==sell_buy_asset)).collect();
