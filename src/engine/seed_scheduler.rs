@@ -116,9 +116,8 @@ impl SeedScheduler {
         self.cycle_started_at_ms = now_ms;
         self.retired_this_cycle.clear();
         self.qualified_this_cycle.clear();
-        if let Some(active) = self.active.take() {
-            self.pending.push(active);
-        }
+        // Preserve an in-flight seed's current stage across Explorer scoreboard
+        // intervals; only its per-cycle retired/qualified exclusions are reset.
     }
 
     pub fn next_seed(&mut self) -> Option<&SeedWork> {
