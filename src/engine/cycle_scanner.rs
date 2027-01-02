@@ -496,6 +496,100 @@ pub fn generate_cycles(
     out
 }
 
+
+/// Generate only three-leg cycles that contain one of the exact directional
+/// seed markets. Every leg must have a verified, supported taker-fee record.
+/// This avoids enumerating unrelated cycles and reporting thousands of routes
+/// that can never be evaluated.
+pub fn generate_seeded_three_leg_cycles(
+    books: &[Book],
+    fees: &BTreeMap<String, VenueFee>,
+    cfg: &CycleScannerConfig,
+    now_ms: i64,
+    max_cycles: usize,
+    seed_markets: &[(String, String)],
+) -> Vec<CycleConfig> {
+    #[derive(Clone)]
+    struct Edge {
+        venue: String,
+        symbol: String,
+        from: String,
+        to: String,
+    }
+
+    if max_cycles == 0 || !cfg.step_lengths.contains(&3) {
+        return Vec::new();
+    }
+
+    let fee_available = |book: &Book| {
+        let key = format!("{}|{}", book.market.venue.to_ascii_lowercase(), book.market.native_symbol);
+        fees.get(&key)
+            .and_then(|fee| fee.taker.as_ref())
+            .map(|rate| rate.verified)
+            .unwrap_or(false)
+    };
+
+    let mut edges = Vec::<Edge>::new();
+    let mut anchors = BTreeSet::<(String, String)>::new();
+    for (venue, symbol) in seed_markets {
+        anchors.insert((venue.to_ascii_lowercase(), symbol.to_ascii_lowercase()));
+    }
+
+    for book in books {
+        if book_is_valid(book, now_ms, cfg).is_err() || !fee_available(book) {
+            continue;
+        }
+        let venue = book.market.venue.to_ascii_lowercase();
+        let symbol = book.market.native_symbol.to_ascii_lowercase();
+        if anchors.contains(&(venue.clone(), symbol.clone())) {
+            // The exact seed book is included below in both directed orientations.
+        }
+        edges.push(Edge {
+            venue: venue.clone(), symbol: symbol.clone(),
+            from: book.market.base.clone(), to: book.market.quote.clone(),
+        });
+        edges.push(Edge {
+            venue, symbol,
+            from: book.market.quote.clone(), to: book.market.base.clone(),
+        });
+    }
+
+    let mut output = Vec::<CycleConfig>::new();
+    let mut seen = BTreeSet::<String>::new();
+
+    for anchor in edges.iter().filter(|edge| anchors.contains(&(edge.venue.clone(), edge.symbol.clone()))) {
+        for first in edges.iter().filter(|edge| edge.from == anchor.to
+            && edge.to != anchor.from
+            && (edge.venue.as_str(), edge.symbol.as_str()) != (anchor.venue.as_str(), anchor.symbol.as_str())) {
+            for last in edges.iter().filter(|edge| edge.from == first.to
+                && edge.to == anchor.from
+                && (edge.venue.as_str(), edge.symbol.as_str()) != (anchor.venue.as_str(), anchor.symbol.as_str())
+                && (edge.venue.as_str(), edge.symbol.as_str()) != (first.venue.as_str(), first.symbol.as_str())) {
+                let legs = [&*anchor, first, last].into_iter().map(|edge| CycleLegConfig {
+                    venue: edge.venue.clone(),
+                    sell_asset: edge.from.clone(),
+                    buy_asset: edge.to.clone(),
+                    min_order_usd: Decimal::ZERO,
+                }).collect::<Vec<_>>();
+                let rotations = (0..legs.len()).map(|offset| {
+                    (0..legs.len()).map(|index| {
+                        let leg = &legs[(offset + index) % legs.len()];
+                        format!("{}:{}>{}", leg.venue, leg.sell_asset, leg.buy_asset)
+                    }).collect::<Vec<_>>().join("|")
+                }).collect::<Vec<_>>();
+                let signature = rotations.into_iter().min().unwrap_or_default();
+                if seen.insert(signature.clone()) {
+                    output.push(CycleConfig { name: signature, legs });
+                    if output.len() >= max_cycles {
+                        return output;
+                    }
+                }
+            }
+        }
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
