@@ -765,6 +765,29 @@ mod tests {
     }
 
     #[test]
+    fn seeded_generator_only_returns_fee_verified_cycles_containing_the_exact_seed_market() {
+        let books = vec![
+            mk_book("venue_a", "A/B", "A", "B", "2", "2.1", 10_000),
+            mk_book("venue_b", "B/C", "B", "C", "3", "3.1", 10_000),
+            mk_book("venue_c", "C/A", "C", "A", "4", "4.1", 10_000),
+            mk_book("venue_d", "D/E", "D", "E", "5", "5.1", 10_000),
+        ];
+        let fees = books.iter().map(|book| (
+            format!("{}|{}", book.market.venue, book.market.native_symbol),
+            VenueFee { maker: None, taker: Some(FeeRate { rate: d("0.001"), verified: true }) }
+        )).collect::<BTreeMap<_, _>>();
+        let anchors = vec![("venue_a".to_string(), "A/B".to_string())];
+        let generated = generate_seeded_three_leg_cycles(&books, &fees, &config(), 10_000, 100, &anchors);
+        assert!(!generated.is_empty());
+        assert!(generated.iter().all(|route| route.legs.len() == 3
+            && route.legs.iter().any(|leg| leg.venue == "venue_a"
+                && leg.sell_asset == "A" && leg.buy_asset == "B")));
+        let mut missing_fee = fees.clone();
+        missing_fee.remove("venue_c|C/A");
+        assert!(generate_seeded_three_leg_cycles(&books, &missing_fee, &config(), 10_000, 100, &anchors).is_empty());
+    }
+
+    #[test]
     fn automatic_generator_discovers_cycles_from_unconfigured_market_graphs() {
         let books = vec![
             mk_book("venue_a","ASSET_A/ASSET_B","ASSET_A","ASSET_B","20","21",10_000),
