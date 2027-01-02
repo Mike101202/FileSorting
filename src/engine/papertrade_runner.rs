@@ -166,7 +166,9 @@ pub async fn run_bounce_sequence(
     scoreboard_path: PathBuf,
     scoreboard: Arc<Mutex<PaperTradeScoreboard>>,
     trigger: BounceTrigger,
-) {
+) -> bool {
+    let mut qualifying_stages = 0usize;
+    let mut first_direction: Option<bool> = None;
     for stage in [BounceStage::First, BounceStage::Second] {
         let (buy_result, sell_result) = tokio::join!(
             request_leg(&root, &trigger, stage, &trigger.buy_venue, &trigger.buy_market, "buy"),
@@ -220,6 +222,14 @@ pub async fn run_bounce_sequence(
                 break;
             }
         };
+        let direction = gap.is_sign_positive();
+        if gap.abs() >= trigger.minimum_gap_pct {
+            match first_direction {
+                None => { first_direction = Some(direction); qualifying_stages += 1; }
+                Some(previous) if previous == direction => qualifying_stages += 1,
+                Some(_) => {}
+            }
+        }
         {
             let mut board = scoreboard.lock().await;
             for (venue, market, response) in [
@@ -248,6 +258,7 @@ pub async fn run_bounce_sequence(
     if let Err(error) = persist_scoreboard(&board, &scoreboard_path).await {
         eprintln!("PaperTrade scoreboard persistence failed: {error}");
     }
+    qualifying_stages == 2
 }
 
 
