@@ -108,7 +108,7 @@ impl SeedScheduler {
             .then_with(|| a.id.cmp(&b.id)));
         let active_id = self.active.as_ref().map(|work| work.id.clone());
         self.pending = rows.into_iter()
-            .filter(|work| Some(&work.id) != active_id)
+            .filter(|work| active_id.as_ref() != Some(&work.id))
             .collect();
     }
 
