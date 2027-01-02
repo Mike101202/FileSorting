@@ -222,7 +222,7 @@ pub async fn run_bounce_sequence(
                 break;
             }
         };
-        let direction = gap.is_sign_positive();
+        let direction = gap >= Decimal::ZERO;
         if gap.abs() >= trigger.minimum_gap_pct {
             match first_direction {
                 None => { first_direction = Some(direction); qualifying_stages += 1; }
